@@ -13,7 +13,14 @@ final class SocketTemplateFields {
     /** The name of the field that selects the response charset, or raw bytes when it is {@code null}. */
     static final String RESPONSE_BYTE_FORMAT = "response_byte_format";
 
-    private static final int MAX_PORT = 65_535;
+    /** The lowest port a template may name. */
+    static final int MIN_PORT = 1;
+
+    /** The highest port a template may name. */
+    static final int MAX_PORT = 65_535;
+
+    /** The port rule, for error messages. */
+    static final String PORT_RANGE = "must be between " + MIN_PORT + " and " + MAX_PORT;
 
     private SocketTemplateFields() {
         throw new AssertionError("not instantiable");
@@ -57,10 +64,20 @@ final class SocketTemplateFields {
         if (port == null) {
             throw map.error("port", "is required");
         }
-        if (port < 1 || port > MAX_PORT) {
-            throw map.error("port", "must be between 1 and 65535");
+        if (!isValidPort(port)) {
+            throw map.error("port", PORT_RANGE);
         }
         return port;
+    }
+
+    /**
+     * Tells whether a port is in the range a template may name.
+     *
+     * @param port the port
+     * @return {@code true} for {@value #MIN_PORT} to {@value #MAX_PORT}
+     */
+    static boolean isValidPort(int port) {
+        return port >= MIN_PORT && port <= MAX_PORT;
     }
 
     /**

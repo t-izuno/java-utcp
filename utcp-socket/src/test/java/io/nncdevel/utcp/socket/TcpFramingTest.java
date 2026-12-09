@@ -145,6 +145,47 @@ class TcpFramingTest {
     }
 
     @Test
+    void encode_withTwoByteLengthPrefix_acceptsTheLargestLengthAndRejectsOneMore() {
+        assertThat(TcpFraming.encode(new byte[65_535], lengthPrefix(2, ByteOrder.BIG_ENDIAN))).hasSize(65_537);
+        assertThatThrownBy(() -> TcpFraming.encode(new byte[65_536], lengthPrefix(2, ByteOrder.BIG_ENDIAN)))
+                .isInstanceOf(UtcpException.class).hasMessageContaining("2-byte length prefix");
+    }
+
+    @Test
+    void read_withLengthPrefixEqualToTheLimit_returnsTheMessage() throws IOException {
+        TcpCallTemplate limitTwo = template(FramingStrategy.LENGTH_PREFIX, 1, ByteOrder.BIG_ENDIAN, "\0", true, null,
+                2);
+
+        assertThat(TcpFraming.read(input(bytes(2, 'h', 'i')), limitTwo)).containsExactly(bytes('h', 'i'));
+    }
+
+    @Test
+    void read_withDelimitedMessageOfExactlyTheLimit_returnsTheMessage() throws IOException {
+        assertThat(TcpFraming.read(input(bytes('a', 'b', 'c', '\r', '\n')), delimited("\r\n", false, 3)))
+                .containsExactly(bytes('a', 'b', 'c'));
+    }
+
+    @Test
+    void read_withDelimitedMessageOneByteOverTheLimit_fails() {
+        assertThatThrownBy(() -> TcpFraming.read(input(bytes('a', 'b', 'c', 'd', '\r', '\n')), delimited("\r\n",
+                false, 3))).isInstanceOf(UtcpException.class).hasMessageContaining("max_response_size");
+    }
+
+    @Test
+    void read_withDelimiterAndTheLargestPossibleLimit_returnsTheMessage() throws IOException {
+        assertThat(TcpFraming.read(input(bytes('o', 'k', 0)), delimited("\0", true, Integer.MAX_VALUE)))
+                .containsExactly(bytes('o', 'k'));
+    }
+
+    @Test
+    void read_withStreamAndTheLargestPossibleLimit_returnsEverythingUntilTheEnd() throws IOException {
+        TcpCallTemplate stream = template(FramingStrategy.STREAM, 4, ByteOrder.BIG_ENDIAN, "\0", true, null,
+                Integer.MAX_VALUE);
+
+        assertThat(TcpFraming.read(input(bytes(1, 2, 3)), stream)).containsExactly(bytes(1, 2, 3));
+    }
+
+    @Test
     void interpretEscapes_handlesTheCommonEscapeSequences() {
         assertThat(TcpFraming.interpretEscapes("\\n\\r\\t\\\\\\'\\\"")).isEqualTo("\n\r\t\\'\"");
         assertThat(TcpFraming.interpretEscapes("\\a\\b\\f\\v")).isEqualTo("\u0007\b\f\u000B");

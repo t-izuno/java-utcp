@@ -175,8 +175,9 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
             // Closing through try-with-resources keeps a failed close as a suppressed exception of the refusal.
             InputStream body = response.body();
             try (body) {
-                throw new UtcpException("Call of tool '" + toolName + "' expected a text/event-stream response but got '"
-                        + mediaType + "'");
+                throw new UtcpException(
+                        "Call of tool '" + toolName + "' expected a text/event-stream response but got '"
+                                + mediaType + "'");
             }
         }
         // Event streams are always UTF-8 (HTML Living Standard, section 9.2.6); a charset parameter is ignored.

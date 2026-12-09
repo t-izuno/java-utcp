@@ -12,9 +12,10 @@ import java.time.Duration;
 import java.util.Map;
 
 /**
- * Builds the requests of the {@code http}, {@code sse}, and {@code streamable_http} protocols and sends them through the
- * client that enforces the trust boundary. Every request of the module goes through {@link #send}, so the request-side
- * rules and the handling of rejected OAuth2 tokens are applied in one place. Instances are safe for concurrent use.
+ * Builds the requests of the {@code http}, {@code sse}, and {@code streamable_http} protocols and sends them through
+ * the client that enforces the trust boundary. Every request of the module goes through {@link #send}, so the
+ * request-side rules and the handling of rejected OAuth2 tokens are applied in one place. Instances are safe for
+ * concurrent use.
  */
 final class RequestSender {
 

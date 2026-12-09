@@ -264,14 +264,14 @@ class OpenApiConverterTest {
         }
 
         @Test
-        void callTemplateNameIsTheTitleWithNonWordCharactersReplaced() {
+        void callTemplateNameIsTheTitleNormalizedAsAManualName() {
             UtcpManual manual = convert("""
                     openapi: 3.0.3
-                    info: {title: 'Weather API v2.5 (beta)', version: '1'}
+                    info: {title: '\u5929\u6c17 API v2.5 (beta) \u00bd', version: '1'}
                     paths: {/w: {get: {operationId: w}}}
                     """);
 
-            assertThat(template(manual, "w")).containsEntry("name", "Weather_API_v2_5__beta_");
+            assertThat(template(manual, "w")).containsEntry("name", "\u5929\u6c17_API_v2_5__beta__\u00bd");
         }
 
         @Test

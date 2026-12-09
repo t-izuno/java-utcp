@@ -69,7 +69,8 @@ class SseEventStreamTest {
     @CsvSource({"5, 5", "60000, 60000", "60001, 60000", "3600000, 60000"})
     void reconnectWaitsForTheServerRetryButAtMostAMinute(long retry, long expectedWait) throws Exception {
         SseEventStream stream = new SseEventStream(connectionsInTurn(droppedAfter("retry: " + retry
-                + "\ndata: 1\n\n"), new CompleteBody("data: 2\n\n")), codec, null, true, 1, waits::add);
+                + "\ndata: 1\n\n"), new CompleteBody("data: 2\n\n")), codec, null, true, 1, waits::add,
+                SseEventStream.NO_TOTAL_LIMIT);
 
         assertThat(drain(stream)).containsExactly(1, 2);
         assertThat(waits).containsExactly(expectedWait);
@@ -78,7 +79,8 @@ class SseEventStreamTest {
     @Test
     void eventOverTheLimitClosesTheConnection() throws Exception {
         CompleteBody body = new CompleteBody("data:" + "a".repeat(SseEventReader.MAX_EVENT_CHARS - 4) + "\n\n");
-        SseEventStream stream = new SseEventStream(lastEventId -> body, codec, null, true, 1, waits::add);
+        SseEventStream stream = new SseEventStream(lastEventId -> body, codec, null, true, 1, waits::add,
+                SseEventStream.NO_TOTAL_LIMIT);
 
         assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class);
 
@@ -88,10 +90,29 @@ class SseEventStreamTest {
     @Test
     void eventOverTheLimitEndsTheStreamWithoutReconnecting() throws Exception {
         CompleteBody body = new CompleteBody("data:" + "a".repeat(SseEventReader.MAX_EVENT_CHARS - 4) + "\n\n");
-        SseEventStream stream = new SseEventStream(lastEventId -> body, codec, null, true, 1, waits::add);
+        SseEventStream stream = new SseEventStream(lastEventId -> body, codec, null, true, 1, waits::add,
+                SseEventStream.NO_TOTAL_LIMIT);
         assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class);
 
         assertThat(stream.hasNext()).isFalse();
         assertThat(waits).isEmpty();
+    }
+
+    @Test
+    void eventsWhoseDataFillsTheTotalLimitExactlyAreDelivered() throws Exception {
+        SseEventStream stream = new SseEventStream(lastEventId -> new CompleteBody("data: ab\n\ndata: c\n\n"),
+                codec, null, false, 1, waits::add, 3);
+
+        assertThat(drain(stream)).containsExactly("ab", "c");
+    }
+
+    @Test
+    void eventOneCharacterOverTheTotalLimitFailsAndClosesTheConnection() throws Exception {
+        CompleteBody body = new CompleteBody("data: ab\n\ndata: cd\n\n");
+        SseEventStream stream = new SseEventStream(lastEventId -> body, codec, null, false, 1, waits::add, 3);
+        assertThat(stream.next()).isEqualTo("ab");
+
+        assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class).hasMessageContaining("in total");
+        assertThat(body.closed).isTrue();
     }
 }

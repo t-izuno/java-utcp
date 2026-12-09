@@ -8,6 +8,7 @@ import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,10 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 class SseProtocolTest {
+
+    /** Two events whose data fills half of the 16 MiB total limit each. */
+    private static final String LIMIT_FILLING_EVENTS = ("data: " + "a".repeat(HttpResponses.MAX_BODY_SIZE / 2) + "\n\n")
+            .repeat(2);
 
     private final UtcpRegistry registry = TestSupport.registry();
 
@@ -31,6 +36,56 @@ class SseProtocolTest {
 
     private List<Object> call(CallTemplate template, Map<String, ?> args) {
         return protocol.callTool(TestSupport.client(), "events.tool", args, template);
+    }
+
+    @Test
+    void collectedEventsOfExactlySixteenMebiCharactersInTotalAreReturned() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
+            connection.chunk(LIMIT_FILLING_EVENTS);
+            connection.end();
+        })) {
+            assertThat(call(template(server.url("/e"), Map.of()), Map.of())).hasSize(2);
+        }
+    }
+
+    @Test
+    void collectedEventsOneCharacterOverSixteenMebiCharactersInTotalFailTheCall() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
+            connection.chunk(LIMIT_FILLING_EVENTS + "data: b\n\n");
+            connection.end();
+        })) {
+            assertThatThrownBy(() -> call(template(server.url("/e"), Map.of()), Map.of())).isInstanceOf(
+                    UtcpException.class).hasMessageContaining("longer than 16777216 characters in total");
+        }
+    }
+
+    @Test
+    void streamedEventsMayExceedSixteenMebiCharactersInTotal() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
+            connection.chunk(LIMIT_FILLING_EVENTS + "data: b\n\n");
+            connection.end();
+        });
+                ToolStream stream = protocol.callToolStreaming(TestSupport.client(), "events.tool", Map.of(), template(
+                        server.url("/e"), Map.of()))) {
+            List<Object> events = new ArrayList<>();
+            stream.forEachRemaining(events::add);
+
+            assertThat(events).hasSize(3).last().isEqualTo("b");
+        }
+    }
+
+    @Test
+    void eventStreamDeclaredInAnotherCharsetIsStillReadAsUtf8() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream; charset=ISO-8859-1");
+            connection.chunk("data: caf\u00e9\n\n");
+            connection.end();
+        })) {
+            assertThat(call(template(server.url("/e"), Map.of()), Map.of())).containsExactly("caf\u00e9");
+        }
     }
 
     @Test

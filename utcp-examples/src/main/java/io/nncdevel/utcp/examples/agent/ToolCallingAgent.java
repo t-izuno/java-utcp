@@ -21,11 +21,11 @@ import org.slf4j.LoggerFactory;
  * Lets an Ollama model answer a question with the tools registered in a UTCP client.
  *
  * <p>
- * For each question, the agent searches the registered tools with the question, offers them to the model as Ollama
- * tool definitions (the UTCP tool name, its description, and its {@code inputs} JSON schema as the parameters), and runs
- * the chat loop: while the model answers with {@code tool_calls}, it calls each tool through
- * {@link UtcpClient#callTool} and sends the result back as a {@code tool} message. The conversation ends when the model
- * answers without tool calls, or when the round limit is reached.
+ * For each question, the agent searches the registered tools with the question, offers them to the model as Ollama tool
+ * definitions (the UTCP tool name, its description, and its {@code inputs} JSON schema as the parameters), and runs the
+ * chat loop: while the model answers with {@code tool_calls}, it calls each tool through {@link UtcpClient#callTool}
+ * and sends the result back as a {@code tool} message. The conversation ends when the model answers without tool calls,
+ * or when the round limit is reached.
  *
  * <p>
  * Tool names are passed unchanged. UTCP names contain a dot ({@code openweather.current_weather}); Ollama 0.40 accepts
@@ -110,7 +110,7 @@ public final class ToolCallingAgent {
                 messages.add(answer(toolCall, offered, calls));
             }
         }
-        LOG.warn("No final answer after {} rounds for: {}", maxRounds, question);
+        LOG.warn("No final answer after {} rounds", maxRounds);
         return new AgentResult(Outcome.ROUND_LIMIT_REACHED, "", calls);
     }
 
@@ -136,7 +136,7 @@ public final class ToolCallingAgent {
     private Map<String, Object> answer(@Nullable Object toolCall, Set<String> offered, List<ToolCall> calls) {
         if (!(toolCall instanceof Map<?, ?> call) || !(call.get("function") instanceof Map<?, ?> function)
                 || !(function.get("name") instanceof String name)) {
-            LOG.warn("Malformed tool call: {}", toolCall);
+            LOG.warn("Malformed tool call without a function name");
             return Map.of("role", "tool", "content",
                     "Error: malformed tool call; expected function.name and function.arguments");
         }
@@ -149,7 +149,8 @@ public final class ToolCallingAgent {
             calls.add(new ToolCall(name, arguments, false));
             return toolMessage(name, "Error: unknown tool '" + name + "'; the available tools are " + offered);
         }
-        LOG.info("Calling {} with {}", name, arguments);
+        // Argument values can hold secrets or personal data, so only their names are logged.
+        LOG.info("Calling {} with arguments {}", name, arguments.keySet());
         try {
             Object result = client.callTool(name, arguments);
             calls.add(new ToolCall(name, arguments, true));

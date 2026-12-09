@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -163,9 +164,18 @@ public final class LoopbackServer implements AutoCloseable {
                 - prefix.length()));
     }
 
+    /** Answers with status 200 and a body encoded in {@code charset}. */
+    public static Handler encoded(String contentType, String body, Charset charset) {
+        return (exchange, request) -> respond(exchange, 200, contentType, body.getBytes(charset));
+    }
+
     /** Writes a response; an empty body is sent without content, and a {@code null} type without the header. */
     public static void respond(HttpExchange exchange, int status, String contentType, String body) throws IOException {
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        respond(exchange, status, contentType, body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void respond(HttpExchange exchange, int status, String contentType, byte[] bytes)
+            throws IOException {
         if (contentType != null) {
             exchange.getResponseHeaders().set("Content-Type", contentType);
         }

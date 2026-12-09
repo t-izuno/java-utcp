@@ -17,6 +17,12 @@ import org.junit.jupiter.api.Test;
 
 class StreamableHttpProtocolTest {
 
+    /** Half of the 16 MiB limit: two lines of this length fill it exactly. */
+    private static final int HALF_LIMIT = HttpResponses.MAX_BODY_SIZE / 2;
+
+    /** A chunk size large enough to read 16 MiB in few chunks. */
+    private static final int BIG_CHUNK = 1024 * 1024;
+
     private final UtcpRegistry registry = TestSupport.registry();
 
     private final StreamableHttpCommunicationProtocol protocol = new StreamableHttpCommunicationProtocol(registry);
@@ -103,12 +109,12 @@ class StreamableHttpProtocolTest {
     void ndjsonLineOfExactlySixteenMebiCharactersIsDelivered() throws Exception {
         try (RawServer server = new RawServer((index, headers, connection) -> {
             connection.head(200, "application/x-ndjson");
-            connection.chunk("a".repeat(HttpResponses.MAX_BODY_SIZE) + "\r\n1\n");
+            connection.chunk("a".repeat(HttpResponses.MAX_BODY_SIZE) + "\r\n");
             connection.end();
         })) {
             List<?> values = (List<?>) call(template(server.url("/n"), Map.of()), Map.of());
 
-            assertThat(values).hasSize(2).last().isEqualTo(1);
+            assertThat(values).singleElement().asString().hasSize(HttpResponses.MAX_BODY_SIZE);
         }
     }
 
@@ -120,7 +126,7 @@ class StreamableHttpProtocolTest {
             connection.end();
         })) {
             assertThatThrownBy(() -> call(template(server.url("/n"), Map.of()), Map.of())).isInstanceOf(
-                    UtcpException.class).hasMessageContaining("longer than 16777216 characters");
+                    UtcpException.class).hasMessageContaining("An NDJSON line is longer than 16777216 characters");
         }
     }
 
@@ -132,6 +138,125 @@ class StreamableHttpProtocolTest {
             connection.end();
         })) {
             assertThat(call(template(server.url("/n"), Map.of()), Map.of())).isEqualTo(List.of(1, 2, 3, 4));
+        }
+    }
+
+    @Test
+    void ndjsonIsDecodedWithTheDeclaredCharset() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/x-ndjson; charset=ISO-8859-1");
+            connection.chunk("\"caf\u00e9\"\n".getBytes(StandardCharsets.ISO_8859_1));
+            connection.end();
+        })) {
+            assertThat(call(template(server.url("/n"), Map.of()), Map.of())).isEqualTo(List.of("caf\u00e9"));
+        }
+    }
+
+    @Test
+    void ndjsonInAnUnknownCharsetFailsTheCall() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/x-ndjson; charset=no-such-charset");
+            connection.chunk("1\n");
+            connection.end();
+        })) {
+            assertThatThrownBy(() -> call(template(server.url("/n"), Map.of()), Map.of())).isInstanceOf(
+                    UtcpException.class).hasMessageContaining("which is not supported");
+        }
+    }
+
+    @Test
+    void jsonIsDecodedWithTheDeclaredCharset() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/json; charset=ISO-8859-1");
+            connection.chunk("[\"caf\u00e9\"]".getBytes(StandardCharsets.ISO_8859_1));
+            connection.end();
+        })) {
+            assertThat(call(template(server.url("/j"), Map.of()), Map.of())).isEqualTo(List.of("caf\u00e9"));
+        }
+    }
+
+    @Test
+    void ndjsonLinesOfExactlySixteenMebiCharactersInTotalAreCollected() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/x-ndjson");
+            connection.chunk("a".repeat(HALF_LIMIT) + "\n" + "b".repeat(HALF_LIMIT) + "\n");
+            connection.end();
+        })) {
+            List<?> values = (List<?>) call(template(server.url("/n"), Map.of()), Map.of());
+
+            assertThat(values).hasSize(2);
+        }
+    }
+
+    @Test
+    void ndjsonLinesOneCharacterOverSixteenMebiCharactersInTotalFailTheCall() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/x-ndjson");
+            connection.chunk("a".repeat(HALF_LIMIT) + "\n" + "b".repeat(HALF_LIMIT + 1) + "\n");
+            connection.end();
+        })) {
+            assertThatThrownBy(() -> call(template(server.url("/n"), Map.of()), Map.of())).isInstanceOf(
+                    UtcpException.class).hasMessageContaining("longer than 16777216 characters in total");
+        }
+    }
+
+    @Test
+    void streamedNdjsonLinesMayExceedSixteenMebiCharactersInTotal() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/x-ndjson");
+            connection.chunk("a".repeat(HALF_LIMIT) + "\n" + "b".repeat(HALF_LIMIT + 1) + "\n");
+            connection.end();
+        });
+                ToolStream stream = protocol.callToolStreaming(TestSupport.client(), "data.tool", Map.of(), template(
+                        server.url("/n"), Map.of()))) {
+            List<Object> values = new ArrayList<>();
+            stream.forEachRemaining(values::add);
+
+            assertThat(values).hasSize(2);
+        }
+    }
+
+    @Test
+    void binaryOfExactlySixteenMebibytesInTotalIsCollected() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/octet-stream");
+            connection.chunk(new byte[HttpResponses.MAX_BODY_SIZE]);
+            connection.end();
+        })) {
+            Object result = call(template(server.url("/f"), Map.of("chunk_size", BIG_CHUNK)), Map.of());
+
+            assertThat((byte[]) result).hasSize(HttpResponses.MAX_BODY_SIZE);
+        }
+    }
+
+    @Test
+    void binaryOneByteOverSixteenMebibytesInTotalFailsTheCall() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/octet-stream");
+            connection.chunk(new byte[HttpResponses.MAX_BODY_SIZE + 1]);
+            connection.end();
+        })) {
+            CallTemplate template = template(server.url("/f"), Map.of("chunk_size", BIG_CHUNK));
+
+            assertThatThrownBy(() -> call(template, Map.of())).isInstanceOf(UtcpException.class).hasMessageContaining(
+                    "longer than 16777216 bytes in total");
+        }
+    }
+
+    @Test
+    void streamedBinaryMayExceedSixteenMebibytesInTotal() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/octet-stream");
+            connection.chunk(new byte[HttpResponses.MAX_BODY_SIZE + 1]);
+            connection.end();
+        });
+                ToolStream stream = protocol.callToolStreaming(TestSupport.client(), "data.tool", Map.of(), template(
+                        server.url("/f"), Map.of("chunk_size", BIG_CHUNK)))) {
+            List<Object> chunks = new ArrayList<>();
+            stream.forEachRemaining(chunks::add);
+
+            assertThat(chunks.stream().mapToInt(chunk -> ((byte[]) chunk).length).sum()).isEqualTo(
+                    HttpResponses.MAX_BODY_SIZE + 1);
         }
     }
 

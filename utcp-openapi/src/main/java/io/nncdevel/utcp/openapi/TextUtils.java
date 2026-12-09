@@ -7,54 +7,8 @@ package io.nncdevel.utcp.openapi;
  */
 final class TextUtils {
 
-    private static final int ZERO_WIDTH_NON_JOINER = 0x200C;
-
-    private static final int ZERO_WIDTH_JOINER = 0x200D;
-
     private TextUtils() {
         throw new AssertionError("No instances");
-    }
-
-    /**
-     * Replaces every code point that is not a Unicode word character with {@code _}, one {@code _} per code point.
-     *
-     * @param text the text
-     * @return the text with only word characters and {@code _}
-     * @see #isWordCodePoint(int)
-     */
-    static String replaceNonWordCodePoints(String text) {
-        StringBuilder sb = new StringBuilder(text.length());
-        int i = 0;
-        while (i < text.length()) {
-            int codePoint = text.codePointAt(i);
-            i += Character.charCount(codePoint);
-            if (isWordCodePoint(codePoint)) {
-                sb.appendCodePoint(codePoint);
-            } else {
-                sb.append('_');
-            }
-        }
-        return sb.toString();
-    }
-
-    /**
-     * Tells whether a code point is a Unicode word character: alphabetic, a mark, a decimal digit, connector
-     * punctuation such as {@code _}, or a join control (the Unicode Technical Standard #18 definition of {@code \w}).
-     *
-     * @param codePoint the code point
-     * @return {@code true} for a word character
-     */
-    static boolean isWordCodePoint(int codePoint) {
-        if (Character.isAlphabetic(codePoint) || codePoint == ZERO_WIDTH_NON_JOINER
-                || codePoint == ZERO_WIDTH_JOINER) {
-            return true;
-        }
-        return switch (Character.getType(codePoint)) {
-            case Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK,
-                    Character.DECIMAL_DIGIT_NUMBER, Character.CONNECTOR_PUNCTUATION ->
-                true;
-            default -> false;
-        };
     }
 
     /**

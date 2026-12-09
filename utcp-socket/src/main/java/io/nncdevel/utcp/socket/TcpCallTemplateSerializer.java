@@ -29,8 +29,8 @@ public final class TcpCallTemplateSerializer implements Serializer<TcpCallTempla
         FramingStrategy framing = FramingStrategy.valueOf(map.optEnum("framing_strategy", "stream", "length_prefix",
                 "delimiter", "fixed_length", "stream").toUpperCase(Locale.ROOT));
         int prefixBytes = map.optInt("length_prefix_bytes", TcpCallTemplate.DEFAULT_LENGTH_PREFIX_BYTES);
-        if (prefixBytes != 1 && prefixBytes != 2 && prefixBytes != 4 && prefixBytes != 8) {
-            throw map.error("length_prefix_bytes", "must be 1, 2, 4, or 8");
+        if (!TcpCallTemplate.LENGTH_PREFIX_SIZES.contains(prefixBytes)) {
+            throw map.error("length_prefix_bytes", "must be one of " + TcpCallTemplate.LENGTH_PREFIX_SIZES);
         }
         ByteOrder endian = switch (map.optEnum("length_prefix_endian", "big", "big", "little")) {
             case "big" -> ByteOrder.BIG_ENDIAN;

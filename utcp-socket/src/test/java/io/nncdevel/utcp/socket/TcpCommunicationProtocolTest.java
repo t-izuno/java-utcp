@@ -10,13 +10,11 @@ import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
-import io.nncdevel.utcp.socket.SocketTestSupport.OtherTemplate;
-import io.nncdevel.utcp.socket.SocketTestSupport.TcpServer;
-import io.nncdevel.utcp.socket.SocketTestSupport.UnusedClient;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -49,6 +47,18 @@ class TcpCommunicationProtocolTest {
             request.write(b);
         }
         return request.toString(StandardCharsets.UTF_8);
+    }
+
+    /** Reads the NUL-delimited request, then sends the answer and its NUL one byte at a time with a pause between. */
+    private static TcpServer trickling(String answer, Duration pause) throws IOException {
+        return new TcpServer((in, out) -> {
+            readUntilNul(in);
+            for (byte b : (answer + "\0").getBytes(StandardCharsets.UTF_8)) {
+                Thread.sleep(pause);
+                out.write(b);
+                out.flush();
+            }
+        });
     }
 
     @Test
@@ -86,7 +96,7 @@ class TcpCommunicationProtocolTest {
 
     @Test
     void registerManual_withUnreachableServer_fails() throws IOException {
-        RegisterManualResult result = protocol.registerManual(caller, template(SocketTestSupport.closedPort(),
+        RegisterManualResult result = protocol.registerManual(caller, template(TcpServer.closedPort(),
                 Map.of()));
 
         assertThat(result.success()).isFalse();
@@ -198,8 +208,30 @@ class TcpCommunicationProtocolTest {
     }
 
     @Test
+    void callTool_whenTheServerTricklesTheAnswerPastTheTimeout_timesOut() throws IOException {
+        try (TcpServer server = trickling("slow answer", Duration.ofMillis(100))) {
+            TcpCallTemplate template = template(server.port(), Map.of("framing_strategy", "delimiter",
+                    "timeout", 300));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "sock.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("timed out after 300 ms");
+        }
+    }
+
+    @Test
+    void callTool_whenTheServerNeverReadsALargeRequest_timesOut() throws IOException {
+        try (TcpServer server = new TcpServer((in, out) -> Thread.sleep(Duration.ofSeconds(10)))) {
+            TcpCallTemplate template = template(server.port(), Map.of("timeout", 300));
+            Map<String, Object> largeRequest = Map.of("q", "x".repeat(32 * 1024 * 1024));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "sock.t", largeRequest, template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("timed out after 300 ms");
+        }
+    }
+
+    @Test
     void callTool_withUnreachableServer_fails() throws IOException {
-        TcpCallTemplate template = template(SocketTestSupport.closedPort(), Map.of());
+        TcpCallTemplate template = template(TcpServer.closedPort(), Map.of());
 
         assertThatThrownBy(() -> protocol.callTool(caller, "sock.t", Map.of(), template))
                 .isInstanceOf(UtcpException.class).hasMessageContaining("TCP tool call 'sock.t' failed");

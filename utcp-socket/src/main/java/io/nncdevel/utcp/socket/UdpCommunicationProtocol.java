@@ -24,10 +24,10 @@ import java.util.Map;
  * <p>
  * Every call sends the request as one datagram from a fresh socket connected to {@code host:port}, so datagrams from
  * any other address are discarded by the system, and waits for {@code number_of_response_datagrams} datagrams. Their
- * payloads are concatenated in arrival order and decoded with {@code response_byte_format}; without a charset the bytes
- * are returned as a Base64 string. All datagrams must arrive within {@code timeout} milliseconds; fewer fail the call
- * instead of returning a partial response. With {@code number_of_response_datagrams} of {@code 0}, the call returns an
- * empty string right after sending.
+ * payloads are concatenated in arrival order, up to 16 MiB in total, and decoded with {@code response_byte_format};
+ * without a charset the bytes are returned as a Base64 string. All datagrams must arrive within {@code timeout}
+ * milliseconds; fewer fail the call instead of returning a partial response. With {@code number_of_response_datagrams}
+ * of {@code 0}, the call returns an empty string right after sending.
  *
  * <p>
  * The protocol keeps no state between calls, so one shared instance serves every client.
@@ -36,6 +36,12 @@ public final class UdpCommunicationProtocol implements CommunicationProtocol {
 
     /** The largest UDP payload; a smaller buffer would silently truncate a datagram. */
     private static final int MAX_DATAGRAM_SIZE = 65_535;
+
+    /**
+     * The largest response, all datagrams together, in bytes: 16 MiB, the limit of the other protocols. Without it,
+     * {@code number_of_response_datagrams} would let a server make the client buffer that many full datagrams.
+     */
+    private static final int MAX_RESPONSE_SIZE = 16 * 1024 * 1024;
 
     private final SocketMessages messages;
 
@@ -93,7 +99,8 @@ public final class UdpCommunicationProtocol implements CommunicationProtocol {
      * @param toolCallTemplate the call template of the tool; must be a {@link UdpCallTemplate}
      * @return the decoded response, its Base64 encoding when {@code response_byte_format} is {@code null}, or an empty
      * string when no response is expected
-     * @throws UtcpException if sending fails, not all datagrams arrive in time, or the response cannot be decoded
+     * @throws UtcpException if sending fails, not all datagrams arrive in time, they exceed 16 MiB together, or the
+     *     response cannot be decoded
      * @throws IllegalArgumentException if the call template is not a {@link UdpCallTemplate}
      */
     @Override
@@ -154,6 +161,9 @@ public final class UdpCommunicationProtocol implements CommunicationProtocol {
                 socket.receive(packet);
             } catch (SocketTimeoutException e) {
                 throw timedOut(template, received);
+            }
+            if (response.size() + packet.getLength() > MAX_RESPONSE_SIZE) {
+                throw new UtcpException("The UDP response exceeds " + MAX_RESPONSE_SIZE + " bytes");
             }
             response.write(buffer, 0, packet.getLength());
         }

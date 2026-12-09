@@ -21,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class HttpToolCallTest {
 
@@ -314,6 +315,32 @@ class HttpToolCallTest {
         assertThat(call(template(Map.of("url", server.url("/text"))), Map.of())).isEqualTo("plain");
         assertThat(call(template(Map.of("url", server.url("/broken"))), Map.of())).isEqualTo("{nope");
         assertThat(call(template(Map.of("url", server.url("/problem"))), Map.of())).isEqualTo(List.of(1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"text/plain; charset=ISO-8859-1", "text/plain;format=flowed; charset=\"iso-8859-1\"",
+            "text/plain; flag; Charset=ISO-8859-1"})
+    void responseBodyIsDecodedWithTheDeclaredCharset(String contentType) {
+        server.on("/x", LoopbackServer.encoded(contentType, "caf\u00e9", StandardCharsets.ISO_8859_1));
+
+        assertThat(call(template(Map.of("url", server.url("/x"))), Map.of())).isEqualTo("caf\u00e9");
+    }
+
+    @Test
+    void responseBodyWithoutACharsetIsDecodedAsUtf8() {
+        server.on("/x", LoopbackServer.encoded("text/plain", "caf\u00e9", StandardCharsets.UTF_8));
+
+        assertThat(call(template(Map.of("url", server.url("/x"))), Map.of())).isEqualTo("caf\u00e9");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"text/plain; charset=no-such-charset", "text/plain; charset=\"bad name\"",
+            "text/plain; charset=\"", "text/plain; charset=\"latin1"})
+    void responseBodyInACharsetThatIsUnknownOrInvalidFailsTheCall(String contentType) {
+        server.on("/x", LoopbackServer.encoded(contentType, "caf\u00e9", StandardCharsets.ISO_8859_1));
+
+        assertThatThrownBy(() -> call(template(Map.of("url", server.url("/x"))), Map.of())).isInstanceOf(
+                UtcpException.class).hasMessageContaining("which is not supported");
     }
 
     @Test

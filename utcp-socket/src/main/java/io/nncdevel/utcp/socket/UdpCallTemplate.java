@@ -36,8 +36,6 @@ public record UdpCallTemplate(String name, String host, int port, int numberOfRe
     /** The timeout in milliseconds used when {@code timeout} is absent. */
     public static final int DEFAULT_TIMEOUT_MILLIS = 30_000;
 
-    private static final int MAX_PORT = 65_535;
-
     /**
      * Validates the fields.
      *
@@ -48,8 +46,8 @@ public record UdpCallTemplate(String name, String host, int port, int numberOfRe
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(host, "host");
         Objects.requireNonNull(requestDataFormat, "requestDataFormat");
-        if (port < 1 || port > MAX_PORT) {
-            throw new IllegalArgumentException("port must be between 1 and 65535");
+        if (!SocketTemplateFields.isValidPort(port)) {
+            throw new IllegalArgumentException("port " + SocketTemplateFields.PORT_RANGE);
         }
         if (numberOfResponseDatagrams < 0) {
             throw new IllegalArgumentException("numberOfResponseDatagrams must not be negative");

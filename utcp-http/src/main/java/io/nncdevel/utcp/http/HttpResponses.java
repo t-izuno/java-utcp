@@ -19,11 +19,12 @@ import org.jspecify.annotations.Nullable;
  * Status, header, and body handling shared by the protocols of this module.
  *
  * <p>
- * Every body a protocol returns or parses (tool results, manuals, NDJSON lines, events) is decoded with
- * {@link #charset(HttpResponse)}: the {@code charset} parameter of the {@code Content-Type} when present, otherwise
- * UTF-8. A charset the JVM does not know fails the call rather than falling back, since decoding with a guessed charset
- * would return a silently corrupted result. Error bodies are the exception: they only feed the excerpt of an error
- * message, and are decoded as UTF-8 so that a bad charset cannot hide the status that failed.
+ * Tool results, manuals, and NDJSON lines are decoded with {@link #charset(HttpResponse)}: the {@code charset}
+ * parameter of the {@code Content-Type} when present, otherwise UTF-8. Event streams are not, because the HTML Living
+ * Standard (section 9.2.6) makes them UTF-8 whatever the header says. A charset the JVM does not know fails the call
+ * rather than falling back, since decoding with a guessed charset would return a silently corrupted result. Error
+ * bodies are the exception: they only feed the excerpt of an error message, and are decoded as UTF-8 so that a bad
+ * charset cannot hide the status that failed.
  */
 final class HttpResponses {
 

@@ -29,7 +29,7 @@ import org.jspecify.annotations.Nullable;
  * @param fixedMessageLength the response length of {@link FramingStrategy#FIXED_LENGTH} framing, or {@code null} for
  *     the other strategies
  * @param maxResponseSize the largest response accepted, in bytes; positive
- * @param timeout the timeout in milliseconds for connecting and for each read; positive
+ * @param timeout the timeout in milliseconds for the whole exchange: connecting, sending, and reading; positive
  * @param allowedCommunicationProtocols the protocol types tools of this manual may use, or {@code null}
  */
 public record TcpCallTemplate(String name, String host, int port, RequestDataFormat requestDataFormat,
@@ -56,7 +56,8 @@ public record TcpCallTemplate(String name, String host, int port, RequestDataFor
     /** The timeout in milliseconds used when {@code timeout} is absent. */
     public static final int DEFAULT_TIMEOUT_MILLIS = 30_000;
 
-    private static final int MAX_PORT = 65_535;
+    /** The sizes in bytes a length prefix may have. */
+    static final List<Integer> LENGTH_PREFIX_SIZES = List.of(Byte.BYTES, Short.BYTES, Integer.BYTES, Long.BYTES);
 
     /**
      * Validates the fields.
@@ -71,8 +72,9 @@ public record TcpCallTemplate(String name, String host, int port, RequestDataFor
         Objects.requireNonNull(framingStrategy, "framingStrategy");
         Objects.requireNonNull(lengthPrefixEndian, "lengthPrefixEndian");
         Objects.requireNonNull(messageDelimiter, "messageDelimiter");
-        require(port >= 1 && port <= MAX_PORT, "port must be between 1 and 65535");
-        require(List.of(1, 2, 4, 8).contains(lengthPrefixBytes), "lengthPrefixBytes must be 1, 2, 4, or 8");
+        require(SocketTemplateFields.isValidPort(port), "port " + SocketTemplateFields.PORT_RANGE);
+        require(LENGTH_PREFIX_SIZES.contains(lengthPrefixBytes), "lengthPrefixBytes must be one of "
+                + LENGTH_PREFIX_SIZES);
         require(!messageDelimiter.isEmpty(), "messageDelimiter must not be empty");
         require(maxResponseSize > 0, "maxResponseSize must be positive");
         require(timeout > 0, "timeout must be positive");

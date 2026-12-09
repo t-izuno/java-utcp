@@ -45,7 +45,7 @@ class TextScanningTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "a", " ", "a b", " a", "a ", "  a  b  ", "a-b", "a_b", "get weather", "a a", "ä ö",
-            "café", "é", "数字123", "١٢٣", "a‍b", "𝐀x", "x𝐀", "\uD800", "a\uD800b", "-",
+            "café", "é", "数字123", "١٢٣", "a\u200Db", "𝐀x", "x𝐀", "\uD800", "a\uD800b", "-",
             "--", "a--b", "Ⅻ", "½"})
     void wordsAreTheRunsOfWordCodePoints(String text) {
         assertThat(TagAndDescriptionWordMatchStrategy.words(text)).containsExactlyElementsOf(wordsByPattern(text));

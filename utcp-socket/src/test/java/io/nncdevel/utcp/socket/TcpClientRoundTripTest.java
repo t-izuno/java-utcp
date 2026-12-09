@@ -6,7 +6,6 @@ import io.nncdevel.utcp.Utcp;
 import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.registry.UtcpRegistry;
-import io.nncdevel.utcp.socket.SocketTestSupport.TcpServer;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;

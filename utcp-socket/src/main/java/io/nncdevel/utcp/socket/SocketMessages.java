@@ -2,21 +2,18 @@ package io.nncdevel.utcp.socket;
 
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
-import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.data.UtcpManual;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.security.TrustBoundary;
+import io.nncdevel.utcp.spi.ArgumentPlaceholders;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Base64;
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
@@ -25,10 +22,8 @@ import org.jspecify.annotations.Nullable;
  * Builds requests, decodes responses, and reads discovered manuals for the {@code tcp} and {@code udp} protocols.
  *
  * <p>
- * Text requests replace {@code UTCP_ARG_<name>_UTCP_ARG} placeholders in one pass, so text that an argument brings in
- * is never scanned again; a string argument is inserted as is and any other argument as JSON text. When the template
- * looks like JSON (its first non-blank character is <code>{</code> or {@code [}), string arguments are JSON-escaped so
- * that a {@code "} in an argument cannot add fields. Placeholders without an argument stay unchanged.
+ * Text requests replace {@code UTCP_ARG_<name>_UTCP_ARG} placeholders as {@link ArgumentPlaceholders#replaceInText}
+ * describes, the rule the WebSocket protocol shares.
  *
  * <p>
  * Responses are decoded strictly: bytes that are not valid in the configured charset fail the call instead of being
@@ -44,7 +39,7 @@ final class SocketMessages {
     private final JsonCodec codec;
 
     /**
-     * Creates the helper.
+     * Creates the message builder.
      *
      * @param registry the registry that converts manuals and supplies the JSON codec
      */
@@ -72,7 +67,7 @@ final class SocketMessages {
      */
     byte[] request(Map<String, ?> args, RequestDataFormat format, @Nullable String template) {
         if (format == RequestDataFormat.TEXT && template != null) {
-            return substitute(template, args).getBytes(StandardCharsets.UTF_8);
+            return ArgumentPlaceholders.replaceInText(template, args, codec).getBytes(StandardCharsets.UTF_8);
         }
         return codec.writeJson(args).getBytes(StandardCharsets.UTF_8);
     }
@@ -115,71 +110,11 @@ final class SocketMessages {
     RegisterManualResult manual(CallTemplate manualCallTemplate, byte[] response, @Nullable String charset,
             String host, int port) {
         String text = decode(response, Objects.requireNonNullElse(charset, StandardCharsets.UTF_8.name()));
-        Map<String, Object> map = withDefaultToolCallTemplates(codec.parseJsonObject(text), manualCallTemplate);
-        UtcpManual manual = registry.manualFromMap(map);
+        UtcpManual manual = registry.manualFromMap(codec.parseJsonObject(text), manualCallTemplate);
         URI origin = URI.create("tcp://" + bracketed(host) + ":" + port);
-        TrustBoundary.requireNoLoopbackDeclarations(origin, declaredUrls(manual), "manual '"
-                + manualCallTemplate.name() + "'");
+        TrustBoundary.requireNoLoopbackDeclarations(origin, manual, registry, "manual '" + manualCallTemplate.name()
+                + "'");
         return RegisterManualResult.success(manualCallTemplate, manual);
-    }
-
-    /**
-     * Returns the destinations a manual declares, as reported by {@link TrustBoundary#declaredEndpoints} for every tool
-     * call template.
-     *
-     * @param manual the manual
-     * @return the URLs or URL templates
-     */
-    List<String> declaredUrls(UtcpManual manual) {
-        List<String> urls = new ArrayList<>();
-        for (Tool tool : manual.tools()) {
-            urls.addAll(TrustBoundary.declaredEndpoints(registry.callTemplateToMap(tool.toolCallTemplate())));
-        }
-        return urls;
-    }
-
-    private Map<String, Object> withDefaultToolCallTemplates(Map<String, Object> manual, CallTemplate template) {
-        if (!(manual.get("tools") instanceof List<?> tools)) {
-            return manual;
-        }
-        List<@Nullable Object> completed = new ArrayList<>(tools.size());
-        for (Object tool : tools) {
-            if (tool instanceof Map<?, ?> toolMap && toolMap.get("tool_call_template") == null) {
-                Map<String, @Nullable Object> copy = new LinkedHashMap<>();
-                toolMap.forEach((k, v) -> copy.put(String.valueOf(k), v));
-                copy.put("tool_call_template", registry.callTemplateToMap(template));
-                completed.add(copy);
-            } else {
-                completed.add(tool);
-            }
-        }
-        Map<String, Object> copy = new LinkedHashMap<>(manual);
-        copy.put("tools", completed);
-        return copy;
-    }
-
-    private String substitute(String template, Map<String, ?> args) {
-        String stripped = template.stripLeading();
-        boolean jsonContext = !stripped.isEmpty() && (stripped.charAt(0) == '{' || stripped.charAt(0) == '[');
-        return ArgumentPlaceholders.replace(template, name -> replacement(args, name, jsonContext));
-    }
-
-    private @Nullable String replacement(Map<String, ?> args, String name, boolean jsonContext) {
-        if (!args.containsKey(name)) {
-            return null;
-        }
-        return argumentText(args.get(name), jsonContext);
-    }
-
-    private String argumentText(@Nullable Object value, boolean jsonContext) {
-        if (value instanceof String text) {
-            if (!jsonContext) {
-                return text;
-            }
-            String quoted = codec.writeJson(text);
-            return quoted.substring(1, quoted.length() - 1);
-        }
-        return codec.writeJson(value);
     }
 
     private static String bracketed(String host) {

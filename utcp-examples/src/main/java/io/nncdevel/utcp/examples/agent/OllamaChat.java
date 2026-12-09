@@ -3,6 +3,7 @@ package io.nncdevel.utcp.examples.agent;
 import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.security.TrustBoundary;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -20,10 +21,10 @@ import java.util.Objects;
  *
  * <p>
  * The request and response format follows the Ollama API documentation
- * (<a href="https://github.com/ollama/ollama/blob/main/docs/api.md">docs/api.md</a>, "Generate a chat completion"):
- * the request carries {@code model}, {@code messages}, {@code tools} and {@code "stream": false}, and the response
- * carries the assistant {@code message}, whose {@code tool_calls} hold {@code function.name} and
- * {@code function.arguments} as a JSON object.
+ * (<a href="https://github.com/ollama/ollama/blob/main/docs/api.md">docs/api.md</a>, "Generate a chat completion"): the
+ * request carries {@code model}, {@code messages}, {@code tools} and {@code "stream": false}, and the response carries
+ * the assistant {@code message}, whose {@code tool_calls} hold {@code function.name} and {@code function.arguments} as
+ * a JSON object.
  *
  * <p>
  * The server URL must pass the trust boundary of this library: {@code https}, or {@code http} to a loopback address
@@ -41,6 +42,8 @@ public final class OllamaChat implements AutoCloseable {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final int STATUS_OK = 200;
     private static final int MAX_ERROR_TEXT = 300;
+    /** The largest response body accepted; an assistant message with tool calls is a few kilobytes. */
+    private static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
     private final URI chatUri;
     private final String model;
@@ -55,8 +58,8 @@ public final class OllamaChat implements AutoCloseable {
      * @param model the model name, such as {@code qwen3:14b}; the model must support tool calling
      * @param json the codec that writes the requests and parses the responses
      * @param timeout how long a single chat request may take
-     * @throws io.nncdevel.utcp.exception.UtcpSecurityException if the URL is neither {@code https} nor {@code http} to a
-     *     loopback address
+     * @throws io.nncdevel.utcp.exception.UtcpSecurityException if the URL is neither {@code https} nor {@code http} to
+     *     a loopback address
      */
     public OllamaChat(String baseUrl, String model, JsonCodec json, Duration timeout) {
         this.chatUri = TrustBoundary.requireAllowedUrl(baseUrl + CHAT_PATH, TrustBoundary.Transport.HTTP,
@@ -84,9 +87,10 @@ public final class OllamaChat implements AutoCloseable {
      * @param messages the messages of the conversation, each with {@code role} and {@code content}, and for tool
      *     results {@code tool_name}
      * @param tools the tool definitions offered to the model, in the Ollama format; may be empty
-     * @return the {@code message} object of the response: {@code role}, {@code content}, and optionally
-     *     {@code thinking} and {@code tool_calls}
-     * @throws IllegalStateException if the server answers with a status other than 200 or without a message
+     * @return the assistant message of the response, with {@code role}, {@code content}, and optionally
+     * {@code thinking} and {@code tool_calls}
+     * @throws IllegalStateException if the server answers with a status other than 200, without a message, or with a
+     *     body larger than 4 MiB
      * @throws UncheckedIOException if the server cannot be reached
      */
     public Map<String, Object> send(List<Map<String, Object>> messages, List<Map<String, Object>> tools) {
@@ -100,9 +104,9 @@ public final class OllamaChat implements AutoCloseable {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeJson(request), StandardCharsets.UTF_8))
                 .build();
-        HttpResponse<String> response = exchange(httpRequest);
-        if (response.statusCode() != STATUS_OK) {
-            throw new IllegalStateException("Ollama answered " + response.statusCode() + " for model '" + model + "': "
+        ChatResponse response = exchange(httpRequest);
+        if (response.status() != STATUS_OK) {
+            throw new IllegalStateException("Ollama answered " + response.status() + " for model '" + model + "': "
                     + excerpt(response.body()));
         }
         Map<String, Object> body = json.parseJsonObject(response.body());
@@ -114,15 +118,29 @@ public final class OllamaChat implements AutoCloseable {
         return copy;
     }
 
-    private HttpResponse<String> exchange(HttpRequest request) {
+    private ChatResponse exchange(HttpRequest request) {
+        HttpResponse<InputStream> response;
         try {
-            return http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot reach Ollama at " + chatUri + "; is 'ollama serve' running?", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while waiting for Ollama");
         }
+        // BodyHandlers.ofString has no size limit; reading one byte past the cap tells a full body from a cut one.
+        try (InputStream body = response.body()) {
+            byte[] bytes = body.readNBytes(MAX_RESPONSE_BYTES + 1);
+            if (bytes.length > MAX_RESPONSE_BYTES) {
+                throw new IllegalStateException("Ollama answered with more than " + MAX_RESPONSE_BYTES + " bytes");
+            }
+            return new ChatResponse(response.statusCode(), new String(bytes, StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read the response of Ollama at " + chatUri, e);
+        }
+    }
+
+    private record ChatResponse(int status, String body) {
     }
 
     private static String excerpt(String text) {

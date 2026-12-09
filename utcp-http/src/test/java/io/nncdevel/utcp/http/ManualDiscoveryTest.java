@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
+import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.data.auth.ApiKeyAuth;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -166,6 +168,28 @@ class ManualDiscoveryTest {
     }
 
     @Test
+    void toolWithoutACallTemplateIsCalledWithTheManualCallTemplate() {
+        server.on("/utcp", LoopbackServer.json("{\"tools\": [{\"name\": \"weather\"}]}"));
+        CallTemplate template = template(registry, "http", server.url("/utcp"), Map.of());
+
+        RegisterManualResult result = register(registry, template);
+
+        assertThat(result.manual().tools()).singleElement().extracting(Tool::toolCallTemplate).isEqualTo(template);
+    }
+
+    @Test
+    void manualIsDecodedWithTheDeclaredCharset() {
+        server.on("/latin1", LoopbackServer.encoded("application/json; charset=ISO-8859-1", manual(
+                "https://api.example.com/w").replace("Current weather", "M\u00e9t\u00e9o"),
+                StandardCharsets.ISO_8859_1));
+
+        RegisterManualResult result = register(registry, template(registry, "http", server.url("/latin1"), Map.of()));
+
+        assertThat(result.manual().tools()).singleElement().extracting(Tool::description).isEqualTo(
+                "M\u00e9t\u00e9o");
+    }
+
+    @Test
     void manualOfExactlySixteenMebibytesIsAccepted() {
         server.on("/big", LoopbackServer.sized("application/json", manual("https://api.example.com/w"), ' ',
                 HttpResponses.MAX_BODY_SIZE));
@@ -233,7 +257,7 @@ class ManualDiscoveryTest {
         RegisterManualResult result = register(remote, template(remote, "http", REMOTE_MANUAL, Map.of()));
 
         assertThat(result.success()).isFalse();
-        assertThat(result.errors().getFirst()).contains("localhost:8080/token");
+        assertThat(result.errors().getFirst()).contains("http://localhost:8080");
     }
 
     @Test

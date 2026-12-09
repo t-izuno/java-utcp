@@ -9,8 +9,6 @@ import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
-import io.nncdevel.utcp.socket.SocketTestSupport.OtherTemplate;
-import io.nncdevel.utcp.socket.SocketTestSupport.UnusedClient;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -18,6 +16,9 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,7 +34,10 @@ class UdpCommunicationProtocolTest {
 
     private final UtcpClient caller = new UnusedClient();
 
-    /** Answers every request datagram with a fixed list of datagrams. */
+    /**
+     * Answers every request datagram with a fixed list of datagrams, pausing a millisecond between them so that the
+     * receive buffer of the client does not overflow and drop datagrams.
+     */
     private static final class UdpServer implements AutoCloseable {
 
         private final DatagramSocket socket;
@@ -41,8 +45,19 @@ class UdpCommunicationProtocolTest {
         private final List<String> received = new CopyOnWriteArrayList<>();
 
         UdpServer(List<String> answers, boolean spoofFirst) throws IOException {
+            this(spoofFirst, answers.stream().map(answer -> answer.getBytes(StandardCharsets.UTF_8)).toList());
+        }
+
+        private UdpServer(boolean spoofFirst, List<byte[]> answers) throws IOException {
             socket = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
             Thread.ofVirtual().start(() -> serve(answers, spoofFirst));
+        }
+
+        /** Answers with {@code count} datagrams of {@code size} zero bytes, then with the extra datagrams. */
+        static UdpServer answeringWithZeros(int count, int size, List<byte[]> extra) throws IOException {
+            List<byte[]> answers = new ArrayList<>(Collections.nCopies(count, new byte[size]));
+            answers.addAll(extra);
+            return new UdpServer(false, answers);
         }
 
         int port() {
@@ -53,7 +68,7 @@ class UdpCommunicationProtocolTest {
             return received;
         }
 
-        private void serve(List<String> answers, boolean spoofFirst) {
+        private void serve(List<byte[]> answers, boolean spoofFirst) {
             byte[] buffer = new byte[65_535];
             while (!socket.isClosed()) {
                 try {
@@ -64,7 +79,7 @@ class UdpCommunicationProtocolTest {
             }
         }
 
-        private void answer(byte[] buffer, List<String> answers, boolean spoofFirst) throws IOException {
+        private void answer(byte[] buffer, List<byte[]> answers, boolean spoofFirst) throws IOException {
             DatagramPacket request = new DatagramPacket(buffer, buffer.length);
             socket.receive(request);
             received.add(new String(request.getData(), 0, request.getLength(), StandardCharsets.UTF_8));
@@ -72,9 +87,18 @@ class UdpCommunicationProtocolTest {
             if (spoofFirst) {
                 sendSpoofed(client);
             }
-            for (String answer : answers) {
-                byte[] bytes = answer.getBytes(StandardCharsets.UTF_8);
-                socket.send(new DatagramPacket(bytes, bytes.length, client));
+            for (byte[] answer : answers) {
+                socket.send(new DatagramPacket(answer, answer.length, client));
+                pause();
+            }
+        }
+
+        private static void pause() throws IOException {
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException(e);
             }
         }
 
@@ -149,6 +173,31 @@ class UdpCommunicationProtocolTest {
                     Map.of("number_of_response_datagrams", 0)));
 
             assertThat(result).isEqualTo("");
+        }
+    }
+
+    @Test
+    void callTool_withResponseOfExactly16MiB_returnsIt() throws IOException {
+        try (UdpServer server = UdpServer.answeringWithZeros(512, 32 * 1024, List.of())) {
+            Map<String, @Nullable Object> fields = new HashMap<>();
+            fields.put("number_of_response_datagrams", 512);
+            fields.put("timeout", 20_000);
+            fields.put("response_byte_format", null);
+
+            Object result = protocol.callTool(caller, "udp_tools.t", Map.of(), template(server.port(), fields));
+
+            assertThat(Base64.getDecoder().decode((String) result)).hasSize(16 * 1024 * 1024);
+        }
+    }
+
+    @Test
+    void callTool_withResponseOneByteOver16MiB_fails() throws IOException {
+        try (UdpServer server = UdpServer.answeringWithZeros(512, 32 * 1024, List.of(new byte[1]))) {
+            UdpCallTemplate template = template(server.port(), Map.of("number_of_response_datagrams", 513,
+                    "timeout", 20_000));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "udp_tools.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("exceeds 16777216 bytes");
         }
     }
 

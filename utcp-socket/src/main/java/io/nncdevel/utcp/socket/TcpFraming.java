@@ -23,8 +23,6 @@ final class TcpFraming {
 
     private static final int BYTE_MASK = 0xFF;
 
-    private static final int BITS_PER_BYTE = 8;
-
     private static final int RADIX_HEX = 16;
 
     private static final int RADIX_OCTAL = 8;
@@ -79,13 +77,7 @@ final class TcpFraming {
             case LENGTH_PREFIX -> readLengthPrefixed(in, template);
             case DELIMITER -> readDelimited(in, delimiter(template), template.maxResponseSize());
             case FIXED_LENGTH -> readExactly(in, Objects.requireNonNull(template.fixedMessageLength()), "message");
-            case STREAM -> {
-                byte[] all = in.readNBytes(template.maxResponseSize() + 1);
-                if (all.length > template.maxResponseSize()) {
-                    throw tooLarge(template.maxResponseSize());
-                }
-                yield all;
-            }
+            case STREAM -> readToEnd(in, template.maxResponseSize());
         };
     }
 
@@ -195,15 +187,15 @@ final class TcpFraming {
 
     private static byte[] withLengthPrefix(byte[] message, TcpCallTemplate template) {
         int prefixBytes = template.lengthPrefixBytes();
-        if (prefixBytes < Integer.BYTES && message.length >>> (BITS_PER_BYTE * prefixBytes) != 0) {
+        if (prefixBytes < Integer.BYTES && message.length >>> (Byte.SIZE * prefixBytes) != 0) {
             throw new UtcpException("The request of " + message.length + " bytes does not fit a " + prefixBytes
                     + "-byte length prefix");
         }
         ByteBuffer buffer = ByteBuffer.allocate(prefixBytes + message.length).order(template.lengthPrefixEndian());
         switch (prefixBytes) {
-            case 1 -> buffer.put((byte) message.length);
-            case 2 -> buffer.putShort((short) message.length);
-            case 4 -> buffer.putInt(message.length);
+            case Byte.BYTES -> buffer.put((byte) message.length);
+            case Short.BYTES -> buffer.putShort((short) message.length);
+            case Integer.BYTES -> buffer.putInt(message.length);
             default -> buffer.putLong(message.length);
         }
         return buffer.put(message).array();
@@ -214,35 +206,37 @@ final class TcpFraming {
         ByteBuffer prefix = ByteBuffer.wrap(readExactly(in, prefixBytes, "length prefix"))
                 .order(template.lengthPrefixEndian());
         long length = switch (prefixBytes) {
-            case 1 -> prefix.get() & BYTE_MASK;
-            case 2 -> Short.toUnsignedLong(prefix.getShort());
-            case 4 -> Integer.toUnsignedLong(prefix.getInt());
+            case Byte.BYTES -> prefix.get() & BYTE_MASK;
+            case Short.BYTES -> Short.toUnsignedLong(prefix.getShort());
+            case Integer.BYTES -> Integer.toUnsignedLong(prefix.getInt());
             default -> prefix.getLong();
         };
+        // A negative eight-byte length is an unsigned value above Long.MAX_VALUE, so it exceeds any limit too.
         if (length < 0 || length > template.maxResponseSize()) {
             throw tooLarge(template.maxResponseSize());
         }
         return readExactly(in, (int) length, "message");
     }
 
-    /** Doubles a full buffer up to {@code limit} bytes, or fails when it already holds that many. */
-    private static byte[] grow(byte[] buffer, int limit, int maxResponseSize) {
-        if (buffer.length >= limit) {
-            throw tooLarge(maxResponseSize);
-        }
-        return Arrays.copyOf(buffer, Math.min(buffer.length * 2, limit));
-    }
-
+    /**
+     * Reads bytes until the delimiter. The bytes held never exceed {@code maxResponseSize} plus the delimiter length;
+     * the sum is computed in {@code long} and capped at {@link Integer#MAX_VALUE}, because in {@code int} it overflows
+     * for a limit near {@link Integer#MAX_VALUE}, and no array can be larger anyway.
+     */
     private static byte[] readDelimited(InputStream in, byte[] delimiter, int maxResponseSize) throws IOException {
-        byte[] buffer = new byte[Math.min(INITIAL_BUFFER, maxResponseSize + delimiter.length)];
+        int limit = (int) Math.min((long) maxResponseSize + delimiter.length, Integer.MAX_VALUE);
+        byte[] buffer = new byte[Math.min(INITIAL_BUFFER, limit)];
         int size = 0;
         while (true) {
             int b = in.read();
             if (b < 0) {
                 throw new UtcpException("The connection closed before the message delimiter arrived");
             }
+            if (size == limit) {
+                throw tooLarge(maxResponseSize);
+            }
             if (size == buffer.length) {
-                buffer = grow(buffer, maxResponseSize + delimiter.length, maxResponseSize);
+                buffer = Arrays.copyOf(buffer, (int) Math.min(2L * buffer.length, limit));
             }
             buffer[size++] = (byte) b;
             if (size >= delimiter.length && Arrays.equals(buffer, size - delimiter.length, size, delimiter, 0,
@@ -250,6 +244,18 @@ final class TcpFraming {
                 return Arrays.copyOf(buffer, size - delimiter.length);
             }
         }
+    }
+
+    /**
+     * Reads until the server closes the connection. One byte past the limit is probed with a separate read rather than
+     * by reading {@code maxResponseSize + 1} bytes, which overflows for a limit of {@link Integer#MAX_VALUE}.
+     */
+    private static byte[] readToEnd(InputStream in, int maxResponseSize) throws IOException {
+        byte[] bytes = in.readNBytes(maxResponseSize);
+        if (bytes.length == maxResponseSize && in.read() >= 0) {
+            throw tooLarge(maxResponseSize);
+        }
+        return bytes;
     }
 
     private static byte[] readExactly(InputStream in, int length, String what) throws IOException {

@@ -5,26 +5,20 @@ import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.security.CredentialLocations;
 import io.nncdevel.utcp.security.HeaderValidator;
 import io.nncdevel.utcp.security.Origin;
+import io.nncdevel.utcp.security.RedirectRules;
 import io.nncdevel.utcp.security.TrustBoundary;
 import io.nncdevel.utcp.security.TrustBoundary.Transport;
 import java.net.URI;
-import java.net.URISyntaxException;
-import java.net.URLDecoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
-import java.util.StringJoiner;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -43,30 +37,25 @@ import java.util.concurrent.TimeoutException;
  * handshake by itself if the client allowed it, re-sending every header to the new location. The client is therefore
  * built with {@link HttpClient.Redirect#NEVER}: a redirect then fails the handshake with a
  * {@link WebSocketHandshakeException} that carries the response, and this class follows the {@code Location} itself, up
- * to {@link #MAX_REDIRECTS} hops. For every hop it
+ * to {@link RedirectRules#MAX_REDIRECTS} hops. For every hop it
  *
  * <ul>
- * <li>maps {@code http} and {@code https} targets to {@code ws} and {@code wss} (RFC 6455, section 3) and validates the
- * target with {@link TrustBoundary#requireAllowedUrl(URI, Transport, String)};
- * <li>refuses to move from a non-loopback origin into loopback, the rule {@code docs/protocols/http.md} states for HTTP
- * redirects;
- * <li>once the origin has changed, removes every handshake header outside {@code Accept}, {@code Accept-Language},
- * {@code User-Agent}, {@code Cache-Control}, and {@code Pragma}, and the query parameters that carry credentials, for
- * the rest of the chain. The subprotocol is kept because it carries no credential.
+ * <li>maps {@code http} and {@code https} targets to {@code ws} and {@code wss} and drops the fragment (RFC 6455,
+ * section 3), then checks the target with {@link RedirectRules#requireAllowedTarget}, which also refuses to move from a
+ * non-loopback origin into loopback;
+ * <li>once the origin has changed, keeps only the headers {@link RedirectRules#isKeptAcrossOrigins} allows and removes
+ * the query parameters that carry credentials, for the rest of the chain. The subprotocol is kept because it carries no
+ * credential.
  * </ul>
+ *
+ * <p>
+ * A handshake that the server rejects with a status other than a followed redirect fails with
+ * {@link HandshakeRejectedException}, which carries the status.
  *
  * <p>
  * Instances are thread-safe.
  */
 final class WebSocketConnector {
-
-    /** The number of handshake redirects followed before the connection fails. */
-    static final int MAX_REDIRECTS = 10;
-
-    private static final Set<String> CROSS_ORIGIN_HEADERS = Set.of("accept", "accept-language", "user-agent",
-            "cache-control", "pragma");
-
-    private static final Set<Integer> REDIRECT_STATUSES = Set.of(301, 302, 303, 307, 308);
 
     private final HttpClient httpClient;
 
@@ -92,8 +81,10 @@ final class WebSocketConnector {
      * @return the open session; its {@link WebSocketSession#uri()} is the URL after redirects
      * @throws UtcpSecurityException if a URL or header is not allowed, a redirect leads into loopback from a remote
      *     origin, or the redirect limit is exceeded
+     * @throws HandshakeRejectedException if the server answers the handshake with a status that is not a redirect, or
+     *     with a redirect without {@code Location}
      * @throws UtcpException if the handshake fails or times out
-     * @throws InterruptedException if the thread is interrupted
+     * @throws InterruptedException if the thread is interrupted; the pending handshake is cancelled
      */
     WebSocketSession connect(HandshakeRequest request, Duration timeout, String context) throws InterruptedException {
         URI current = TrustBoundary.requireAllowedUrl(request.uri(), Transport.WEBSOCKET, context);
@@ -108,19 +99,19 @@ final class WebSocketConnector {
             }
             HttpResponse<?> response = rejection.get();
             Optional<String> location = response.headers().firstValue("Location");
-            if (!REDIRECT_STATUSES.contains(response.statusCode()) || location.isEmpty()) {
-                throw new UtcpException("WebSocket handshake for " + context + " to " + TrustBoundary.redact(current)
-                        + " failed with status " + response.statusCode());
+            if (!RedirectRules.isRedirectStatus(response.statusCode()) || location.isEmpty()) {
+                throw new HandshakeRejectedException(response.statusCode(), "WebSocket handshake for " + context
+                        + " to " + TrustBoundary.redact(current) + " failed with status " + response.statusCode());
             }
-            if (redirects >= MAX_REDIRECTS) {
-                throw new UtcpSecurityException("Too many redirects for " + context + " (limit " + MAX_REDIRECTS
-                        + ")");
+            if (redirects >= RedirectRules.MAX_REDIRECTS) {
+                throw new UtcpSecurityException("Too many redirects for " + context + " (limit "
+                        + RedirectRules.MAX_REDIRECTS + ")");
             }
             URI target = redirectTarget(current, location.get(), context);
             crossedOrigin = crossedOrigin || !Origin.isSameOrigin(current, target);
             if (crossedOrigin) {
                 headers = withoutCredentialHeaders(headers, request.credentials());
-                target = withoutQueryParameters(target, request.credentials().queryParameterNames());
+                target = RedirectRules.withoutCredentialQuery(target, request.credentials());
             }
             current = target;
         }
@@ -137,19 +128,8 @@ final class WebSocketConnector {
      *     from a non-loopback origin into loopback
      */
     static URI redirectTarget(URI current, String location, String context) {
-        URI target;
-        try {
-            target = toWebSocketScheme(current.resolve(new URI(location.strip())));
-        } catch (URISyntaxException e) {
-            throw new UtcpSecurityException("Invalid redirect location for " + context + ": " + e.getReason());
-        }
-        TrustBoundary.requireAllowedUrl(target, Transport.WEBSOCKET, "redirect target of " + context);
-        if (!TrustBoundary.isLoopback(current) && TrustBoundary.isLoopback(target)) {
-            throw new UtcpSecurityException("Redirect for " + context + " from the non-loopback origin "
-                    + TrustBoundary.redact(current) + " is never followed into loopback: "
-                    + TrustBoundary.redact(target));
-        }
-        return target;
+        URI target = webSocketUrl(RedirectRules.resolveLocation(current, location, context));
+        return RedirectRules.requireAllowedTarget(current, target, Transport.WEBSOCKET, context);
     }
 
     /**
@@ -169,6 +149,9 @@ final class WebSocketConnector {
         try {
             session.opened(future.get(timeout.toMillis(), TimeUnit.MILLISECONDS), uri);
             return Optional.empty();
+        } catch (InterruptedException e) {
+            abandon(future);
+            throw e;
         } catch (ExecutionException e) {
             Throwable cause = Objects.requireNonNullElse(e.getCause(), e);
             if (cause instanceof WebSocketHandshakeException rejected) {
@@ -183,94 +166,44 @@ final class WebSocketConnector {
             throw new UtcpException("Could not open the WebSocket connection for " + context + " to "
                     + TrustBoundary.redact(uri), cause);
         } catch (TimeoutException e) {
-            future.cancel(true);
+            abandon(future);
             throw new UtcpException("WebSocket handshake for " + context + " to " + TrustBoundary.redact(uri)
                     + " timed out after " + timeout.toSeconds() + " s", e);
         }
     }
 
-    private static URI toWebSocketScheme(URI uri) throws URISyntaxException {
+    /**
+     * Gives up a handshake that is still running. Cancelling does not stop a handshake the JDK is about to complete, so
+     * a connection that opens anyway is aborted rather than left open with nobody reading it.
+     */
+    private static void abandon(CompletableFuture<WebSocket> future) {
+        future.thenAccept(WebSocket::abort);
+        future.cancel(true);
+    }
+
+    /**
+     * Maps an {@code http} or {@code https} redirect target, which is absolute after resolving, to {@code ws} or
+     * {@code wss} and drops its fragment. The URL is rebuilt from its raw parts; the multi-argument {@link URI}
+     * constructors would quote the {@code %} of existing escapes again.
+     */
+    private static URI webSocketUrl(URI uri) {
         String scheme = uri.getScheme();
-        if (scheme == null) {
-            return uri;
-        }
         String mapped = switch (scheme.toLowerCase(Locale.ROOT)) {
             case "http" -> "ws";
             case "https" -> "wss";
             default -> scheme;
         };
-        if (mapped.equals(scheme)) {
-            return uri;
-        }
-        return new URI(mapped + uri.toString().substring(scheme.length()));
+        return URI.create(mapped + ":" + uri.getRawSchemeSpecificPart());
     }
 
     private static Map<String, String> withoutCredentialHeaders(Map<String, String> headers,
             CredentialLocations credentials) {
         Map<String, String> kept = new LinkedHashMap<>();
         headers.forEach((name, value) -> {
-            String lower = name.toLowerCase(Locale.ROOT);
-            if (CROSS_ORIGIN_HEADERS.contains(lower) && !credentials.isCredentialHeader(lower)) {
+            if (RedirectRules.isKeptAcrossOrigins(name, credentials)) {
                 kept.put(name, value);
             }
         });
         return kept;
-    }
-
-    private static URI withoutQueryParameters(URI uri, Set<String> names) {
-        String query = uri.getRawQuery();
-        if (query == null || names.isEmpty()) {
-            return uri;
-        }
-        StringJoiner kept = new StringJoiner("&");
-        for (String pair : queryPairs(query)) {
-            String rawName = parameterName(pair);
-            // A java.net.URI only holds well-formed percent escapes, so decoding its raw query cannot fail.
-            if (!names.contains(URLDecoder.decode(rawName, StandardCharsets.UTF_8))) {
-                kept.add(pair);
-            }
-        }
-        StringBuilder sb = new StringBuilder();
-        sb.append(uri.getScheme()).append("://").append(uri.getRawAuthority());
-        if (uri.getRawPath() != null) {
-            sb.append(uri.getRawPath());
-        }
-        if (kept.length() > 0) {
-            sb.append('?').append(kept);
-        }
-        return URI.create(sb.toString());
-    }
-
-    /**
-     * Splits a raw query at every {@code &}, keeping empty pairs, including leading and trailing ones.
-     *
-     * @param query the raw query
-     * @return the pairs in order; one empty pair for an empty query
-     */
-    static List<String> queryPairs(String query) {
-        List<String> pairs = new ArrayList<>();
-        int from = 0;
-        int amp = query.indexOf('&');
-        while (amp >= 0) {
-            pairs.add(query.substring(from, amp));
-            from = amp + 1;
-            amp = query.indexOf('&', from);
-        }
-        pairs.add(query.substring(from));
-        return pairs;
-    }
-
-    /**
-     * Returns the raw name of a query pair: the text before its first {@code =}, or the whole pair without one.
-     *
-     * @param pair the raw pair
-     * @return the raw name
-     */
-    static String parameterName(String pair) {
-        int equals = pair.indexOf('=');
-        if (equals < 0) {
-            return pair;
-        }
-        return pair.substring(0, equals);
     }
 }

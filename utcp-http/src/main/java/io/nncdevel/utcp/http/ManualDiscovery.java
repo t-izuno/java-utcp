@@ -2,7 +2,6 @@ package io.nncdevel.utcp.http;
 
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
-import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.data.UtcpManual;
 import io.nncdevel.utcp.data.auth.Auth;
 import io.nncdevel.utcp.exception.UtcpException;
@@ -15,7 +14,6 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -93,10 +91,9 @@ final class ManualDiscovery {
             manual = OpenApiConverter.builder(document, registry).specUrl(finalUrl.toString()).callTemplateName(template
                     .name()).authTools(authTools).build().convert();
         } else {
-            manual = registry.manualFromMap(document);
+            manual = registry.manualFromMap(document, template);
         }
-        TrustBoundary.requireNoLoopbackDeclarations(finalUrl, declaredUrls(manual), "manual '" + template.name()
-                + "'");
+        TrustBoundary.requireNoLoopbackDeclarations(finalUrl, manual, registry, "manual '" + template.name() + "'");
         return manual;
     }
 
@@ -113,13 +110,5 @@ final class ManualDiscovery {
         }
         String path = Objects.requireNonNullElse(finalUrl.getPath(), "").toLowerCase(Locale.ROOT);
         return path.endsWith(".yaml") || path.endsWith(".yml");
-    }
-
-    private List<String> declaredUrls(UtcpManual manual) {
-        List<String> urls = new ArrayList<>();
-        for (Tool tool : manual.tools()) {
-            urls.addAll(TrustBoundary.declaredEndpoints(registry.callTemplateToMap(tool.toolCallTemplate())));
-        }
-        return urls;
     }
 }

@@ -16,14 +16,16 @@ import java.net.SocketTimeoutException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The {@code tcp} communication protocol.
  *
  * <p>
  * Every call opens a connection to {@code host:port}, sends one framed request (see {@link TcpFraming}), reads one
- * framed response, and closes the connection. The {@code timeout} applies to connecting and to each read. The response
- * is decoded with {@code response_byte_format}; without a charset it is returned as a Base64 string.
+ * framed response, and closes the connection. The {@code timeout} bounds the whole exchange: connecting, sending, and
+ * reading together. The response is decoded with {@code response_byte_format}; without a charset it is returned as a
+ * Base64 string.
  *
  * <p>
  * The protocol keeps no state between calls, so one shared instance serves every client.
@@ -114,17 +116,47 @@ public final class TcpCommunicationProtocol implements CommunicationProtocol {
         return ToolStream.of(Collections.singletonList(callTool(caller, toolName, toolArgs, toolCallTemplate)));
     }
 
+    /**
+     * Connects, sends the request, and reads the response within one deadline of {@code timeout} milliseconds.
+     *
+     * <p>
+     * {@link Socket#setSoTimeout} bounds each read only, so a server that trickles bytes, or never reads a large
+     * request, could hold the call far beyond the timeout. A virtual thread therefore closes the socket at the
+     * deadline, which fails whichever operation is blocked.
+     */
     private static byte[] exchange(TcpCallTemplate template, byte[] request) throws IOException {
-        try (Socket socket = new Socket()) {
+        Socket socket = new Socket();
+        AtomicBoolean expired = new AtomicBoolean();
+        Thread watchdog = Thread.ofVirtual().start(() -> closeAtDeadline(socket, template.timeout(), expired));
+        try (socket) {
             socket.connect(new InetSocketAddress(template.host(), template.port()), template.timeout());
-            socket.setSoTimeout(template.timeout());
             OutputStream out = socket.getOutputStream();
             out.write(TcpFraming.encode(request, template));
             out.flush();
             return TcpFraming.read(new BufferedInputStream(socket.getInputStream()), template);
-        } catch (SocketTimeoutException e) {
-            throw new UtcpException("TCP exchange with " + template.host() + ":" + template.port()
-                    + " timed out after " + template.timeout() + " ms", e);
+        } catch (IOException | UtcpException e) {
+            if (expired.get() || e instanceof SocketTimeoutException) {
+                throw new UtcpException("TCP exchange with " + template.host() + ":" + template.port()
+                        + " timed out after " + template.timeout() + " ms", e);
+            }
+            throw e;
+        } finally {
+            watchdog.interrupt();
+        }
+    }
+
+    /** Closes the socket after {@code timeoutMillis}, unless the waiting thread is interrupted first. */
+    private static void closeAtDeadline(Socket socket, int timeoutMillis, AtomicBoolean expired) {
+        try {
+            Thread.sleep(timeoutMillis);
+        } catch (InterruptedException e) {
+            return;
+        }
+        expired.set(true);
+        try {
+            socket.close();
+        } catch (IOException e) {
+            // Closing only interrupts the blocked operation, which reports the timeout; nothing else to release.
         }
     }
 

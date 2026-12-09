@@ -21,14 +21,32 @@ import org.jspecify.annotations.Nullable;
  * <p>
  * The JDK invokes the listener methods one at a time, so the fragment buffers need no locking; whole messages, the
  * close of the connection, and errors are handed to the reader through a blocking queue.
+ *
+ * <p>
+ * Reading is demand driven: the session asks the JDK for the next message only when the reader has taken (or
+ * discarded) the one before, so at most {@value #QUEUED_MESSAGES} complete message waits in the queue, besides the one
+ * being assembled from its fragments. A message, counted in characters for text and in bytes for binary, may be at most
+ * {@value #MAX_MESSAGE_SIZE} long (16 MiB, the limit of the other protocols); a longer one fails the session and aborts
+ * the connection instead of being buffered. Requesting every frame as it arrives would let a server that sends faster
+ * than the caller reads fill the memory of the client.
  */
 final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
 
     /** How long {@link #close()} waits for the close frame to be written before the connection is aborted. */
     private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
 
+    /** The longest message accepted: characters of a text message, bytes of a binary message. */
+    static final int MAX_MESSAGE_SIZE = 16 * 1024 * 1024;
+
+    /** The number of complete messages the queue holds at most before the reader takes one. */
+    static final int QUEUED_MESSAGES = 1;
+
     /** Something the server sent or that happened to the connection. */
     sealed interface Event {
+    }
+
+    /** A complete message. */
+    sealed interface Message extends Event {
     }
 
     /**
@@ -36,11 +54,11 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
      *
      * @param text the text
      */
-    record TextMessage(String text) implements Event {
+    record TextMessage(String text) implements Message {
     }
 
     /** A complete binary message. A class rather than a record, because a record would expose its array. */
-    static final class BinaryMessage implements Event {
+    static final class BinaryMessage implements Message {
 
         private final byte[] bytes;
 
@@ -80,7 +98,8 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
     record Failed(Throwable error) implements Event {
     }
 
-    private final BlockingQueue<Event> events = new LinkedBlockingQueue<>();
+    /** Holds the queued messages and the one event that ends the connection. */
+    private final BlockingQueue<Event> events = new LinkedBlockingQueue<>(QUEUED_MESSAGES + 1);
 
     private final StringBuilder textFragments = new StringBuilder();
 
@@ -92,6 +111,9 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
 
     private volatile boolean ended;
 
+    /** Set once the event that ends the connection is queued, so that a second one cannot overflow the queue. */
+    private boolean terminated;
+
     /** Creates a session that is not open yet; {@link #opened} records the connection after the handshake. */
     WebSocketSession() {
         // The listener receives events once the handshake completes.
@@ -99,44 +121,69 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
 
     @Override
     public void onOpen(WebSocket socket) {
-        socket.request(1);
+        webSocket = socket;
+        socket.request(QUEUED_MESSAGES);
     }
 
     @Override
     public @Nullable CompletionStage<?> onText(WebSocket socket, CharSequence data, boolean last) {
-        textFragments.append(data);
-        if (last) {
-            events.add(new TextMessage(textFragments.toString()));
+        if ((long) textFragments.length() + data.length() > MAX_MESSAGE_SIZE) {
             textFragments.setLength(0);
+            failTooLarge(socket, "characters");
+            return null;
         }
-        socket.request(1);
+        textFragments.append(data);
+        if (!last) {
+            socket.request(1);
+            return null;
+        }
+        events.add(new TextMessage(textFragments.toString()));
+        textFragments.setLength(0);
         return null;
     }
 
     @Override
     public @Nullable CompletionStage<?> onBinary(WebSocket socket, ByteBuffer data, boolean last) {
+        if ((long) binaryFragments.size() + data.remaining() > MAX_MESSAGE_SIZE) {
+            binaryFragments.reset();
+            failTooLarge(socket, "bytes");
+            return null;
+        }
         byte[] chunk = new byte[data.remaining()];
         data.get(chunk);
         binaryFragments.writeBytes(chunk);
-        if (last) {
-            events.add(new BinaryMessage(binaryFragments.toByteArray()));
-            binaryFragments.reset();
+        if (!last) {
+            socket.request(1);
+            return null;
         }
-        socket.request(1);
+        events.add(new BinaryMessage(binaryFragments.toByteArray()));
+        binaryFragments.reset();
         return null;
     }
 
     @Override
     public @Nullable CompletionStage<?> onClose(WebSocket socket, int statusCode, String reason) {
-        ended = true;
-        events.add(new Closed(statusCode, reason));
+        terminate(new Closed(statusCode, reason));
         return null;
     }
 
     @Override
     public void onError(WebSocket socket, Throwable error) {
+        terminate(new Failed(error));
+    }
+
+    private void failTooLarge(WebSocket socket, String unit) {
+        terminate(new Failed(new UtcpException("The WebSocket message is longer than " + MAX_MESSAGE_SIZE + " "
+                + unit)));
+        socket.abort();
+    }
+
+    private void terminate(Event event) {
         ended = true;
-        events.add(new Failed(error));
+        if (!terminated) {
+            terminated = true;
+            events.add(event);
+        }
     }
 
     /**
@@ -171,7 +218,12 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
 
     /** Drops messages that arrived while nobody was waiting, such as unsolicited pushes between two calls. */
     void discardPendingMessages() {
-        events.removeIf(event -> event instanceof TextMessage || event instanceof BinaryMessage);
+        int discarded = 0;
+        while (events.peek() instanceof Message) {
+            events.remove();
+            discarded++;
+        }
+        requestMessages(discarded);
     }
 
     /**
@@ -207,7 +259,17 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
         if (event == null) {
             throw new UtcpException("No WebSocket message arrived within " + timeout.toSeconds() + " s");
         }
+        if (event instanceof Message) {
+            requestMessages(1);
+        }
         return event;
+    }
+
+    /** Asks for more messages now that the queue has room for them. */
+    private void requestMessages(int count) {
+        if (count > 0) {
+            Objects.requireNonNull(webSocket, "the session is not open").request(count);
+        }
     }
 
     /** Sends a normal close frame, if the output is still open, and releases the connection. */

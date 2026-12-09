@@ -7,6 +7,7 @@ import io.nncdevel.utcp.data.UtcpVersion;
 import io.nncdevel.utcp.data.auth.Auth;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
+import io.nncdevel.utcp.spi.ManualNames;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -246,7 +247,7 @@ public final class OpenApiConverter {
         if (title == null) {
             return "openapi_" + UUID.randomUUID().toString().replace("-", "");
         }
-        return TextUtils.replaceNonWordCodePoints(title);
+        return ManualNames.normalize(title);
     }
 
     private static String toolName(Map<?, ?> operation, String method, String path) {

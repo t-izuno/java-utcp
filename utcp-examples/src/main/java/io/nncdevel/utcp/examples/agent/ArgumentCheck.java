@@ -100,7 +100,7 @@ sealed interface ArgumentCheck {
          * @param cityNames copied
          * @param countryCode stored as given
          */
-        PlaceQuery {
+        public PlaceQuery {
             cityNames = List.copyOf(cityNames);
             Objects.requireNonNull(countryCode, "countryCode");
         }
@@ -126,7 +126,7 @@ sealed interface ArgumentCheck {
 
         @Override
         public String describe() {
-            String cities = String.join("|", cityNames);
+            String cities = String.join("/", cityNames);
             if (countryCode.isEmpty()) {
                 return QUERY + "=" + cities;
             }
