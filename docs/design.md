@@ -1,0 +1,393 @@
+# java-utcp 設計書
+
+UTCP（Universal Tool Calling Protocol）のクライアントライブラリーを Java で実装するための設計を示す。
+設計の根拠は UTCP の仕様と、Java のライブラリーとしてあるべき形に置く。
+Python SDK（python-utcp）は、この設計と実装が仕様どおりに動くかを確かめる検証の材料として使う。
+あわせて、ライブラリーの使い方を示すサンプル実装を同じリポジトリーに置く。
+
+## 決定事項
+
+| 項目 | 決定内容 |
+| --- | --- |
+| 対象とする Java の版 | 21 以上。同期 API を基本にし、並行処理は仮想スレッドで実現する |
+| ビルドツール | Maven のマルチモジュール構成 |
+| groupId と基底パッケージ名 | どちらも `io.nncdevel.utcp` |
+| マイルストーン | 1つ。仕様で定義されたプロトコルとサンプル実装をすべて含める |
+| 範囲外 | GraphQL（仕様にプロトコルの定義がない）、埋め込みベクトル検索 |
+| サンプル実装 | OpenWeatherMap の API を呼び出す利用例を `utcp-examples` に作る |
+| 検証ハーネス | 書式、静的解析、テスト、アーキテクチャテスト、網羅率、SonarQube をローカルで実行できるようにし、実装の最初に整備する |
+| クライアント設定ファイル | 拡張子で JSON と YAML を切り替えて読む |
+| プラグインの読み込み | Java 標準の `java.util.ServiceLoader` |
+| JSON 処理 | Jackson 3。公開 API には Jackson の型を出さない |
+| 文書の言語 | 設計書（本書）とタスク一覧（`task.md`）は日本語、それ以外の文書（README、CLAUDE.md、Javadoc、コード内のコメント）は英語 |
+| ライセンス | MIT（「ライセンス」を参照） |
+
+## 資料の使い分け
+
+| 資料 | 版 | 使い方 |
+| --- | --- | --- |
+| [utcp-specification](https://github.com/universal-tool-calling-protocol/utcp-specification) の仕様文書（`docs/` の本文） | コミット `4a9ed93`（2026-09-16）、文書の版 1.1 | 設計の根拠。プロトコルの種類、振る舞い、安全対策の規則を決める |
+| 同リポジトリーの API リファレンス（`docs/api/`） | 同上 | 仕様文書に書かれていないデータ項目、既定値、型名を決める根拠 |
+| [python-utcp](https://github.com/universal-tool-calling-protocol/python-utcp) | コミット `bb8e2f6`（2026-10-25）、`utcp` 1.2.0 | 検証の材料。JSON の相互運用、振る舞いの照合、テスト観点の洗い出しに使う |
+| [MCP Java SDK](https://java.sdk.modelcontextprotocol.io/latest-snapshot/) | latest-snapshot の文書 | MCP プロトコルの実装に使うライブラリーの資料 |
+| [Jackson 3 移行ガイド](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md) | 3.0 | JSON ライブラリーの資料 |
+| [OpenWeatherMap の API 文書](https://openweathermap.org/api)（[現在の天気](https://openweathermap.org/current)、[5日間予報](https://openweathermap.org/forecast5)、[ジオコーディング](https://openweathermap.org/api/geocoding-api)、[料金](https://openweathermap.org/price)） | 2026-12-09 に閲覧 | サンプルが呼び出す API の資料 |
+
+仕様文書と API リファレンスが食い違う箇所は、「仕様の記載が食い違う箇所の判断」で個別に決めた。
+
+## 全体構成
+
+### モジュール構成
+
+コアとプロトコルごとのモジュールに分け、利用者が必要なプロトコルだけを依存に加えられるようにする。
+プロトコルを増やすときも、コアを変えずにモジュールを足すだけで済む。
+
+| モジュール | 内容 |
+| --- | --- |
+| `utcp-core` | データモデル、プラグイン登録、変数置換、ツールリポジトリー、検索、後処理、`UtcpClient` |
+| `utcp-openapi` | OpenAPI 2.0/3.0 から UTCP マニュアルへの変換 |
+| `utcp-http` | `http`、`sse`、`streamable_http` の3プロトコルと URL 検証 |
+| `utcp-text` | `text` プロトコル（文字列で渡したマニュアルを読む） |
+| `utcp-file` | `file` プロトコル（ファイルのマニュアルを読む） |
+| `utcp-cli` | `cli` プロトコル |
+| `utcp-mcp` | `mcp` プロトコル |
+| `utcp-websocket` | `websocket` プロトコル |
+| `utcp-socket` | `tcp`、`udp` プロトコル |
+| `utcp-examples` | OpenWeatherMap を呼び出す利用側のサンプル実装と、テスト用のスタブサーバー |
+| `utcp-architecture-tests` | 全モジュールを対象にしたアーキテクチャテスト（「検証ハーネス」を参照） |
+
+OpenAPI 変換は HTTP、text、file の3つが使うため、独立したモジュールにする。
+こうすると、text と file を使うだけの利用者が HTTP クライアントを依存に抱えずに済む。
+`utcp-examples` と `utcp-architecture-tests` は Maven リポジトリーへ公開しない。
+
+```mermaid
+graph TD
+  core[utcp-core]
+  openapi[utcp-openapi] --> core
+  http[utcp-http] --> openapi
+  text[utcp-text] --> openapi
+  file[utcp-file] --> openapi
+  cli[utcp-cli] --> core
+  mcp[utcp-mcp] --> core
+  ws[utcp-websocket] --> core
+  sock[utcp-socket] --> core
+  ex[utcp-examples] --> http
+  ex --> text
+  ex --> file
+  ex --> cli
+  ex --> mcp
+```
+
+### パッケージ構成（`utcp-core`）
+
+| パッケージ | 主なクラス |
+| --- | --- |
+| `io.nncdevel.utcp.data` | `CallTemplate`、`Tool`、`JsonSchema`、`UtcpManual`、`RegisterManualResult`、`UtcpClientConfig` |
+| `io.nncdevel.utcp.data.auth` | `Auth`、`ApiKeyAuth`、`BasicAuth`、`OAuth2Auth` |
+| `io.nncdevel.utcp.data.variable` | `VariableLoader`、`DotEnvVariableLoader` |
+| `io.nncdevel.utcp.spi` | `CommunicationProtocol`、`ConcurrentToolRepository`、`ToolSearchStrategy`、`ToolPostProcessor`、`VariableSubstitutor`、`UtcpPlugin` |
+| `io.nncdevel.utcp.registry` | `UtcpRegistry`（型名から実装を引く登録簿） |
+| `io.nncdevel.utcp.impl` | `InMemToolRepository`、`TagAndDescriptionWordMatchStrategy`、`FilterDictPostProcessor`、`LimitStringsPostProcessor`、`DefaultVariableSubstitutor` |
+| `io.nncdevel.utcp.client` | `UtcpClient`、`UtcpClientImpl` |
+| `io.nncdevel.utcp.exception` | `UtcpSerializerValidationException`、`UtcpVariableNotFoundException`、`UtcpProtocolCloseException` |
+
+プラグインのパッケージは `io.nncdevel.utcp.http`、`io.nncdevel.utcp.mcp` のようにプロトコル名を付ける。
+`spi` パッケージは、利用者が独自のプロトコルや検索戦略を作るときに実装するインターフェイスを集めたものである。
+
+## 中核の設計
+
+### データモデル
+
+データモデルはイミュータブルな `record` で表す。
+複数のスレッドからツール定義を読んでも、コピーやロックなしで安全に共有できる。
+ツール名に接頭辞を付けるなど値を変える処理は、`withName(...)` のように新しいインスタンスを返すメソッドで行う。
+
+| 型 | 主な項目 | 備考 |
+| --- | --- | --- |
+| `CallTemplate`（インターフェイス） | `name`、`call_template_type`、`auth`、`allowed_communication_protocols` | `name` を省略した場合は UUID の16進文字列を入れる |
+| `Tool` | `name`、`description`、`inputs`、`outputs`、`tags`、`average_response_size`、`tool_call_template` | |
+| `JsonSchema` | `$schema`、`$id`、`type`、`properties`、`items`、`required`、`enum` など20項目 | JSON Schema には定義しきれない項目があるため、定義外の項目もそのまま保持する |
+| `UtcpManual` | `utcp_version`、`manual_version`、`tools` | |
+| `UtcpClientConfig` | `variables`、`load_variables_from`、`tool_repository`、`tool_search_strategy`、`post_processing`、`manual_call_templates` | |
+
+JSON の項目名は仕様どおりスネークケースにする。
+`call_template_type`、`auth_type`、`variable_loader_type`、`tool_repository_type`、`tool_search_strategy_type`、`tool_post_processor_type` の値で具体的な型が決まる。
+型はプラグインで増えるため、Jackson の `@JsonSubTypes` で固定せず、`UtcpRegistry` を引く独自のデシリアライザーで変換する。
+
+出力時は値が `null` の項目を省く。
+仕様上、省略と `null` は同じ意味になり、出力が短く読みやすくなる。
+
+### プラグイン登録
+
+プラグインは Java 標準の `ServiceLoader` で読み込む。
+プラグインの JAR をクラスパスに置くだけで、利用者のコードを変えずにプロトコルが使えるようになる。
+
+- 登録先はグローバル変数ではなく `UtcpRegistry` のインスタンスにする。
+  テストごとに別の登録簿を使えるようにするためである
+- `UtcpRegistry.defaultRegistry()` は初回呼び出し時に `ServiceLoader<UtcpPlugin>` で全プラグインを読み込む
+- 各プラグインは `UtcpPlugin#register(UtcpRegistry)` で自分の型を登録する
+- 登録対象は、認証、変数ローダー、コールテンプレート、通信プロトコル、通信プロトコルのファクトリー、ツールリポジトリー、検索戦略、後処理の8種類とする
+- 同じ型名の再登録は既定で拒否し、上書きを明示した場合だけ置き換える。
+  別々のプラグインが同じ型名を登録したとき、黙って片方が消えるのを防ぐためである
+
+通信プロトコルには、共有インスタンスとファクトリーの2つの登録方法を用意する。
+接続やプロセスを抱えるプロトコル（MCP、WebSocket）はファクトリーで登録し、クライアントごとに生成して、クライアントを閉じるときに一緒に閉じる。
+HTTP 系は OAuth2 トークンのキャッシュ以外に状態を持たないため、共有インスタンスとする。
+
+### API の形（同期 API）
+
+次の3案を比べ、案1を採用した。
+
+| 案 | 信頼性 | 正しさの確保 | 利用者の手間 |
+| --- | --- | --- | --- |
+| 1. 同期 API と仮想スレッド | 例外とスタックトレースが素直に追える | 逐次処理として読めるため検証しやすい | 少ない |
+| 2. `CompletableFuture` を返す API | 例外がラップされ、追いにくい | 合成の誤りが起きやすい | 中程度 |
+| 3. Reactor などのリアクティブ API | 依存ライブラリーが増える | 学習が必要 | 多い |
+
+案1は Java 21 の仮想スレッドを前提にする。
+ブロックする呼び出しでもスレッドを使い潰さないため、同期 API のまま多数のツール呼び出しを並行に扱える。
+複数マニュアルの並行登録は、仮想スレッドの `ExecutorService` で行う。
+MCP Java SDK も同期クライアント `McpSyncClient` を提供しているため、案1と組み合わせやすい。
+
+主要インターフェイスは次の形にする。
+
+```java
+public interface UtcpClient extends AutoCloseable {
+    static UtcpClient create(Path rootDir, UtcpClientConfig config);
+    RegisterManualResult registerManual(CallTemplate manualCallTemplate);
+    List<RegisterManualResult> registerManuals(List<CallTemplate> manualCallTemplates);
+    boolean deregisterManual(String manualName);
+    Object callTool(String toolName, Map<String, Object> toolArgs);
+    ToolStream callToolStreaming(String toolName, Map<String, Object> toolArgs);
+    List<Tool> searchTools(String query, int limit, List<String> anyOfTagsRequired);
+    List<String> getRequiredVariablesForManualAndTools(CallTemplate manualCallTemplate);
+    List<String> getRequiredVariablesForRegisteredTool(String toolName);
+    void close();
+}
+
+public interface CommunicationProtocol extends AutoCloseable {
+    RegisterManualResult registerManual(UtcpClient caller, CallTemplate manualCallTemplate);
+    void deregisterManual(UtcpClient caller, CallTemplate manualCallTemplate);
+    Object callTool(UtcpClient caller, String toolName, Map<String, Object> toolArgs, CallTemplate toolCallTemplate);
+    ToolStream callToolStreaming(UtcpClient caller, String toolName, Map<String, Object> toolArgs, CallTemplate toolCallTemplate);
+    default void close() {}
+}
+```
+
+`ToolStream` は `Iterator<Object>` と `AutoCloseable` を兼ねる型で、ストリーミングの結果を1件ずつ返す。
+途中で読むのをやめた場合も、`close()` で接続を解放できる。
+
+ツールの引数と戻り値は `Map`、`List`、`String`、`Number`、`Boolean`、`null` の組み合わせで表す。
+公開 API に Jackson の `JsonNode` を出すと、利用者が Jackson の版に縛られるためである。
+
+### クライアントの処理
+
+| 処理 | 振る舞い |
+| --- | --- |
+| 設定の読み込み | `Map`、`UtcpClientConfig`、ファイルパスを受け付ける。ファイルは拡張子が `.yaml` か `.yml` なら YAML、それ以外は JSON として読む |
+| マニュアル名の正規化 | Unicode の単語構成文字以外を `_` に置き換える。マニュアル名は変数の名前空間に使われるため、他の実装と同じ規則にして、同じ設定ファイルと環境変数を共用できるようにする |
+| マニュアル登録 | 同名のマニュアルがあれば拒否する。コールテンプレートの変数を置換してからプロトコルに登録を依頼する |
+| ツール名 | `マニュアル名.ツール名` の形にそろえ、マニュアルをまたいで名前が衝突しないようにする |
+| 許可プロトコルの判定 | 仕様 1.1 の規則に従う。`allowed_communication_protocols` が未指定か空なら、マニュアル自身のプロトコルだけを許可する。許可外のツールは登録時に警告を出して除外し、呼び出し時は例外にする |
+| ツール呼び出し | ツールのコールテンプレートの変数を置換し、許可プロトコルを確認してから呼ぶ。結果には設定順に後処理をかける |
+| 生成時の失敗 | 一括登録の途中で失敗したら、登録済みのマニュアルを解除し、生成したプロトコルを閉じてから例外を投げる。生成に失敗したクライアントが接続や子プロセスを残さないようにするためである |
+
+### 変数置換
+
+`${VAR}` と `$VAR` の両方を置換する（正規表現 `\$\{([a-zA-Z0-9_]+)\}|\$([a-zA-Z0-9_]+)`）。
+`$ref` を含む文字列は JSON Schema の参照とみなし、置換しない。
+
+変数はマニュアルごとの名前空間で引く。
+別々のマニュアルが同じ変数名を使っても、値が混ざらないようにするためである。
+マニュアル名の `_` を `__` に置き換え、`_` と変数名をつなげたものがキーになる。
+たとえばマニュアル `weather_api` の変数 `API_KEY` は `weather__api_API_KEY` で引く。
+
+値を探す順序は次のとおりとする。
+
+1. 設定の `variables`
+2. `load_variables_from` に並べた変数ローダー（並び順）
+3. 環境変数
+
+どこにもなければ `UtcpVariableNotFoundException` を投げる。
+
+### 通信の安全対策
+
+仕様の「Client-Enforced Trust Boundary」（`docs/security.md`）は、設定にかかわらずクライアントが守る規則として定められている。
+HTTP 系、MCP、WebSocket のすべてで次を実装する。
+
+- 接続先は HTTPS／WSS か、ループバックアドレスへの HTTP／WS だけを許可する
+- リダイレクトは1段ごとに同じ規則で検証し、別オリジンへ認証情報（認証ヘッダー、Cookie、クエリーのキー、本文）を送らない
+- ループバック以外から取得したマニュアルや OpenAPI 仕様が、ループバックのツール URL を宣言することを禁止する
+- OAuth2 トークンは、トークン URL、クライアント ID、シークレット、スコープの組でキャッシュする
+
+リダイレクトを1段ずつ検証するため、`java.net.http.HttpClient` の自動リダイレクトは無効（`Redirect.NEVER`）にし、ライブラリー側でたどる。
+CLI プロトコルは、ツールの引数をコマンド文字列に埋め込まず、環境変数として子プロセスに渡し、コマンドからは変数参照で読ませる。
+引数の値がシェル構文として解釈されることを防ぐためである。
+
+## サンプル実装
+
+`utcp-examples` モジュールに、ライブラリーを利用する側のコードを置く。
+どのサンプルも [OpenWeatherMap の API](https://openweathermap.org/api) を呼び出して天気を取得する。
+同じ天気の取得を、UTCP のマニュアル、OpenAPI 変換、CLI、MCP の4通りで行い、プロトコルごとの違いを比べられるようにする。
+
+### 使う API
+
+OpenWeatherMap の Free プラン（毎分60回、毎月100万回まで）で使える API だけを使う。
+
+| API | エンドポイント | 主なパラメーター |
+| --- | --- | --- |
+| 現在の天気 | `https://api.openweathermap.org/data/2.5/weather` | `lat`、`lon`、`units`、`lang`、`appid` |
+| 5日間・3時間ごとの予報 | `https://api.openweathermap.org/data/2.5/forecast` | `lat`、`lon`、`units`、`cnt`、`lang`、`appid` |
+| 地名から座標（ジオコーディング） | `https://api.openweathermap.org/geo/1.0/direct` | `q`、`limit`、`appid` |
+| 座標から地名（逆ジオコーディング） | `https://api.openweathermap.org/geo/1.0/reverse` | `lat`、`lon`、`limit`、`appid` |
+
+One Call API は支払い情報の登録が必要なため使わない。
+都市名で天気を引く `q` パラメーターは、OpenWeatherMap が非推奨としているため使わず、ジオコーディングで座標に変えてから天気を引く。
+ジオコーディングの公式文書は `http://` の URL を載せているが、仕様の安全対策の規則に従って `https://` で呼ぶ。
+`https://` で応答が返ることは、サンプルを作るタスクで確かめる。
+
+### サンプルの構成
+
+| 区分 | 内容 | 主に示す機能 |
+| --- | --- | --- |
+| UTCP マニュアルのサンプル | 上の4つの API を `http` のツールとして記述した UTCP マニュアルを用意し、`file` と `text` で読み込む。地名から座標を引き、その座標で天気と予報を取得する | `registerManual`、`searchTools`、`callTool`、`allowed_communication_protocols`、`api_key` 認証、変数置換、dotenv 変数ローダー、後処理 |
+| OpenAPI 変換のサンプル | 4つの API を記述した OpenAPI 定義を用意し、`file` で読み込んでツールに変換して呼び出す | OpenAPI 変換 |
+| CLI のサンプル | OpenWeatherMap を呼ぶ小さなコマンドを用意し、`cli` のマニュアルとして登録して呼び出す | `cli` |
+| MCP のサンプル | OpenWeatherMap を呼ぶツールを持つ stdio の MCP サーバーを MCP Java SDK で作り、`mcp` のマニュアルとして登録して呼び出す | `mcp` |
+| テスト用スタブ | OpenWeatherMap の4つの API と同じ形の応答を返すサーバーを、JDK 標準の HTTP サーバーでループバックに立てる | なし（自動テストの接続先） |
+
+OpenWeatherMap は公式の OpenAPI 定義を公開していないため、OpenAPI 定義はサンプル用に自分で書く。
+UTCP マニュアルは `file` と `text` で読み込み、ツールは `http` で呼ぶ。
+マニュアルと異なるプロトコルのツールを使うため、`allowed_communication_protocols` に `http` を指定する例にもなる。
+
+API キーは `${API_KEY}`、接続先は `${BASE_URL}` の変数でマニュアルに書き、`.env` ファイルか環境変数で与える。
+変数はマニュアル名の名前空間で引かれるため、マニュアル名を `openweather` にした場合、`.env` には `openweather_API_KEY` と `openweather_BASE_URL` を書く。
+`.env` はリポジトリーに入れない。
+
+サンプルを動かすには OpenWeatherMap の無料 API キーが必要になる。
+取得方法と `.env` への設定方法、各サンプルの実行方法は `utcp-examples/README.md`（英語）に書く。
+
+各サンプルは `main` メソッドで実行できる。
+同じ処理を JUnit の動作確認テストからも呼び、接続先をテスト用スタブに向けて、API キーもネットワークもなしにビルドのたびに確かめる。
+実際の OpenWeatherMap に接続して動かすのは、利用者が API キーを用意して `main` を実行したときだけとする。
+CLI のサンプルは Unix 系の環境を前提にする。
+SSE、streamable_http、WebSocket、TCP、UDP のサンプルは作らない。
+OpenWeatherMap にこれらの方式の API がないためである。
+これらのプロトコルは結合テストで確かめる。
+
+## 検証ハーネス
+
+実装の正しさを、人の目視に頼らずローカルで繰り返し確かめるための仕組みを用意する。
+実装を担当するコーディングエージェントも、この仕組みで自分の変更を検証してから完了を報告する。
+実装の最初に整備し、以降のタスクはすべてこの検査を通すことを完了条件にする。
+
+### 検査の構成
+
+| 検査 | 道具 | 確かめること |
+| --- | --- | --- |
+| 書式 | Spotless（Eclipse JDT のフォーマッター） | コードの書式がそろっていること。書式の設定はリポジトリーに置いた Eclipse のフォーマッター設定ファイル（XML）で決める。`spotless:apply` で自動整形できる |
+| コンパイル時の静的解析 | Error Prone、NullAway | よくある誤りのパターンと、`null` の取り扱いの誤り。警告はビルドエラーにする |
+| バイトコードの静的解析 | SpotBugs、Find Security Bugs | 不具合のパターンと、コマンド注入やサーバー側リクエスト偽造などの安全上の問題 |
+| 規約 | Checkstyle | 書式以外の規約（命名、公開 API の Javadoc）。書式は Spotless に任せ、重複する規則は無効にする |
+| 単体テスト | JUnit 5、AssertJ（Surefire で実行） | クラス単位の振る舞い |
+| 結合テスト | JUnit 5、JDK 標準の HTTP サーバー（Failsafe で実行） | マニュアル登録からツール呼び出しまでの一連の処理 |
+| アーキテクチャテスト | ArchUnit | 依存の向きと公開 API の規則（下表） |
+| 網羅率 | JaCoCo | 行の網羅率80%以上、分岐の網羅率70%以上を下限とし、下回ったらビルドを失敗させる |
+| 総合的な品質 | SonarQube（ローカルの Docker） | 重複、複雑度、セキュリティーホットスポットを含む品質ゲートを通ること |
+| 文書 | markdownlint-cli2 | `docs/` と README の Markdown の構文 |
+
+静的解析は道具ごとに役割を分けた。
+Error Prone はコンパイル中に誤りを止め、SpotBugs はコンパイル後のバイトコードを見て、Error Prone が扱わない不具合と安全上の問題を見つける。
+PMD は Error Prone、SpotBugs、Checkstyle と検出範囲が重なるため使わない。
+網羅率の下限は経験則の値であり、運用しながら見直す。
+
+### アーキテクチャテストの規則
+
+アーキテクチャテストは専用のモジュール `utcp-architecture-tests` に置き、全モジュールのクラスを対象に検査する。
+
+| 規則 | 理由 |
+| --- | --- |
+| `utcp-core` はプロトコルのモジュールに依存しない | コアを変えずにプロトコルを足せる構成を保つ |
+| プロトコルのモジュールは `utcp-core` の `spi`、`data`、`exception`、`registry` だけを使い、`impl` と `client` の実装クラスに依存しない | 実装の差し替えを妨げない |
+| プロトコルのモジュールどうしは依存しない（`utcp-openapi` への依存を除く） | 利用者が必要なプロトコルだけを選べるようにする |
+| 公開 API のシグネチャーに Jackson の型（`tools.jackson`）を出さない | 利用者を Jackson の版に縛らない |
+| パッケージ間に循環依存を作らない | 変更の影響範囲を追えるようにする |
+| `utcp-examples` にはどのモジュールも依存しない | サンプルを公開物に混ぜない |
+
+### 実行方法
+
+| 用途 | コマンド | 内容 |
+| --- | --- | --- |
+| 通常の検証 | `mvn verify` | 書式、静的解析、規約、単体テスト、結合テスト、アーキテクチャテスト、網羅率の下限をまとめて検査する |
+| 書式の修正 | `mvn spotless:apply` | 書式を自動で直す |
+| SonarQube の解析 | `mvn verify -Psonar` | ローカルで起動した SonarQube に解析結果を送り、品質ゲートの結果を待って成否を返す |
+| 文書の検査 | `markdownlint-cli2 "docs/**/*.md" README.md` | Markdown の構文を検査する |
+
+SonarQube は公式の Docker イメージ（Community Build）をローカルで起動して使う。
+起動用の Compose ファイルをリポジトリーに置き、解析結果を外部のサービスへ送らない。
+検証コマンドと、完了前に通すべき検査はリポジトリーの `CLAUDE.md` に書き、コーディングエージェントが毎回同じ手順で検証できるようにする。
+CI（GitHub Actions）では `mvn verify` と文書の検査を実行する。
+
+各道具の版、Error Prone を動かすための JVM の起動オプション、SonarQube の Docker イメージのタグは、このセッションでは確認していない。
+検証ハーネスを整備するタスクで公式文書を確認して固定する。
+
+## 採用する外部ライブラリー
+
+| 用途 | ライブラリー | 採用理由 |
+| --- | --- | --- |
+| JSON | Jackson 3（`tools.jackson.core:jackson-databind`） | MCP Java SDK の標準構成が Jackson 3 を使うため、版をそろえられる。Jackson 3 は JDK 17 以上を要求し、Java 21 の前提を満たす |
+| YAML | Jackson 3 の YAML 形式モジュール | 設定ファイル、OpenAPI 仕様、マニュアルの YAML 読み込みに使う |
+| HTTP | JDK 標準の `java.net.http.HttpClient` | 追加の依存が不要で、リダイレクトを自前で制御できる |
+| MCP | MCP Java SDK（`io.modelcontextprotocol.sdk:mcp`） | 公式 SDK で、stdio と Streamable HTTP の接続方式を備える |
+| WebSocket | JDK 標準の `java.net.http.WebSocket` | 追加の依存が不要 |
+| テスト | JUnit 5、AssertJ、JDK 標準の `com.sun.net.httpserver` | 外部サーバーなしで HTTP の結合テストができる |
+
+検証ハーネスで使う道具は「検証ハーネス」に挙げた。
+
+dotenv ファイルの読み込みは、`KEY=VALUE`、引用符、`export` 接頭辞、コメントを扱う小さなパーサーを自作する。
+この程度の構文のために依存ライブラリーを増やさないためである。
+各ライブラリーの具体的な版と、MCP Java SDK が要求する Java の最低版は、このセッションでは確認していない。
+ビルド構成を作る作業（TASK-001）で確認して固定する。
+
+## テストと検証の方針
+
+テストは仕様をもとに独自に書く。
+Python SDK は、次の3つの使い方で検証に役立てる。
+
+| 検証 | 内容 |
+| --- | --- |
+| テスト観点の照合 | Python SDK のテストが確認している観点（特に安全対策のテスト `test_redirect_security.py`、`test_remote_loopback_bypass.py`、`test_cli_security.py` など）を一覧にし、Java のテストに漏れがないかを照らし合わせる |
+| 相互運用 | 仕様リポジトリーと Python SDK に含まれる JSON 例（`sample_tools.json`、`static/manuals/newsapi_manual.json` など）を Java で読み込み、書き出し、再度読み込んで同じ値になることを確認する |
+| 振る舞いの照合 | OpenAPI 変換、変数置換、マニュアル名の正規化について、同じ入力を Python SDK に与えた結果を期待値として保存し、Java の結果と比べる。食い違いが見つかったら、仕様に照らしてどちらが正しいかを判断する |
+
+テストの実行と品質の検査は「検証ハーネス」の仕組みで行う。
+
+## 仕様の記載が食い違う箇所の判断
+
+| 項目 | 仕様文書 | API リファレンス（`docs/api/`） | 判断と理由 |
+| --- | --- | --- | --- |
+| text プロトコルの項目 | `file_path` でファイルを読む（`docs/protocols/text.md`） | `content` で文字列を受け取る。ファイルは `file` プロトコルが扱う | API リファレンスに従う。文字列とファイルでプロトコルを分けると、text はファイルシステムに触れずに済み、役割が明確になる。`file_path` を渡された場合は、file プロトコルを案内するエラーにする |
+| クライアント設定ファイルの形式 | YAML の例がある（`docs/implementation.md`） | 記載なし | JSON と YAML の両方を読む。仕様文書の例をそのまま使えるようにする |
+| HTTP コールテンプレートの `verify_ssl`、`timeout` | 例に記載がある（`docs/security.md`） | 項目がない | 実装しない。`verify_ssl` を無効にできると、仕様が必須とする TLS の規則を設定で破れてしまう。`timeout` は単位の定義がなく、意味を決められない |
+| `$VAR` 形式の変数 | `${VAR}` だけを説明している | `$` で始まる値も変数として扱うと書かれている（`api_key_auth.md`） | 両方を置換する。マニュアルは複数の実装で共有されるため、API リファレンスの書き方で作られたマニュアルも読めるようにする |
+| `utcp_version` の既定値 | 例では `1.0.1` | 型が文字列とあるだけ | このライブラリーが対応する仕様の版を入れる。項目名のとおり、マニュアルが準拠する UTCP の版を表すためである |
+| 定義されたプロトコル | http、cli、sse、streamable_http、text、mcp。GraphQL は `docs/index.md` の利点の表で名前が出るだけ | 加えて file、websocket、tcp、udp | 仕様文書か API リファレンスに定義があるものをすべて実装する。GraphQL はどちらにも定義がないため実装しない |
+
+## 実行計画
+
+タスクは [task.md](task.md) にまとめた。
+マイルストーンは1つとし、コア、全プロトコル、サンプル実装を含める。
+
+## ライセンス
+
+本リポジトリーのライセンスは MIT とする。
+参照先のライセンスは次のとおり。
+
+| 参照先 | ライセンス |
+| --- | --- |
+| utcp-specification の仕様文書（本文、プロトコルの説明、コード例など） | Apache-2.0 |
+| utcp-specification の `docs/api/` 以下 | MPL-2.0 |
+| python-utcp | MPL-2.0 |
+
+MIT を保つため、Python SDK のコードやテストは翻訳もコピーもせず、検証の材料としてだけ使う。
+仕様文書のコード例をそのまま取り込む場合は、Apache-2.0 の条件（ライセンス文と著作権表示の保持）に従う。

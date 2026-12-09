@@ -1,0 +1,8 @@
+{
+  "config": {
+    "MD013": false,
+    "MD024": false,
+    // Do not count the front matter title of task.md as a top-level heading
+    "MD025": { "front_matter_title": "" }
+  }
+}
