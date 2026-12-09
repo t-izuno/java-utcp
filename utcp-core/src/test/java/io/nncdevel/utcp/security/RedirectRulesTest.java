@@ -107,6 +107,13 @@ class RedirectRulesTest {
         assertThat(RedirectRules.withoutCredentialQuery(URI.create(uri), API_KEYS)).isEqualTo(URI.create(expected));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/t?api_key=1", "mailto:a@b.example?api_key=1"})
+    void withoutCredentialQueryRejectsAUrlWithoutSchemeOrAuthority(String uri) {
+        assertThatThrownBy(() -> RedirectRules.withoutCredentialQuery(URI.create(uri), API_KEYS))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("Not an absolute URL");
+    }
+
     @Test
     void withoutCredentialQueryWithoutNamesReturnsTheSameUrl() {
         URI uri = URI.create("https://b.example/t?api_key=1");

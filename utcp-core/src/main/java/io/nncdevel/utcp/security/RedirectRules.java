@@ -117,12 +117,16 @@ public final class RedirectRules {
      * Parameter names are compared after percent-decoding. Other parameters keep their order and encoding, and the
      * fragment is kept.
      *
-     * @param uri the redirect target
+     * @param uri the redirect target, an absolute URL with an authority
      * @param credentials the credential locations of the request
      * @return the URL without the parameters named by {@link CredentialLocations#queryParameterNames()}; the same URL
      * when it has no query or no names are given
+     * @throws IllegalArgumentException if the URL is relative or has no authority
      */
     public static URI withoutCredentialQuery(URI uri, CredentialLocations credentials) {
+        if (uri.getScheme() == null || uri.getRawAuthority() == null) {
+            throw new IllegalArgumentException("Not an absolute URL with an authority: " + TrustBoundary.redact(uri));
+        }
         Set<String> names = credentials.queryParameterNames();
         String query = uri.getRawQuery();
         if (query == null || names.isEmpty()) {
