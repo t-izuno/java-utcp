@@ -64,7 +64,7 @@ class TextOpenApiIT {
 
     @Test
     void appliesAuthToolsWithKeyFromDotEnvFile() throws IOException {
-        Files.writeString(rootDir.resolve("pets.env"), "PET_TOKEN=from-dotenv\n");
+        Files.writeString(rootDir.resolve("pets.env"), "pets_PET_TOKEN=from-dotenv\n");
 
         try (LoopbackHttpServer server = new LoopbackHttpServer(200, "{\"name\":\"Pochi\"}");
                 UtcpClient client = Utcp.createClient(rootDir, Map.of("load_variables_from", List.of(Map.of(

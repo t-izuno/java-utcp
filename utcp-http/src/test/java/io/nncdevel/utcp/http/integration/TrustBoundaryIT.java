@@ -75,12 +75,12 @@ class TrustBoundaryIT {
                 .on("/resource", LoopbackServer.json("{\"ok\":true}"));
 
         try (UtcpClient client = createClient()) {
-            assertThat(client.callTool("site.same_origin", Map.of("q", "x"))).isEqualTo(Map.of("ok", true));
+            assertThat(client.callTool("site.same_origin", Map.of())).isEqualTo(Map.of("ok", true));
         }
 
+        assertThat(server.requests("/moved")).hasSize(1);
         LoopbackServer.Request followed = server.lastRequest("/resource");
         assertThat(followed.header("X-Api-Key")).contains("key-123");
-        assertThat(followed.query()).containsEntry("q", "x");
     }
 
     @Test

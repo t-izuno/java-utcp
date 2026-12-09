@@ -13,6 +13,14 @@
   <artifactId>utcp-websocket</artifactId>
   <name>utcp-websocket</name>
 
+  <properties>
+    <!-- Coverage minimums: the values measured when they were set, rounded down -->
+    <coverage.unit.line.minimum>0.9922</coverage.unit.line.minimum>
+    <coverage.unit.branch.minimum>1.0000</coverage.unit.branch.minimum>
+    <coverage.integration.line.minimum>0.6699</coverage.integration.line.minimum>
+    <coverage.integration.branch.minimum>0.5659</coverage.integration.branch.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.nncdevel.utcp</groupId>

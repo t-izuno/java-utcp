@@ -162,10 +162,12 @@ class ManualRegistrationIT {
                 .on("/weather/", LoopbackServer.json("{\"sky\":\"snow\"}"));
 
         try (UtcpClient client = Utcp.createClient(rootDir, Map.of("manual_call_templates", List.of(Map.of("name",
-                "events", "call_template_type", "sse", "url", server.url("/sse-manual")), Map.of("name", "stream",
-                        "call_template_type", "streamable_http", "http_method", "POST", "url", server.url(
-                                "/stream-manual")))))) {
-            assertThat(client.searchTools("forecast", 10)).extracting(Tool::name).containsExactlyInAnyOrder(
+                "events", "call_template_type", "sse", "url", server.url("/sse-manual"),
+                "allowed_communication_protocols", List.of("http")),
+                Map.of("name", "stream", "call_template_type",
+                        "streamable_http", "http_method", "POST", "url", server.url("/stream-manual"),
+                        "allowed_communication_protocols", List.of("http")))))) {
+            assertThat(client.searchTools("forecast", 2)).extracting(Tool::name).containsExactlyInAnyOrder(
                     "events.get_weather", "stream.get_weather");
             assertThat(client.callTool("events.get_weather", Map.of("city", "Sapporo"))).isEqualTo(Map.of("sky",
                     "snow"));

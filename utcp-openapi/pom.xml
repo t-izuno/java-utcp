@@ -13,6 +13,12 @@
   <artifactId>utcp-openapi</artifactId>
   <name>utcp-openapi</name>
 
+  <properties>
+    <!-- Coverage minimums: the values measured when they were set, rounded down -->
+    <coverage.unit.line.minimum>1.0000</coverage.unit.line.minimum>
+    <coverage.unit.branch.minimum>1.0000</coverage.unit.branch.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.nncdevel.utcp</groupId>

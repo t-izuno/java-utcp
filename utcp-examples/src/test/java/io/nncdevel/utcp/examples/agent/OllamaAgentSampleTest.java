@@ -52,42 +52,6 @@ class OllamaAgentSampleTest {
     }
 
     @Test
-    void run_withStubOptionAndQuestion_asksTheQuestionWithToolsThatCallAStartedStubAndPrintsTheOutcome() {
-        try (SampleFixture fixture = SampleFixture.start(tempDir);
-                ScriptedOllamaServer server = ScriptedOllamaServer.replyingWith(toolCall(
-                        "openweather.direct_geocoding", "{\"q\":\"London,GB\"}"), answer("In England."))) {
-            String printed = run(List.of("--stub", "Where", "is", "London?"), Map.of("OLLAMA_BASE_URL", server
-                    .baseUrl(), "OLLAMA_MODEL", "gpt-oss:20b"), fixture.rootDir());
-
-            assertThat(printed).isEqualTo("""
-                    Model: gpt-oss:20b
-                    Question: Where is London?
-                    Tool call: openweather.direct_geocoding {q=London,GB}
-                    Answer: In England.
-                    """);
-            assertThat(server.requests()).extracting(request -> request.get("model")).containsExactly("gpt-oss:20b",
-                    "gpt-oss:20b");
-            assertThat(fixture.stub().requests()).isEmpty();
-        }
-    }
-
-    @Test
-    void run_withoutArguments_asksTheDefaultQuestionOfTheDefaultModelWithTheVariablesOfTheEnvFile() {
-        try (SampleFixture fixture = SampleFixture.start(tempDir);
-                ScriptedOllamaServer server = ScriptedOllamaServer.replyingWith(toolCall(
-                        "openweather.direct_geocoding", "{\"q\":\"Tokyo\"}"))) {
-            String printed = run(List.of(), Map.of("OLLAMA_BASE_URL", server.baseUrl()), fixture.rootDir());
-
-            assertThat(printed).startsWith("""
-                    Model: qwen3:14b
-                    Question: What is the weather in Tokyo now, and will it rain tomorrow?
-                    """);
-            assertThat(fixture.stub().requests()).singleElement().satisfies(request -> assertThat(request.parameter(
-                    "q")).hasValue("Tokyo"));
-        }
-    }
-
-    @Test
     void run_withQuestionNotStartingWithTheStubOption_asksItWithTheVariablesOfTheEnvFile() {
         try (SampleFixture fixture = SampleFixture.start(tempDir);
                 ScriptedOllamaServer server = ScriptedOllamaServer.replyingWith(toolCall(

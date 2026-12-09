@@ -13,6 +13,14 @@
   <artifactId>utcp-cli</artifactId>
   <name>utcp-cli</name>
 
+  <properties>
+    <!-- Coverage minimums: the values measured when they were set, rounded down -->
+    <coverage.unit.line.minimum>0.9872</coverage.unit.line.minimum>
+    <coverage.unit.branch.minimum>0.9926</coverage.unit.branch.minimum>
+    <coverage.integration.line.minimum>0.5757</coverage.integration.line.minimum>
+    <coverage.integration.branch.minimum>0.3842</coverage.integration.branch.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.nncdevel.utcp</groupId>

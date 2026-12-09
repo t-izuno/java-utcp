@@ -120,7 +120,8 @@ class StreamingFailuresIT {
 
         try (UtcpClient client = createClient()) {
             assertThatThrownBy(() -> client.callTool("jobs.export_rows", Map.of("filter", Map.of())))
-                    .isInstanceOf(UtcpException.class).hasMessageContaining("failed with status 500").hasMessageContaining(
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("failed with status 500")
+                    .hasMessageContaining(
                             "export broke");
         }
     }
@@ -175,6 +176,7 @@ class StreamingFailuresIT {
                         "call_template_type": "streamable_http",
                         "http_method": "POST",
                         "url": "%s",
+                        "content_type": "application/json",
                         "body_field": "filter",
                         "timeout": 300
                       }

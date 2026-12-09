@@ -14,6 +14,9 @@
   <name>utcp-architecture-tests</name>
 
   <properties>
+    <!-- Coverage minimums: the values measured when they were set, rounded down -->
+    <coverage.unit.line.minimum>0.9932</coverage.unit.line.minimum>
+    <coverage.unit.branch.minimum>1.0000</coverage.unit.branch.minimum>
     <!-- Rules for this repository's own builds: not published -->
     <maven.deploy.skip>true</maven.deploy.skip>
   </properties>

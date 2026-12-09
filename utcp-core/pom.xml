@@ -13,6 +13,13 @@
   <artifactId>utcp-core</artifactId>
   <name>utcp-core</name>
 
+  <properties>
+    <!-- Coverage minimums: the values measured when they were set, rounded down. They count the second check
+         under the insertion lock in OAuth2TokenClient as missed: concurrent tests reach it only in some runs -->
+    <coverage.unit.line.minimum>0.9984</coverage.unit.line.minimum>
+    <coverage.unit.branch.minimum>0.9980</coverage.unit.branch.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>tools.jackson.core</groupId>

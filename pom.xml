@@ -38,15 +38,18 @@
     <archunit.version>1.5.1</archunit.version>
     <surefire.version>3.6.1</surefire.version>
     <!-- Coverage thresholds (see docs/design.md) -->
-    <coverage.line.minimum>0.80</coverage.line.minimum>
-    <coverage.branch.minimum>0.70</coverage.branch.minimum>
+    <!-- Each module sets its unit and integration test minimums to the values measured when they were set -->
+    <coverage.unit.line.minimum>0.80</coverage.unit.line.minimum>
+    <coverage.unit.branch.minimum>0.70</coverage.unit.branch.minimum>
+    <coverage.integration.line.minimum>0</coverage.integration.line.minimum>
+    <coverage.integration.branch.minimum>0</coverage.integration.branch.minimum>
     <coverage.check.skip>false</coverage.check.skip>
     <!-- Empty default so surefire/failsafe start when JaCoCo does not set it -->
     <argLine/>
     <sonar.host.url>http://localhost:9000</sonar.host.url>
     <sonar.qualitygate.wait>true</sonar.qualitygate.wait>
     <sonar.projectKey>java-utcp</sonar.projectKey>
-    <sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
+    <sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml,${project.build.directory}/site/jacoco-it/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
   </properties>
   <dependencyManagement>
     <dependencies>
@@ -499,7 +502,8 @@
             </execution>
           </executions>
         </plugin>
-        <!-- Declared after failsafe so the threshold check sees unit and integration test data -->
+        <!-- Unit and integration test coverage are recorded, reported and checked separately; a module without
+             integration tests has no integration data, and JaCoCo skips its integration report and check -->
         <plugin>
           <groupId>org.jacoco</groupId>
           <artifactId>jacoco-maven-plugin</artifactId>
@@ -513,19 +517,20 @@
             </execution>
             <execution>
               <id>report</id>
-              <phase>post-integration-test</phase>
+              <phase>test</phase>
               <goals>
                 <goal>report</goal>
               </goals>
             </execution>
             <execution>
               <id>check</id>
-              <phase>verify</phase>
+              <phase>test</phase>
               <goals>
                 <goal>check</goal>
               </goals>
               <configuration>
                 <skip>${coverage.check.skip}</skip>
+                <dataFile>${project.build.directory}/jacoco.exec</dataFile>
                 <rules>
                   <rule>
                     <element>BUNDLE</element>
@@ -533,12 +538,52 @@
                       <limit>
                         <counter>LINE</counter>
                         <value>COVEREDRATIO</value>
-                        <minimum>${coverage.line.minimum}</minimum>
+                        <minimum>${coverage.unit.line.minimum}</minimum>
                       </limit>
                       <limit>
                         <counter>BRANCH</counter>
                         <value>COVEREDRATIO</value>
-                        <minimum>${coverage.branch.minimum}</minimum>
+                        <minimum>${coverage.unit.branch.minimum}</minimum>
+                      </limit>
+                    </limits>
+                  </rule>
+                </rules>
+              </configuration>
+            </execution>
+            <execution>
+              <id>prepare-agent-integration</id>
+              <goals>
+                <goal>prepare-agent-integration</goal>
+              </goals>
+            </execution>
+            <execution>
+              <id>report-integration</id>
+              <goals>
+                <goal>report-integration</goal>
+              </goals>
+            </execution>
+            <execution>
+              <id>check-integration</id>
+              <phase>verify</phase>
+              <goals>
+                <goal>check</goal>
+              </goals>
+              <configuration>
+                <skip>${coverage.check.skip}</skip>
+                <dataFile>${project.build.directory}/jacoco-it.exec</dataFile>
+                <rules>
+                  <rule>
+                    <element>BUNDLE</element>
+                    <limits>
+                      <limit>
+                        <counter>LINE</counter>
+                        <value>COVEREDRATIO</value>
+                        <minimum>${coverage.integration.line.minimum}</minimum>
+                      </limit>
+                      <limit>
+                        <counter>BRANCH</counter>
+                        <value>COVEREDRATIO</value>
+                        <minimum>${coverage.integration.branch.minimum}</minimum>
                       </limit>
                     </limits>
                   </rule>

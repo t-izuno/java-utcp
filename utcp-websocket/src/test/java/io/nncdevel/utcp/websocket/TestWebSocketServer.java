@@ -26,7 +26,7 @@ import org.jspecify.annotations.Nullable;
  * A minimal WebSocket server (RFC 6455) on a loopback port, for tests. It records every opening handshake and lets a
  * test answer it with a connection handler or with a plain HTTP status such as a redirect.
  */
-final class TestWebSocketServer implements AutoCloseable {
+public final class TestWebSocketServer implements AutoCloseable {
 
     private static final String ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -50,7 +50,7 @@ final class TestWebSocketServer implements AutoCloseable {
      * @param target the request target, path and query
      * @param headers the headers, keyed by lower-case name
      */
-    record Handshake(String target, Map<String, String> headers) {
+    public record Handshake(String target, Map<String, String> headers) {
 
         /**
          * Returns a header.
@@ -59,13 +59,13 @@ final class TestWebSocketServer implements AutoCloseable {
          * @return the value, or {@code null}
          */
         @Nullable
-        String header(String name) {
+        public String header(String name) {
             return headers.get(name.toLowerCase(Locale.ROOT));
         }
     }
 
     /** Decides how a handshake is answered. */
-    interface Responder {
+    public interface Responder {
 
         /**
          * Answers a handshake.
@@ -77,7 +77,7 @@ final class TestWebSocketServer implements AutoCloseable {
     }
 
     /** The answer to a handshake. */
-    sealed interface Reply {
+    public sealed interface Reply {
     }
 
     /**
@@ -85,7 +85,7 @@ final class TestWebSocketServer implements AutoCloseable {
      *
      * @param handler the handler
      */
-    record Accept(ConnectionHandler handler) implements Reply {
+    public record Accept(ConnectionHandler handler) implements Reply {
     }
 
     /**
@@ -94,11 +94,11 @@ final class TestWebSocketServer implements AutoCloseable {
      * @param status the status code
      * @param location the {@code Location} header, or {@code null}
      */
-    record Status(int status, @Nullable String location) implements Reply {
+    public record Status(int status, @Nullable String location) implements Reply {
     }
 
     /** Talks to one accepted client. */
-    interface ConnectionHandler {
+    public interface ConnectionHandler {
 
         /**
          * Handles the connection; the server closes it afterwards.
@@ -134,7 +134,7 @@ final class TestWebSocketServer implements AutoCloseable {
      * @return the running server
      * @throws IOException if the port cannot be opened
      */
-    static TestWebSocketServer start(Responder responder) throws IOException {
+    public static TestWebSocketServer start(Responder responder) throws IOException {
         return new TestWebSocketServer(responder);
     }
 
@@ -145,7 +145,7 @@ final class TestWebSocketServer implements AutoCloseable {
      * @return the running server
      * @throws IOException if the port cannot be opened
      */
-    static TestWebSocketServer accepting(ConnectionHandler handler) throws IOException {
+    public static TestWebSocketServer accepting(ConnectionHandler handler) throws IOException {
         return new TestWebSocketServer(handshake -> new Accept(handler));
     }
 
@@ -155,7 +155,7 @@ final class TestWebSocketServer implements AutoCloseable {
      * @param pathAndQuery the path, starting with {@code /}
      * @return the URL
      */
-    String url(String pathAndQuery) {
+    public String url(String pathAndQuery) {
         return "ws://127.0.0.1:" + port() + pathAndQuery;
     }
 
@@ -164,7 +164,7 @@ final class TestWebSocketServer implements AutoCloseable {
      *
      * @return the port
      */
-    int port() {
+    public int port() {
         return serverSocket.getLocalPort();
     }
 
@@ -173,7 +173,7 @@ final class TestWebSocketServer implements AutoCloseable {
      *
      * @return the handshakes in arrival order
      */
-    List<Handshake> handshakes() {
+    public List<Handshake> handshakes() {
         return List.copyOf(handshakes);
     }
 
@@ -182,7 +182,7 @@ final class TestWebSocketServer implements AutoCloseable {
      *
      * @return the connections in arrival order
      */
-    List<Connection> connections() {
+    public List<Connection> connections() {
         return List.copyOf(connections);
     }
 
@@ -281,7 +281,7 @@ final class TestWebSocketServer implements AutoCloseable {
     }
 
     /** One accepted connection, seen from the server. */
-    static final class Connection {
+    public static final class Connection {
 
         private final InputStream in;
 
@@ -301,7 +301,7 @@ final class TestWebSocketServer implements AutoCloseable {
          * @throws IOException if reading fails
          */
         @Nullable
-        String receiveText() throws IOException {
+        public String receiveText() throws IOException {
             ByteArrayOutputStream message = new ByteArrayOutputStream();
             while (true) {
                 int first = readFrameStart();
@@ -343,7 +343,7 @@ final class TestWebSocketServer implements AutoCloseable {
          *
          * @return {@code true} after the client closed it
          */
-        boolean isClosedByPeer() {
+        public boolean isClosedByPeer() {
             return closedByPeer;
         }
 
@@ -353,7 +353,7 @@ final class TestWebSocketServer implements AutoCloseable {
          * @param text the message
          * @throws IOException if writing fails
          */
-        void sendText(String text) throws IOException {
+        public void sendText(String text) throws IOException {
             writeFrame(OP_TEXT, text.getBytes(StandardCharsets.UTF_8), true);
         }
 
@@ -363,7 +363,7 @@ final class TestWebSocketServer implements AutoCloseable {
          * @param fragments the fragments
          * @throws IOException if writing fails
          */
-        void sendFragmentedText(String... fragments) throws IOException {
+        public void sendFragmentedText(String... fragments) throws IOException {
             for (int i = 0; i < fragments.length; i++) {
                 writeFrame(i == 0 ? OP_TEXT : OP_CONTINUATION, fragments[i].getBytes(StandardCharsets.UTF_8),
                         i == fragments.length - 1);
@@ -376,7 +376,7 @@ final class TestWebSocketServer implements AutoCloseable {
          * @param bytes the message
          * @throws IOException if writing fails
          */
-        void sendBinary(byte[] bytes) throws IOException {
+        public void sendBinary(byte[] bytes) throws IOException {
             writeFrame(OP_BINARY, bytes, true);
         }
 
@@ -385,7 +385,7 @@ final class TestWebSocketServer implements AutoCloseable {
          *
          * @throws IOException if writing fails
          */
-        void sendReservedOpcodeFrame() throws IOException {
+        public void sendReservedOpcodeFrame() throws IOException {
             writeFrame(OP_RESERVED, new byte[0], true);
         }
 
@@ -394,7 +394,7 @@ final class TestWebSocketServer implements AutoCloseable {
          *
          * @throws IOException if writing fails
          */
-        void close() throws IOException {
+        public void close() throws IOException {
             try {
                 writeFrame(OP_CLOSE, new byte[]{0x03, (byte) 0xE8}, true);
             } catch (SocketException e) {

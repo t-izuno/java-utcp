@@ -1,4 +1,4 @@
-package io.nncdevel.utcp.examples.openapi;
+package io.nncdevel.utcp.examples.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -7,6 +7,7 @@ import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.examples.environment.SampleFixture;
 import io.nncdevel.utcp.examples.environment.SampleSetup;
+import io.nncdevel.utcp.examples.openapi.OpenApiSample;
 import io.nncdevel.utcp.examples.stub.OpenWeatherStubServer.RecordedRequest;
 import io.nncdevel.utcp.examples.weather.WeatherReport;
 import io.nncdevel.utcp.exception.UtcpException;
@@ -21,7 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-class OpenApiSampleTest {
+class OpenApiSampleIT {
 
     private static final String STUB_OPENAPI_FILE = SampleSetup.DEFINITIONS_DIRECTORY + "/stub-openapi.yaml";
 

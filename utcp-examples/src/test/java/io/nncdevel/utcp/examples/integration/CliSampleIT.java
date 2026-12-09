@@ -1,10 +1,11 @@
-package io.nncdevel.utcp.examples.cli;
+package io.nncdevel.utcp.examples.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.Tool;
+import io.nncdevel.utcp.examples.cli.CliSample;
 import io.nncdevel.utcp.examples.environment.SampleFixture;
 import io.nncdevel.utcp.examples.stub.OpenWeatherStubServer.RecordedRequest;
 import io.nncdevel.utcp.examples.weather.WeatherReport;
@@ -19,7 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** Runs the command as child processes through Bash, as the sample does; the sample targets Unix-like systems. */
 @DisabledOnOs(OS.WINDOWS)
-class CliSampleTest {
+class CliSampleIT {
 
     @TempDir
     Path tempDir;

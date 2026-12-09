@@ -1,4 +1,4 @@
-package io.nncdevel.utcp.examples.manual;
+package io.nncdevel.utcp.examples.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -7,6 +7,7 @@ import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.examples.environment.SampleFixture;
 import io.nncdevel.utcp.examples.environment.SampleSetup;
+import io.nncdevel.utcp.examples.manual.FileManualSample;
 import io.nncdevel.utcp.examples.stub.OpenWeatherStubServer.RecordedRequest;
 import io.nncdevel.utcp.examples.weather.WeatherLookup;
 import io.nncdevel.utcp.examples.weather.WeatherReport;
@@ -23,7 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-class FileManualSampleTest {
+class FileManualSampleIT {
 
     @TempDir
     Path tempDir;

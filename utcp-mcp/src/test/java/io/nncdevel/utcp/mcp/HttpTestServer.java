@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * answers with a JSON-RPC error, {@code dropped}, which closes the connection without an answer, and
  * {@code dropped_together}, which does the same once two of its calls are waiting. Requests are served concurrently.
  */
-final class HttpTestServer implements AutoCloseable {
+public final class HttpTestServer implements AutoCloseable {
 
     private static final int OK = 200;
 
@@ -74,7 +74,7 @@ final class HttpTestServer implements AutoCloseable {
      *
      * @throws IOException if the server cannot be started
      */
-    HttpTestServer() throws IOException {
+    public HttpTestServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/mcp", this::mcp);
         server.createContext(FAULTY_PATH, this::mcp);
@@ -98,27 +98,27 @@ final class HttpTestServer implements AutoCloseable {
      * @param path the path, starting with {@code /}
      * @return the URL on 127.0.0.1
      */
-    String url(String path) {
+    public String url(String path) {
         return "http://127.0.0.1:" + server.getAddress().getPort() + path;
     }
 
     /** Returns the number of tokens issued. */
-    int tokensIssued() {
+    public int tokensIssued() {
         return tokensIssued.get();
     }
 
     /** Returns the number of MCP sessions initialized. */
-    int initializations() {
+    public int initializations() {
         return initializations.get();
     }
 
     /** Returns the number of requests that reached {@code /target}. */
-    int targetHits() {
+    public int targetHits() {
         return targetHits.get();
     }
 
     /** Returns the {@code Authorization} headers of the MCP requests received, {@code none} when absent. */
-    List<String> authorizations() {
+    public List<String> authorizations() {
         return List.copyOf(authorizations);
     }
 

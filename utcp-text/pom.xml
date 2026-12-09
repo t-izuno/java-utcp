@@ -13,6 +13,14 @@
   <artifactId>utcp-text</artifactId>
   <name>utcp-text</name>
 
+  <properties>
+    <!-- Coverage minimums: the values measured when they were set, rounded down -->
+    <coverage.unit.line.minimum>1.0000</coverage.unit.line.minimum>
+    <coverage.unit.branch.minimum>1.0000</coverage.unit.branch.minimum>
+    <coverage.integration.line.minimum>0.8852</coverage.integration.line.minimum>
+    <coverage.integration.branch.minimum>0.7142</coverage.integration.branch.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.nncdevel.utcp</groupId>

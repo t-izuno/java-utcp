@@ -19,7 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * A fake Ollama {@code /api/chat} endpoint on loopback that answers with scripted assistant messages, in order, and
  * then with {@link #FINAL_ANSWER} for every further request. It records the parsed request bodies.
  */
-final class ScriptedOllamaServer implements AutoCloseable {
+public final class ScriptedOllamaServer implements AutoCloseable {
 
     /** The answer given once the script is used up. */
     static final String FINAL_ANSWER = "Done.";
@@ -49,7 +49,7 @@ final class ScriptedOllamaServer implements AutoCloseable {
      * @param messages the JSON of each assistant message, such as {@link #toolCall} or {@link #answer}
      * @return the started server
      */
-    static ScriptedOllamaServer replyingWith(String... messages) {
+    public static ScriptedOllamaServer replyingWith(String... messages) {
         List<Response> script = List.of(messages).stream().map(ScriptedOllamaServer::chatResponse).toList();
         return new ScriptedOllamaServer(script, chatResponse(answer(FINAL_ANSWER)));
     }
@@ -82,7 +82,7 @@ final class ScriptedOllamaServer implements AutoCloseable {
      * @param argumentsJson the JSON of the arguments value, usually an object
      * @return the JSON of the message
      */
-    static String toolCall(String tool, String argumentsJson) {
+    public static String toolCall(String tool, String argumentsJson) {
         return "{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_1\",\"function\":{\"index\":0,"
                 + "\"name\":" + JSON.writeJson(tool) + ",\"arguments\":" + argumentsJson + "}}]}";
     }
@@ -93,7 +93,7 @@ final class ScriptedOllamaServer implements AutoCloseable {
      * @param text the answer
      * @return the JSON of the message
      */
-    static String answer(String text) {
+    public static String answer(String text) {
         return "{\"role\":\"assistant\",\"content\":" + JSON.writeJson(text) + "}";
     }
 
@@ -102,7 +102,7 @@ final class ScriptedOllamaServer implements AutoCloseable {
      *
      * @return the URL, without a trailing slash
      */
-    String baseUrl() {
+    public String baseUrl() {
         return "http://127.0.0.1:" + server.getAddress().getPort();
     }
 
@@ -111,7 +111,7 @@ final class ScriptedOllamaServer implements AutoCloseable {
      *
      * @return the request bodies, in arrival order
      */
-    List<Map<String, Object>> requests() {
+    public List<Map<String, Object>> requests() {
         return List.copyOf(requests);
     }
 
@@ -122,7 +122,7 @@ final class ScriptedOllamaServer implements AutoCloseable {
      * @param field the name of the list field
      * @return the objects, in order
      */
-    List<Map<String, Object>> objects(int request, String field) {
+    public List<Map<String, Object>> objects(int request, String field) {
         List<?> list = (List<?>) requests.get(request).get(field);
         return list.stream().map(ScriptedOllamaServer::object).toList();
     }
@@ -132,7 +132,7 @@ final class ScriptedOllamaServer implements AutoCloseable {
      *
      * @return the message
      */
-    Map<String, Object> lastMessage() {
+    public Map<String, Object> lastMessage() {
         List<Map<String, Object>> messages = objects(requests.size() - 1, "messages");
         return messages.get(messages.size() - 1);
     }

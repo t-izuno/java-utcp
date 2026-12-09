@@ -13,6 +13,14 @@
   <artifactId>utcp-socket</artifactId>
   <name>utcp-socket</name>
 
+  <properties>
+    <!-- Coverage minimums: the values measured when they were set, rounded down -->
+    <coverage.unit.line.minimum>0.9974</coverage.unit.line.minimum>
+    <coverage.unit.branch.minimum>0.9946</coverage.unit.branch.minimum>
+    <coverage.integration.line.minimum>0.7638</coverage.integration.line.minimum>
+    <coverage.integration.branch.minimum>0.5053</coverage.integration.branch.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.nncdevel.utcp</groupId>
