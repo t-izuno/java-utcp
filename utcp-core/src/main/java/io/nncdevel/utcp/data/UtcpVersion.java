@@ -1,4 +1,4 @@
-package io.nncdevel.utcp;
+package io.nncdevel.utcp.data;
 
 /** Version information of the UTCP specification that this library implements. */
 public final class UtcpVersion {

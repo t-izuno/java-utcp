@@ -20,23 +20,24 @@ If the code and `docs/design.md` disagree, report the divergence instead of sile
 
 ## Commands
 
-Maven runs on JDK 21 or later and compiles with `--release 21`. `.mvn/jvm.config` holds the JVM options Error Prone needs; do not remove them.
+Always use the Maven Wrapper (`./mvnw`, Maven 3.9.15), never `mvn`. Maven runs on JDK 21 or later and compiles with `--release 21`. `.mvn/jvm.config` holds the JVM options Error Prone needs; do not remove them.
 
 | Purpose | Command |
 | --- | --- |
-| Full verification: Spotless, Error Prone + NullAway, SpotBugs + Find Security Bugs, Checkstyle, unit tests (`*Test`), integration tests (`*IT`), ArchUnit, JaCoCo thresholds | `mvn verify` |
-| Fix formatting (run before `mvn verify`) | `mvn spotless:apply` |
-| One module and the modules it needs | `mvn verify -pl <module> -am` |
-| Single unit test | `mvn test -pl <module> -am -Dtest=<Class>#<method> -Dsurefire.failIfNoSpecifiedTests=false` |
-| Single integration test | `mvn verify -pl <module> -am -Dit.test=<Class> -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false` |
-| SonarQube quality gate | `docker compose up -d`, then `SONAR_TOKEN=<token> mvn verify -Psonar` |
+| Full verification: enforcer (Java/Maven versions, dependency convergence), `dependency:analyze` (undeclared/unused dependencies), Spotless, Error Prone + NullAway, Javadoc (Checkstyle + doclint), SpotBugs + Find Security Bugs, Checkstyle, unit tests (`*Test`), integration tests (`*IT`), ArchUnit, JaCoCo thresholds | `./mvnw verify` |
+| Fix formatting (run before `./mvnw verify`) | `./mvnw spotless:apply` |
+| One module and the modules it needs | `./mvnw verify -pl <module> -am` |
+| Single unit test | `./mvnw test -pl <module> -am -Dtest=<Class>#<method> -Dsurefire.failIfNoSpecifiedTests=false` |
+| Single integration test | `./mvnw verify -pl <module> -am -Dit.test=<Class> -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false` |
+| SonarQube quality gate | `docker compose up -d`, then `SONAR_TOKEN=<token> ./mvnw verify -Psonar` |
+| Spell check (config: `cspell.json`) | `cspell --no-progress "**/*.{java,md,xml,yml,yaml,json,properties}" ".github/**/*.yml"` |
 | Markdown lint | `markdownlint-cli2 "docs/**/*.md" "**/README.md" CLAUDE.md` |
 
-Before reporting a task complete, run `mvn spotless:apply`, then `mvn verify`, and `markdownlint-cli2` when Markdown changed. All must pass.
+Before reporting a task complete, run `./mvnw spotless:apply`, then `./mvnw verify`, `cspell` (0 issues), and `markdownlint-cli2` when Markdown changed. All must pass. Fix spelling in the source; add a word to `cspell.json` only when it is an official name or a stable identifier.
 Compiler warnings fail the build (`-Werror`), and NullAway treats every type in `io.nncdevel.utcp` as non-null unless it is annotated with JSpecify `@Nullable`.
 Line coverage must stay at or above 80% and branch coverage at or above 70% per module (`coverage.check.skip` turns the check off only for modules without library code).
-Checkstyle requires Javadoc on public types and methods in main sources.
-SpotBugs exclusions live in `config/spotbugs-exclude.xml`, and every entry needs a reason.
+Checkstyle requires Javadoc with complete `@param`/`@return` on every non-private type, method, and constructor in main sources (overrides inherit theirs), and `maven-javadoc-plugin` runs with doclint in `verify`; warnings fail the build.
+Declare every functional dependency in the module that uses it, without a version; the parent POM only manages versions (`dependencyManagement`, `pluginManagement`) and carries JUnit for tests. Each module activates the harness plugins in its own `build/plugins`. SpotBugs exclusions live in `config/spotbugs-exclude.xml`, and every entry needs a reason.
 
 SonarQube runs from `compose.yaml` on `127.0.0.1:9000` and keeps the results on this machine. On a fresh instance, create an analysis token in the UI (or `POST /api/user_tokens/generate`) and pass it as `SONAR_TOKEN`.
 
@@ -46,7 +47,8 @@ Multi-module Maven project: `utcp-core` plus one module per protocol family (`ut
 
 Key points that span several modules:
 
-- **Plugin registration**: protocols, auth types, variable loaders, repositories, search strategies, and post-processors are registered into a `UtcpRegistry` instance by `UtcpPlugin` implementations found via `ServiceLoader`. JSON polymorphism (`call_template_type`, `auth_type`, ...) is resolved by a custom Jackson deserializer that looks up the registry, not by `@JsonSubTypes`. Duplicate type names are rejected unless override is explicit.
+- **Plugin registration**: protocols, auth types, variable loaders, repositories, search strategies, and post-processors are registered into a `UtcpRegistry` instance by `UtcpPlugin` implementations found via `ServiceLoader` (`META-INF/services/io.nncdevel.utcp.registry.UtcpPlugin`). Jackson only parses JSON/YAML into maps behind the `JsonCodec` interface (default `JacksonJsonCodec`), which `UtcpRegistry.jsonCodec()` holds and plugins pass to protocol constructors; never create static mappers; each type has a `Serializer` (map <-> record) registered under its type name (`call_template_type`, `auth_type`, ...), and `MapReader` gives validated access with error paths. Repository, search strategy, and post-processor configs stay as raw maps in `UtcpClientConfig` and are instantiated through `ComponentFactory` when the client is created. Duplicate type names are rejected unless `replace` is true.
+- **Package layout in utcp-core** (acyclic): `exception` <- `data` <- `client` <- `spi` <- `registry`; `impl` (incl. `UtcpClientImpl`, `CorePlugin`) may use everything; the entry point `io.nncdevel.utcp.Utcp` creates clients.
 - **Protocol lifecycle**: stateless protocols (HTTP family) are shared instances; protocols holding connections or processes (MCP, WebSocket) are registered as factories, created per client, and closed with the client.
 - **API style**: synchronous API on virtual threads. Streaming results use `ToolStream` (`Iterator` + `AutoCloseable`). Tool arguments and results are plain `Map`/`List`/`String`/`Number`/`Boolean`/`null`; Jackson types never appear in public signatures.
 - **Data model**: immutable records with snake_case JSON names; null fields are omitted on output.
@@ -54,7 +56,7 @@ Key points that span several modules:
 - **Variable substitution**: `${VAR}` and `$VAR`, namespaced per manual (`weather_api` + `API_KEY` -> `weather__api_API_KEY`), looked up in config variables, then loaders, then environment variables. Strings containing `$ref` are not substituted.
 - **Trust boundary (spec `docs/security.md`)**: only HTTPS/WSS or HTTP/WS to loopback; redirects are followed manually (`HttpClient.Redirect.NEVER`) and each hop is revalidated; credentials are never sent cross-origin; non-loopback manuals may not declare loopback tool URLs. CLI arguments are passed as environment variables, never interpolated into the command string.
 
-Dependency rules enforced by ArchUnit: `utcp-core` does not depend on protocol modules; protocol modules use only `spi`, `data`, `exception`, `registry` of core (not `impl` or `client`); protocol modules do not depend on each other except on `utcp-openapi`; no package cycles.
+Dependency rules enforced by ArchUnit: `utcp-core` does not depend on protocol modules; protocol modules use only `spi`, `data`, `exception`, `registry`, `client`, `json`, `security`, `annotation` of core (not `impl` or the root `Utcp`); protocol modules do not depend on each other except on `utcp-openapi`; no package cycles.
 
 ## Reference implementation
 

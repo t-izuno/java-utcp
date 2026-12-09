@@ -5,6 +5,7 @@ public class UtcpVariableNotFoundException extends UtcpException {
 
     private static final long serialVersionUID = 1L;
 
+    /** The fully qualified (namespaced) name of the variable that was not found. */
     private final String variableName;
 
     /**
@@ -14,7 +15,7 @@ public class UtcpVariableNotFoundException extends UtcpException {
      */
     public UtcpVariableNotFoundException(String variableName) {
         super("Variable '" + variableName + "' is not defined in the config variables, the variable loaders, or the"
-            + " environment");
+                + " environment");
         this.variableName = variableName;
     }
 

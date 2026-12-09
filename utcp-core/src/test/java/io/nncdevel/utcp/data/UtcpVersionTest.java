@@ -1,4 +1,4 @@
-package io.nncdevel.utcp;
+package io.nncdevel.utcp.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

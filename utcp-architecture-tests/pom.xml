@@ -14,51 +14,77 @@
   <name>utcp-architecture-tests</name>
 
   <properties>
+    <!-- Rules for this repository's own builds: not published -->
     <maven.deploy.skip>true</maven.deploy.skip>
-    <coverage.check.skip>true</coverage.check.skip>
   </properties>
 
+  <!-- This module must not depend on other utcp modules: utcp-core's tests depend on it, so a dependency on core would
+       form a module cycle. The rules name core types by their fully qualified names instead. -->
   <dependencies>
     <dependency>
-      <groupId>io.nncdevel.utcp</groupId>
-      <artifactId>utcp-core</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.nncdevel.utcp</groupId>
-      <artifactId>utcp-openapi</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.nncdevel.utcp</groupId>
-      <artifactId>utcp-http</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.nncdevel.utcp</groupId>
-      <artifactId>utcp-text</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.nncdevel.utcp</groupId>
-      <artifactId>utcp-file</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.nncdevel.utcp</groupId>
-      <artifactId>utcp-cli</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.nncdevel.utcp</groupId>
-      <artifactId>utcp-mcp</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.nncdevel.utcp</groupId>
-      <artifactId>utcp-websocket</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.nncdevel.utcp</groupId>
-      <artifactId>utcp-socket</artifactId>
+      <groupId>com.tngtech.archunit</groupId>
+      <artifactId>archunit</artifactId>
     </dependency>
     <dependency>
       <groupId>com.tngtech.archunit</groupId>
-      <artifactId>archunit-junit5</artifactId>
+      <artifactId>archunit-junit5-api</artifactId>
+    </dependency>
+    <!-- Runtime only: the modules that run these rules get the JUnit engine through this dependency -->
+    <dependency>
+      <groupId>com.tngtech.archunit</groupId>
+      <artifactId>archunit-junit5-engine</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.jspecify</groupId>
+      <artifactId>jspecify</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter-api</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>com.diffplug.spotless</groupId>
+        <artifactId>spotless-maven-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>com.github.spotbugs</groupId>
+        <artifactId>spotbugs-maven-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-checkstyle-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-javadoc-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
 </project>

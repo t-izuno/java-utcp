@@ -19,7 +19,7 @@ related:
   未確認事項を明記する。判断がつかない場合は 🧪 に倒す
 - 🧪 から ✅ への更新はユーザーのレビュー承認をもって行う
 - DependsOn のタスクがすべて ✅ でないタスクには着手しない
-- TASK-008 の完了後は、すべてのタスクで `mvn verify` を通すことを完了条件に含める
+- TASK-008 の完了後は、すべてのタスクで `./mvnw verify` を通すことを完了条件に含める
 - `docs/design.md` と `docs/task.md` 以外の文書（README、CLAUDE.md、Javadoc、コード内のコメント）は英語で書く
 - テストは仕様をもとに独自に書く。Python SDK のコードやテストは翻訳せず、テスト観点の照合と振る舞いの比較に使う
 - 対応する Python SDK のテストがあるタスクは、その観点を Java のテストが網羅していることの確認を完了条件に含める
@@ -47,41 +47,41 @@ related:
 | TASK-007 | ✅ | ローカルの SonarQube を起動する Compose ファイルと解析用プロファイルを作成する | TASK-005 |
 | TASK-008 | ✅ | CLAUDE.md に検証コマンドと完了前に通す検査を記載する | TASK-002,TASK-003,TASK-004,TASK-006,TASK-007 |
 | TASK-009 | 🧪 | GitHub Actions で mvn verify と文書の検査を実行するワークフローを作成する | TASK-008 |
-| TASK-010 | 🚧 | 例外クラス3種と、型名で実装を引く UtcpRegistry を実装する | TASK-008 |
-| TASK-011 | ⏳ | ServiceLoader で UtcpPlugin を読み込む既定レジストリーを実装する | TASK-010 |
-| TASK-012 | ⏳ | CallTemplate と認証3種のモデル、型名による JSON 変換を実装する | TASK-011 |
-| TASK-013 | ⏳ | JsonSchema・Tool・UtcpManual のモデルと JSON 変換を実装する | TASK-012 |
-| TASK-014 | ⏳ | 読み書きロック付きのインメモリーツールリポジトリーを実装する | TASK-013 |
-| TASK-015 | ⏳ | タグと説明文の単語一致でツールを探す検索戦略を実装する | TASK-014 |
-| TASK-016 | ⏳ | 後処理 filter_dict と limit_strings を実装する | TASK-013 |
-| TASK-017 | ⏳ | dotenv 変数ローダーと UtcpClientConfig の JSON・YAML 変換を実装する | TASK-014,TASK-015,TASK-016 |
-| TASK-018 | ⏳ | マニュアル名の名前空間付き変数置換と必要変数の列挙を実装する | TASK-017 |
-| TASK-019 | ⏳ | UtcpClient のマニュアル登録・解除と許可プロトコル判定を実装する | TASK-018 |
-| TASK-020 | ⏳ | UtcpClient のツール呼び出し・ストリーミング・検索を実装する | TASK-019 |
-| TASK-021 | ⏳ | UtcpClient の生成処理（並行登録、失敗時の巻き戻し、close）を実装する | TASK-020 |
-| TASK-022 | ⏳ | utcp-openapi に $ref 解決と入出力スキーマ抽出を実装する | TASK-013 |
-| TASK-023 | ⏳ | OpenAPI の認証スキームとサーバー変数を UTCP の形式へ変換する | TASK-022 |
-| TASK-024 | ⏳ | content の JSON・YAML・OpenAPI を読む text プロトコルを実装する | TASK-021,TASK-023 |
-| TASK-025 | ⏳ | ルートディレクトリー基準でマニュアルを読む file プロトコルを実装する | TASK-021,TASK-023 |
-| TASK-026 | ⏳ | HTTP 系共通の URL 検証とリダイレクト時の再検証・認証情報除去を実装する | TASK-012 |
-| TASK-027 | ⏳ | OAuth2 トークン取得と認証情報の組ごとのキャッシュを実装する | TASK-026 |
-| TASK-028 | ⏳ | http プロトコルのマニュアル取得（UTCP・OpenAPI）を実装する | TASK-021,TASK-023,TASK-027 |
+| TASK-010 | ✅ | 例外クラス3種と、型名で実装を引く UtcpRegistry を実装する | TASK-008 |
+| TASK-011 | ✅ | ServiceLoader で UtcpPlugin を読み込む既定レジストリーを実装する | TASK-010 |
+| TASK-012 | ✅ | CallTemplate と認証3種のモデル、型名による JSON 変換を実装する | TASK-011 |
+| TASK-013 | ✅ | JsonSchema・Tool・UtcpManual のモデルと JSON 変換を実装する | TASK-012 |
+| TASK-014 | ✅ | 読み書きロック付きのインメモリーツールリポジトリーを実装する | TASK-013 |
+| TASK-015 | ✅ | タグと説明文の単語一致でツールを探す検索戦略を実装する | TASK-014 |
+| TASK-016 | ✅ | 後処理 filter_dict と limit_strings を実装する | TASK-013 |
+| TASK-017 | ✅ | dotenv 変数ローダーと UtcpClientConfig の JSON・YAML 変換を実装する | TASK-014,TASK-015,TASK-016 |
+| TASK-018 | ✅ | マニュアル名の名前空間付き変数置換と必要変数の列挙を実装する | TASK-017 |
+| TASK-019 | ✅ | UtcpClient のマニュアル登録・解除と許可プロトコル判定を実装する | TASK-018 |
+| TASK-020 | ✅ | UtcpClient のツール呼び出し・ストリーミング・検索を実装する | TASK-019 |
+| TASK-021 | ✅ | UtcpClient の生成処理（並行登録、失敗時の巻き戻し、close）を実装する | TASK-020 |
+| TASK-022 | ✅ | utcp-openapi に $ref 解決と入出力スキーマ抽出を実装する | TASK-013 |
+| TASK-023 | ✅ | OpenAPI の認証スキームとサーバー変数を UTCP の形式へ変換する | TASK-022 |
+| TASK-024 | 🚧 | content の JSON・YAML・OpenAPI を読む text プロトコルを実装する | TASK-021,TASK-023 |
+| TASK-025 | 🚧 | ルートディレクトリー基準でマニュアルを読む file プロトコルを実装する | TASK-021,TASK-023 |
+| TASK-026 | ✅ | HTTP 系共通の URL 検証とリダイレクト時の再検証・認証情報除去を実装する | TASK-012 |
+| TASK-027 | ✅ | OAuth2 トークン取得と認証情報の組ごとのキャッシュを実装する | TASK-026 |
+| TASK-028 | 🚧 | http プロトコルのマニュアル取得（UTCP・OpenAPI）を実装する | TASK-021,TASK-023,TASK-027 |
 | TASK-029 | ⏳ | http プロトコルのツール呼び出しと引数の振り分けを実装する | TASK-028 |
 | TASK-030 | ⏳ | sse プロトコルの登録とイベント受信のストリーミングを実装する | TASK-029 |
 | TASK-031 | ⏳ | streamable_http プロトコルの登録とチャンク受信を実装する | TASK-029 |
-| TASK-032 | ⏳ | cli プロトコルのコマンド実行、環境変数の継承制御、マニュアル取得を実装する | TASK-021 |
+| TASK-032 | 🚧 | cli プロトコルのコマンド実行、環境変数の継承制御、マニュアル取得を実装する | TASK-021 |
 | TASK-033 | ⏳ | cli の引数を環境変数経由で渡す bash・PowerShell 向け置換を実装する | TASK-032 |
-| TASK-034 | ⏳ | mcp プロトコルの stdio・HTTP 接続とセッション管理を実装する | TASK-021,TASK-026 |
+| TASK-034 | 🚧 | mcp プロトコルの stdio・HTTP 接続とセッション管理を実装する | TASK-021,TASK-026 |
 | TASK-035 | ⏳ | mcp のツール・リソース登録と呼び出し結果の変換を実装する | TASK-034 |
 | TASK-036 | ⏳ | mcp のマニュアル単位 OAuth2（ベアラー付与、トークン検証）を実装する | TASK-035 |
-| TASK-037 | ⏳ | websocket の URL 検証、接続、リダイレクト時の認証情報除去を実装する | TASK-021,TASK-026,TASK-027 |
+| TASK-037 | 🚧 | websocket の URL 検証、接続、リダイレクト時の認証情報除去を実装する | TASK-021,TASK-026,TASK-027 |
 | TASK-038 | ⏳ | websocket のメッセージテンプレート送信と応答形式の変換を実装する | TASK-037 |
-| TASK-039 | ⏳ | 4種のフレーミング方式に対応した tcp プロトコルを実装する | TASK-021 |
-| TASK-040 | ⏳ | 複数データグラムの応答を受け取る udp プロトコルを実装する | TASK-021 |
+| TASK-039 | 🚧 | 4種のフレーミング方式に対応した tcp プロトコルを実装する | TASK-021 |
+| TASK-040 | 🚧 | 複数データグラムの応答を受け取る udp プロトコルを実装する | TASK-021 |
 | TASK-041 | ⏳ | プロトコルのモジュール間の依存規則と公開 API の規則を ArchUnit に追加する | TASK-024,TASK-025,TASK-031,TASK-033,TASK-036,TASK-038,TASK-039,TASK-040 |
 | TASK-042 | ⏳ | JSON 例の相互運用テストと、Python SDK の出力と比べる照合テストを作成する | TASK-024,TASK-025,TASK-029 |
 | TASK-043 | ⏳ | ローカル HTTP サーバーで登録から呼び出しまでを通す結合テストを作成する | TASK-030,TASK-031 |
-| TASK-044 | ⏳ | OpenWeatherMap の4つの API を模したテスト用スタブサーバーを作成する | TASK-013 |
+| TASK-044 | ✅ | OpenWeatherMap の4つの API を模したテスト用スタブサーバーを作成する | TASK-013 |
 | TASK-045 | ⏳ | OpenWeatherMap の UTCP マニュアルと、file・text で読み込んで天気を取るサンプルを作成する | TASK-024,TASK-025,TASK-029,TASK-044 |
 | TASK-046 | ⏳ | OpenWeatherMap の OpenAPI 定義と、変換して天気を取るサンプルを作成する | TASK-023,TASK-025,TASK-029,TASK-044 |
 | TASK-047 | ⏳ | OpenWeatherMap を呼ぶコマンドと、cli プロトコルで呼び出すサンプルを作成する | TASK-033,TASK-044 |
@@ -98,7 +98,7 @@ related:
 
 ### TASK-002
 
-- 補足: 書式は Spotless の Eclipse JDT フォーマッターとし、設定ファイル（XML）をリポジトリーに置く。`mvn verify` で検査、`mvn spotless:apply` で整形する
+- 補足: 書式は Spotless の Eclipse JDT フォーマッターとし、設定ファイル（XML）をリポジトリーに置く。`./mvnw verify` で検査、`./mvnw spotless:apply` で整形する
 - 注意: Eclipse JDT はビルド時に Eclipse の p2 リポジトリーから取得されるため、CI で取得できることも確かめる
 
 ### TASK-003
@@ -120,17 +120,17 @@ related:
 
 ### TASK-007
 
-- 補足: SonarQube は公式の Docker イメージをローカルで起動し、`mvn verify -Psonar` で品質ゲートの結果を待って成否を返す
+- 補足: SonarQube は公式の Docker イメージをローカルで起動し、`./mvnw verify -Psonar` で品質ゲートの結果を待って成否を返す
 - 注意: 解析結果を外部のサービスへ送らない
 
 ### TASK-008
 
-- 補足: `mvn verify`、`mvn spotless:apply`、`mvn verify -Psonar`、markdownlint-cli2 の実行方法と、完了報告の前に通す検査を記載する
+- 補足: `./mvnw verify`、`./mvnw spotless:apply`、`./mvnw verify -Psonar`、markdownlint-cli2 の実行方法と、完了報告の前に通す検査を記載する
 - 補足: 英語で書き、文書の言語の決まり（設計書とタスク一覧だけ日本語）も記載する
 
 ### TASK-009
 
-- 未確認: GitHub 上での実行。リモートへの push が必要なため、ローカルで JDK 21 と 25 の `mvn verify` が通ることと YAML の構文までを確認した
+- 未確認: GitHub 上での実行。リモートへの push が必要なため、ローカルで JDK 21 と 25 の `./mvnw verify` が通ることと YAML の構文までを確認した
 
 ### TASK-013
 

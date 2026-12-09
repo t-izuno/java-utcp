@@ -3,7 +3,7 @@ package io.nncdevel.utcp.exception;
 import java.util.List;
 
 /** Thrown when one or more communication protocols fail to close. The individual failures are suppressed. */
-public class UtcpProtocolCloseException extends UtcpException {
+public final class UtcpProtocolCloseException extends UtcpException {
 
     private static final long serialVersionUID = 1L;
 

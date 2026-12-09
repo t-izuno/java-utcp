@@ -1,0 +1,81 @@
+{
+  "$schema": "https://raw.githubusercontent.com/streetsidesoftware/cspell/main/cspell.schema.json",
+  "version": "0.2",
+  "language": "en",
+  "dictionaries": [
+    "java",
+    "software-terms",
+    "companies",
+    "misc"
+  ],
+  "ignorePaths": [
+    "**/target/**",
+    ".git/**",
+    ".mvn/**",
+    "mvnw",
+    "mvnw.cmd",
+    "config/eclipse-formatter.xml",
+    "cspell.json"
+  ],
+  "patterns": [
+    {
+      "name": "percent-encoding",
+      "pattern": "/%[0-9A-Fa-f]{2}/g"
+    },
+    {
+      "name": "backslash-escape",
+      "pattern": "/\\\\[nrtbf0]/g"
+    },
+    {
+      "name": "jvm-and-maven-option",
+      "pattern": "/(?<![\\w-])-(?:X|XD|D|P|W)[A-Za-z][\\w.:=-]*/g"
+    }
+  ],
+  "ignoreRegExpList": [
+    "percent-encoding",
+    "backslash-escape",
+    "jvm-and-maven-option"
+  ],
+  "words": [
+    "Anson",
+    "archunit",
+    "assertj",
+    "Atclause",
+    "codehaus",
+    "COVEREDRATIO",
+    "databind",
+    "dataformat",
+    "diffplug",
+    "doclint",
+    "dotenv",
+    "errorprone",
+    "fasterxml",
+    "findsecbugs",
+    "getenv",
+    "grnd",
+    "httpserver",
+    "izuno",
+    "jacoco",
+    "jspecify",
+    "modelcontextprotocol",
+    "mvnw",
+    "newsapi",
+    "nncdevel",
+    "nullaway",
+    "openweather",
+    "puppycrawl",
+    "qualitygate",
+    "snakeyaml",
+    "SonarQube",
+    "sonarsource",
+    "spotbugs",
+    "streamable",
+    "substitutor",
+    "temurin",
+    "testsupport",
+    "tngtech",
+    "utcp",
+    "xstream"
+  ],
+  "flagWords": []
+}

@@ -1,0 +1,335 @@
+package io.nncdevel.utcp.security;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.nncdevel.utcp.data.auth.OAuth2Auth;
+import io.nncdevel.utcp.exception.UtcpException;
+import io.nncdevel.utcp.exception.UtcpSecurityException;
+import io.nncdevel.utcp.json.JacksonJsonCodec;
+import io.nncdevel.utcp.security.RecordingServer.Recorded;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class OAuth2TokenClientTest {
+
+    private final HttpClient httpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+
+    private final RecordingServer server = new RecordingServer();
+
+    private final RecordingServer other = new RecordingServer();
+
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+
+    private final OAuth2TokenClient tokens = new OAuth2TokenClient(new SecureHttpClient(httpClient),
+            JacksonJsonCodec.create(), clock, Duration.ofSeconds(5));
+
+    @AfterEach
+    void stop() {
+        server.close();
+        other.close();
+        httpClient.close();
+    }
+
+    private OAuth2Auth auth(String secret, String scope) {
+        return new OAuth2Auth(server.url("/token").toString(), "client id", secret, scope);
+    }
+
+    /** Answers {@code token-<n>} with the given extra JSON members, counting requests. */
+    private static RecordingServer.Handler issuing(AtomicInteger counter, String extraMembers) {
+        return (exchange, body) -> {
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            RecordingServer.respond(exchange, 200, "{\"access_token\":\"token-" + counter.incrementAndGet()
+                    + "\",\"token_type\":\"Bearer\"" + extraMembers + "}");
+        };
+    }
+
+    @Nested
+    class Request {
+
+        @Test
+        void usesClientSecretBasicWithFormEncodedCredentials() throws Exception {
+            server.on("/token", issuing(new AtomicInteger(), ""));
+
+            assertThat(tokens.accessToken(auth("secret:+&", "read write"))).isEqualTo("token-1");
+
+            Recorded request = server.requests().getFirst();
+            assertThat(request.method()).isEqualTo("POST");
+            assertThat(request.headers().getFirst("Content-Type")).isEqualTo("application/x-www-form-urlencoded");
+            String expected = Base64.getEncoder().encodeToString("client+id:secret%3A%2B%26"
+                    .getBytes(StandardCharsets.UTF_8));
+            assertThat(request.headers().getFirst("Authorization")).isEqualTo("Basic " + expected);
+            assertThat(request.body()).isEqualTo("grant_type=client_credentials&scope=read+write");
+        }
+
+        @Test
+        void fallsBackToBodyCredentialsWhenBasicIsRejected() throws Exception {
+            AtomicInteger issued = new AtomicInteger();
+            server.on("/token", (exchange, body) -> {
+                if (exchange.getRequestHeaders().containsKey("Authorization")) {
+                    RecordingServer.respond(exchange, 401, "{\"error\":\"invalid_client\"}");
+                } else {
+                    issuing(issued, "").handle(exchange, body);
+                }
+            });
+
+            assertThat(tokens.accessToken(auth("secret", null))).isEqualTo("token-1");
+
+            assertThat(server.requests()).hasSize(2);
+            assertThat(server.requests().get(1).body())
+                    .isEqualTo("grant_type=client_credentials&client_id=client+id&client_secret=secret");
+        }
+
+        @Test
+        void failureReportsStatusAndErrorCodeButNoSecret() {
+            server.on("/token", (exchange, body) -> RecordingServer.respond(exchange, 400,
+                    "{\"error\":\"invalid_scope\"}"));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("top-secret", "")))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessageContaining("400")
+                    .hasMessageContaining("invalid_scope")
+                    .hasMessageNotContaining("top-secret");
+            assertThat(server.requests().getFirst().body()).isEqualTo("grant_type=client_credentials");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"oops", "{\"error\":42}", "{\"error\":\"has space\"}"})
+        void failureWithoutUsableErrorCodeReportsStatusOnly(String body) {
+            server.on("/token", (exchange, b) -> RecordingServer.respond(exchange, 500, body));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("secret", null)))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessageEndingWith("failed with status 500");
+        }
+    }
+
+    @Nested
+    class TrustBoundaryRules {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"http://169.254.169.254/oauth/token", "http://attacker.example/token",
+                "ftp://example.com/token"})
+        void insecureTokenUrlIsRejectedBeforeAnyCredentialIsSent(String tokenUrl) {
+            OAuth2Auth auth = new OAuth2Auth(tokenUrl, "victim-id", "victim-secret", null);
+
+            assertThatThrownBy(() -> tokens.accessToken(auth))
+                    .isInstanceOf(UtcpSecurityException.class)
+                    .hasMessageContaining("OAuth2 token request")
+                    .hasMessageNotContaining("victim-secret");
+        }
+
+        @Test
+        void redirectFromTheTokenEndpointIsRefused() {
+            server.on("/token", RecordingServer.redirect(307, other.url("/steal").toString()));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("secret", null)))
+                    .isInstanceOf(UtcpSecurityException.class)
+                    .hasMessageContaining("Redirects are refused");
+            assertThat(other.requests()).isEmpty();
+            assertThat(server.requests()).hasSize(1);
+        }
+    }
+
+    @Nested
+    class Response {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"{}", "{\"access_token\":\"\"}", "{\"access_token\":\"has space\"}",
+                "{\"access_token\":\"tab\\tinside\"}", "{\"access_token\":\"café\"}",
+                "{\"access_token\":\"line\\r\\nX-Injected: 1\"}", "{\"access_token\":42}",
+                "{\"access_token\":null}"})
+        void accessTokenMustBeNonEmptyVisibleAscii(String body) {
+            server.on("/token", RecordingServer.ok(body));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("secret", null)))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessageContaining("visible ASCII");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"not json", "[\"access_token\"]"})
+        void bodyMustBeAJsonObject(String body) {
+            server.on("/token", RecordingServer.ok(body));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("secret", null)))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessageContaining("not a JSON object");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"\"soon\"", "1.5", "true"})
+        void expiresInMustBeAnInteger(String expiresIn) {
+            server.on("/token", RecordingServer.ok("{\"access_token\":\"t\",\"expires_in\":" + expiresIn + "}"));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("secret", null)))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessageContaining("expires_in");
+        }
+    }
+
+    @Nested
+    class Caching {
+
+        @Test
+        void tokenIsReusedUntilItExpiresLessTheSafetyMargin() throws Exception {
+            AtomicInteger issued = new AtomicInteger();
+            server.on("/token", issuing(issued, ",\"expires_in\":3600"));
+            OAuth2Auth auth = auth("secret", "read");
+
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-1");
+            clock.advance(Duration.ofSeconds(3569));
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-1");
+            clock.advance(Duration.ofSeconds(1));
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-2");
+            assertThat(server.requests()).hasSize(2);
+        }
+
+        @Test
+        void shortLifetimeUsesHalfOfItAsMargin() throws Exception {
+            server.on("/token", issuing(new AtomicInteger(), ",\"expires_in\":\"20\""));
+            OAuth2Auth auth = auth("secret", null);
+
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-1");
+            clock.advance(Duration.ofSeconds(9));
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-1");
+            clock.advance(Duration.ofSeconds(1));
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-2");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"0", "-5"})
+        void nonPositiveLifetimeIsNotCached(String expiresIn) throws Exception {
+            server.on("/token", issuing(new AtomicInteger(), ",\"expires_in\":" + expiresIn));
+            OAuth2Auth auth = auth("secret", null);
+
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-1");
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-2");
+        }
+
+        @Test
+        void tokenWithoutLifetimeIsCachedUntilInvalidated() throws Exception {
+            server.on("/token", issuing(new AtomicInteger(), ""));
+            OAuth2Auth auth = auth("secret", null);
+
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-1");
+            clock.advance(Duration.ofDays(365));
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-1");
+            tokens.invalidate(auth);
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-2");
+        }
+
+        @Test
+        void invalidatingAnUnknownConfigurationIsHarmless() throws Exception {
+            server.on("/token", issuing(new AtomicInteger(), ""));
+
+            tokens.invalidate(auth("never-fetched", null));
+
+            assertThat(tokens.accessToken(auth("secret", null))).isEqualTo("token-1");
+        }
+
+        @Test
+        void configurationsThatShareOnlyTheClientIdGetSeparateTokens() throws Exception {
+            AtomicInteger issued = new AtomicInteger();
+            server.on("/token", issuing(issued, ""));
+            other.on("/token", issuing(issued, ""));
+            OAuth2Auth base = auth("secret-a", "read");
+            OAuth2Auth otherSecret = auth("secret-b", "read");
+            OAuth2Auth otherScope = auth("secret-a", "write");
+            OAuth2Auth otherIssuer = new OAuth2Auth(other.url("/token").toString(), "client id", "secret-a", "read");
+
+            List<String> values = new ArrayList<>();
+            for (OAuth2Auth auth : List.of(base, otherSecret, otherScope, otherIssuer, base)) {
+                values.add(tokens.accessToken(auth));
+            }
+
+            assertThat(values).containsExactly("token-1", "token-2", "token-3", "token-4", "token-1");
+        }
+
+        @Test
+        void concurrentFirstRequestsShareASingleFetch() throws Exception {
+            AtomicInteger issued = new AtomicInteger();
+            CountDownLatch release = new CountDownLatch(1);
+            server.on("/token", (exchange, body) -> {
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                issuing(issued, "").handle(exchange, body);
+            });
+            OAuth2Auth auth = auth("secret", null);
+
+            List<Future<String>> results = new ArrayList<>();
+            try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                for (int i = 0; i < 8; i++) {
+                    results.add(executor.submit(() -> tokens.accessToken(auth)));
+                }
+                Thread.sleep(200);
+                release.countDown();
+            }
+
+            for (Future<String> result : results) {
+                assertThat(result.get()).isEqualTo("token-1");
+            }
+            assertThat(server.requests()).hasSize(1);
+        }
+    }
+
+    @Test
+    void defaultConstructorUsesTheSystemClock() throws Exception {
+        server.on("/token", issuing(new AtomicInteger(), ",\"expires_in\":3600"));
+        OAuth2TokenClient defaults = new OAuth2TokenClient(new SecureHttpClient(httpClient),
+                JacksonJsonCodec.create());
+
+        assertThat(defaults.accessToken(auth("secret", null))).isEqualTo("token-1");
+        assertThat(defaults.accessToken(auth("secret", null))).isEqualTo("token-1");
+    }
+
+    /** A clock that tests move forward explicitly. */
+    private static final class MutableClock extends Clock {
+
+        private volatile Instant now;
+
+        MutableClock(Instant start) {
+            this.now = start;
+        }
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+}

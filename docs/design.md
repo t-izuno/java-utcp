@@ -45,7 +45,7 @@ Python SDK（python-utcp）は、この設計と実装が仕様どおりに動�
 | モジュール | 内容 |
 | --- | --- |
 | `utcp-core` | データモデル、プラグイン登録、変数置換、ツールリポジトリー、検索、後処理、`UtcpClient` |
-| `utcp-openapi` | OpenAPI 2.0/3.0 から UTCP マニュアルへの変換 |
+| `utcp-openapi` | OpenAPI 2.0/3.0/3.1 から UTCP マニュアルへの変換 |
 | `utcp-http` | `http`、`sse`、`streamable_http` の3プロトコルと URL 検証 |
 | `utcp-text` | `text` プロトコル（文字列で渡したマニュアルを読む） |
 | `utcp-file` | `file` プロトコル（ファイルのマニュアルを読む） |
@@ -82,17 +82,36 @@ graph TD
 
 | パッケージ | 主なクラス |
 | --- | --- |
-| `io.nncdevel.utcp.data` | `CallTemplate`、`Tool`、`JsonSchema`、`UtcpManual`、`RegisterManualResult`、`UtcpClientConfig` |
+| `io.nncdevel.utcp` | `Utcp`（クライアントを生成する入口） |
+| `io.nncdevel.utcp.data` | `CallTemplate`、`Tool`、`JsonSchema`、`UtcpManual`、`RegisterManualResult`、`UtcpClientConfig`、`UtcpVersion` |
 | `io.nncdevel.utcp.data.auth` | `Auth`、`ApiKeyAuth`、`BasicAuth`、`OAuth2Auth` |
 | `io.nncdevel.utcp.data.variable` | `VariableLoader`、`DotEnvVariableLoader` |
-| `io.nncdevel.utcp.spi` | `CommunicationProtocol`、`ConcurrentToolRepository`、`ToolSearchStrategy`、`ToolPostProcessor`、`VariableSubstitutor`、`UtcpPlugin` |
-| `io.nncdevel.utcp.registry` | `UtcpRegistry`（型名から実装を引く登録簿） |
-| `io.nncdevel.utcp.impl` | `InMemToolRepository`、`TagAndDescriptionWordMatchStrategy`、`FilterDictPostProcessor`、`LimitStringsPostProcessor`、`DefaultVariableSubstitutor` |
-| `io.nncdevel.utcp.client` | `UtcpClient`、`UtcpClientImpl` |
+| `io.nncdevel.utcp.spi` | `CommunicationProtocol`、`ConcurrentToolRepository`、`ToolSearchStrategy`、`ToolPostProcessor`、`VariableSubstitutor` |
+| `io.nncdevel.utcp.registry` | `UtcpRegistry`（型名から実装を引く登録簿）、`UtcpPlugin`、`Serializer`、`MapReader`、`ComponentFactory` |
+| `io.nncdevel.utcp.impl` | `UtcpClientImpl`、`InMemToolRepository`、`TagAndDescriptionWordMatchStrategy`、`FilterDictPostProcessor`、`LimitStringsPostProcessor`、`DefaultVariableSubstitutor`、`CorePlugin` |
+| `io.nncdevel.utcp.client` | `UtcpClient`、`ToolStream` |
+| `io.nncdevel.utcp.json` | `JsonCodec`（JSON と YAML を `Map` や `List` で読み書きするインターフェイス）、`JacksonJsonCodec`（既定の実装） |
 | `io.nncdevel.utcp.exception` | `UtcpSerializerValidationException`、`UtcpVariableNotFoundException`、`UtcpProtocolCloseException` |
 
 プラグインのパッケージは `io.nncdevel.utcp.http`、`io.nncdevel.utcp.mcp` のようにプロトコル名を付ける。
 `spi` パッケージは、利用者が独自のプロトコルや検索戦略を作るときに実装するインターフェイスを集めたものである。
+
+パッケージの間に循環依存を作らないよう、依存の向きを次のように固定する。
+
+| パッケージ | 依存してよい先 |
+| --- | --- |
+| `exception` | なし |
+| `data`（`data.auth`、`data.variable` を含む） | `exception` |
+| `client` | `data` |
+| `spi` | `client`、`data` |
+| `registry` | `spi`、`data`、`exception` |
+| `json` | `exception` |
+| `impl` | コアのすべて |
+| ルートの `Utcp` | `impl`、`client`、`registry` |
+
+`CommunicationProtocol` は呼び出し元の `UtcpClient` を引数に取り、クライアントの実装は `CommunicationProtocol` を使う。
+そのため、クライアントのインターフェイス（`client`）と実装（`impl`）を別のパッケージに分け、生成の入口はルートの `Utcp` に置く。
+同じ理由で、プラグインが登録簿に型を登録するための `UtcpPlugin` と `Serializer` は `registry` に置く。
 
 ## 中核の設計
 
@@ -112,7 +131,30 @@ graph TD
 
 JSON の項目名は仕様どおりスネークケースにする。
 `call_template_type`、`auth_type`、`variable_loader_type`、`tool_repository_type`、`tool_search_strategy_type`、`tool_post_processor_type` の値で具体的な型が決まる。
-型はプラグインで増えるため、Jackson の `@JsonSubTypes` で固定せず、`UtcpRegistry` を引く独自のデシリアライザーで変換する。
+型はプラグインで増えるため、Jackson の `@JsonSubTypes` で固定せず、仕様の `Serializer`（`validate_dict` と `to_dict`）に当たる `Serializer` インターフェイスを型名ごとに `UtcpRegistry` へ登録して変換する。
+JSON と YAML の構文解析だけを Jackson で行い、`Map` とデータモデルの変換は `Serializer` が受け持つ。
+構文解析は `JsonCodec` インターフェイスの裏に置き、`UtcpRegistry` が保持する実装を各プロトコルにコンストラクターで渡す。
+static な共有インスタンスにしない理由は2つある。
+1つは、外部から取得する信頼できないマニュアルを解析するため、入れ子の深さや文字列長の上限を利用者が設定できるようにすること、もう1つはテストで差し替えられるようにすることである。
+
+HTTP を使うプロトコル（http、sse、streamable_http、HTTP 経由の mcp、websocket）は、`UtcpRegistry` が保持する `HttpClientFactory` から `java.net.http.HttpClient` を作る。
+利用者はこの部品で、プロキシ（`ProxySelector`）、プロキシ認証（`Authenticator`）、接続タイムアウトを1か所で設定できる。
+既定の実装はプロキシを明示しないため、JDK の既定の `ProxySelector` が使われ、`https.proxyHost` などの標準のシステムプロパティに従う（JDK の `HttpClient.Builder#proxy` の Javadoc で確認した）。
+リダイレクトを自動でたどらない設定などの安全対策は、各プロトコルが組み立て時に加え、利用者の設定で外せないようにする。
+登録簿には差し替えられる部品が2つあるため、`UtcpRegistry.builder()` で組み立てる。
+
+すべてのパッケージに `package-info.java` を置き、パッケージの役割を Javadoc に書き、JSpecify の `@NullMarked` を付ける。
+null を許す箇所は `@Nullable` で明示する。NullAway の対象パッケージ指定と同じ意味を、コードを読む人と他の解析ツールにも伝えるためである。
+Checkstyle の `JavadocPackage` で、`package-info.java` がないパッケージを検出する。
+
+OpenAPI の変換では、次のように決めた。
+
+- cookie のパラメーターはツールの入力に含めない。http のコールテンプレートには引数を cookie で送る手段がなく、含めるとクエリーとして誤って送られるためである。cookie に置く API キーの認証は扱う。
+- 認証の変数名は種類ごとに固定する（`${API_KEY}`、`${USERNAME}` と `${PASSWORD}`、`${CLIENT_ID}` と `${CLIENT_SECRET}`）。同じ種類のスキームが複数あるときだけ、スキーム名を後ろに付ける。ツールごとに別の変数を求めないためである。
+- OAuth2 は client credentials フローだけを変換し、scope は操作の `security` が求めるものだけを付ける。ほかのフローは利用者の操作が必要なため、認証なしとして扱う。
+- 変換は文書の中身だけを見る。ループバック以外から取得した文書がループバックの URL を宣言していないかの検査は、取得したオリジンを知っている http プロトコルのマニュアル取得（TASK-028）が、変換後のツールの URL と `token_url` に対して行う。
+データモデルに Jackson の注釈を付けずに済み、検証エラーの位置（`manual_call_templates[0].auth.api_key` など）を利用者に示せる。
+ツールリポジトリー、検索戦略、後処理の設定は、プラグインが型を増やすため、`UtcpClientConfig` には JSON オブジェクトのまま持ち、クライアントの生成時に登録簿の `ComponentFactory` で実体を作る。
 
 出力時は値が `null` の項目を省く。
 仕様上、省略と `null` は同じ意味になり、出力が短く読みやすくなる。
@@ -152,8 +194,15 @@ MCP Java SDK も同期クライアント `McpSyncClient` を提供している�
 主要インターフェイスは次の形にする。
 
 ```java
+public final class Utcp {
+    public static UtcpClient createClient(Path rootDir, UtcpClientConfig config);
+    public static UtcpClient createClient(Path rootDir, UtcpClientConfig config, UtcpRegistry registry);
+    public static UtcpClient createClient(Path rootDir, Path configFile);
+}
+
 public interface UtcpClient extends AutoCloseable {
-    static UtcpClient create(Path rootDir, UtcpClientConfig config);
+    UtcpClientConfig config();
+    Path rootDir();
     RegisterManualResult registerManual(CallTemplate manualCallTemplate);
     List<RegisterManualResult> registerManuals(List<CallTemplate> manualCallTemplates);
     boolean deregisterManual(String manualName);
@@ -209,6 +258,14 @@ public interface CommunicationProtocol extends AutoCloseable {
 3. 環境変数
 
 どこにもなければ `UtcpVariableNotFoundException` を投げる。
+設定の `variables` やローダーから得た値は、そのまま使い、値の中の `$` を再び置換しない。パスワードなどに `$` が含まれても失敗しないようにするためである。
+
+マニュアルの登録は次のように扱う。
+
+- マニュアル名は、文字・数字・`_` 以外（`[^\p{L}\p{N}_]`）を `_` に置き換えて正規化する。解除するときも同じ正規化をしてから探す。
+- `registerManuals` は、取得や変換で例外が起きたマニュアルを、失敗の結果として返す。
+- クライアント生成時の失敗の結果は警告ログに残し、生成は続ける。生成中に例外が起きたときは、登録済みのマニュアルを解除し、作ったプロトコルを閉じてから最初の例外を投げ直す。後片付けで起きた例外は suppressed に付ける。
+- `any_of_tags_required` が空のリストのときは、タグで絞り込まない。
 
 ### 通信の安全対策
 
@@ -221,6 +278,9 @@ HTTP 系、MCP、WebSocket のすべてで次を実装する。
 - OAuth2 トークンは、トークン URL、クライアント ID、シークレット、スコープの組でキャッシュする
 
 リダイレクトを1段ずつ検証するため、`java.net.http.HttpClient` の自動リダイレクトは無効（`Redirect.NEVER`）にし、ライブラリー側でたどる。
+これらの部品（URL の検証、リダイレクトをたどるクライアント、ヘッダーの検証、OAuth2 トークンの取得）は utcp-core の `io.nncdevel.utcp.security` に置く。
+HTTP 系、MCP、WebSocket の各モジュールが同じ規則を使う必要があり、プロトコルのモジュールどうしは依存しない決まりがあるためである（utcp-openapi に置く案と、依存の決まりを緩める案は採らなかった）。
+`HttpClientFactory` に渡すプロキシ用の `Authenticator` は、プロキシからの認証要求にだけ答えるように包む。接続先のサーバーの認証要求に答えると、別オリジンへ資格情報を送ってしまうためである。
 CLI プロトコルは、ツールの引数をコマンド文字列に埋め込まず、環境変数として子プロセスに渡し、コマンドからは変数参照で読ませる。
 引数の値がシェル構文として解釈されることを防ぐためである。
 
@@ -285,16 +345,19 @@ OpenWeatherMap にこれらの方式の API がないためである。
 
 | 検査 | 道具 | 確かめること |
 | --- | --- | --- |
+| ビルド環境と依存 | Maven Wrapper、maven-enforcer-plugin、maven-dependency-plugin（`analyze-only`） | 全員が同じ Maven の版で動かすこと、Java と Maven の版、依存の版の収束、使っているのに宣言していない依存と宣言しているのに使っていない依存がないこと |
 | 書式 | Spotless（Eclipse JDT のフォーマッター） | コードの書式がそろっていること。書式の設定はリポジトリーに置いた Eclipse のフォーマッター設定ファイル（XML）で決める。`spotless:apply` で自動整形できる |
 | コンパイル時の静的解析 | Error Prone、NullAway | よくある誤りのパターンと、`null` の取り扱いの誤り。警告はビルドエラーにする |
 | バイトコードの静的解析 | SpotBugs、Find Security Bugs | 不具合のパターンと、コマンド注入やサーバー側リクエスト偽造などの安全上の問題 |
-| 規約 | Checkstyle | 書式以外の規約（命名、公開 API の Javadoc）。書式は Spotless に任せ、重複する規則は無効にする |
+| 規約 | Checkstyle | 書式以外の規約。命名と、private 以外のすべての型・メソッド・コンストラクターに Javadoc があること（オーバーライドは継承するため除く）、`@param`・`@return` の過不足、要約文の形式を検査する。書式は Spotless に任せ、重複する規則は無効にする |
+| Javadoc の生成 | maven-javadoc-plugin（doclint をすべて有効） | Javadoc の HTML の誤り、参照切れ、タグの欠落。警告はビルドエラーにする |
 | 単体テスト | JUnit 5、AssertJ（Surefire で実行） | クラス単位の振る舞い |
 | 結合テスト | JUnit 5、JDK 標準の HTTP サーバー（Failsafe で実行） | マニュアル登録からツール呼び出しまでの一連の処理 |
 | アーキテクチャテスト | ArchUnit | 依存の向きと公開 API の規則（下表） |
 | 網羅率 | JaCoCo | 行の網羅率80%以上、分岐の網羅率70%以上を下限とし、下回ったらビルドを失敗させる |
 | 総合的な品質 | SonarQube（ローカルの Docker） | 重複、複雑度、セキュリティーホットスポットを含む品質ゲートを通ること |
 | 文書 | markdownlint-cli2 | `docs/` と README の Markdown の構文 |
+| 綴り | cspell（設定は `cspell.json`） | コード、コメント、文書、設定ファイルの英単語の綴り。辞書に足すのは製品名などの正式名称と安定した識別子に限る |
 
 静的解析は道具ごとに役割を分けた。
 Error Prone はコンパイル中に誤りを止め、SpotBugs はコンパイル後のバイトコードを見て、Error Prone が扱わない不具合と安全上の問題を見つける。
@@ -308,7 +371,7 @@ PMD は Error Prone、SpotBugs、Checkstyle と検出範囲が重なるため使
 | 規則 | 理由 |
 | --- | --- |
 | `utcp-core` はプロトコルのモジュールに依存しない | コアを変えずにプロトコルを足せる構成を保つ |
-| プロトコルのモジュールは `utcp-core` の `spi`、`data`、`exception`、`registry` だけを使い、`impl` と `client` の実装クラスに依存しない | 実装の差し替えを妨げない |
+| プロトコルのモジュールは `utcp-core` の `spi`、`data`、`exception`、`registry`、`client`、`json` だけを使い、`impl` とルートの `Utcp` に依存しない | 実装の差し替えを妨げない |
 | プロトコルのモジュールどうしは依存しない（`utcp-openapi` への依存を除く） | 利用者が必要なプロトコルだけを選べるようにする |
 | 公開 API のシグネチャーに Jackson の型（`tools.jackson`）を出さない | 利用者を Jackson の版に縛らない |
 | パッケージ間に循環依存を作らない | 変更の影響範囲を追えるようにする |
@@ -318,15 +381,16 @@ PMD は Error Prone、SpotBugs、Checkstyle と検出範囲が重なるため使
 
 | 用途 | コマンド | 内容 |
 | --- | --- | --- |
-| 通常の検証 | `mvn verify` | 書式、静的解析、規約、単体テスト、結合テスト、アーキテクチャテスト、網羅率の下限をまとめて検査する |
-| 書式の修正 | `mvn spotless:apply` | 書式を自動で直す |
-| SonarQube の解析 | `mvn verify -Psonar` | ローカルで起動した SonarQube に解析結果を送り、品質ゲートの結果を待って成否を返す |
+| 通常の検証 | `./mvnw verify` | 書式、静的解析、規約、単体テスト、結合テスト、アーキテクチャテスト、網羅率の下限をまとめて検査する |
+| 書式の修正 | `./mvnw spotless:apply` | 書式を自動で直す |
+| SonarQube の解析 | `./mvnw verify -Psonar` | ローカルで起動した SonarQube に解析結果を送り、品質ゲートの結果を待って成否を返す |
 | 文書の検査 | `markdownlint-cli2 "docs/**/*.md" README.md` | Markdown の構文を検査する |
+| 綴りの検査 | `cspell --no-progress "**/*.{java,md,xml,yml,yaml,json,properties}"` | 英単語の綴りを検査する |
 
 SonarQube は公式の Docker イメージ（Community Build）をローカルで起動して使う。
 起動用の Compose ファイルをリポジトリーに置き、解析結果を外部のサービスへ送らない。
 検証コマンドと、完了前に通すべき検査はリポジトリーの `CLAUDE.md` に書き、コーディングエージェントが毎回同じ手順で検証できるようにする。
-CI（GitHub Actions）では `mvn verify` と文書の検査を実行する。
+CI（GitHub Actions）では `./mvnw verify` と文書の検査を実行する。
 
 各道具の版、Error Prone を動かすための JVM の起動オプション、SonarQube の Docker イメージのタグは、このセッションでは確認していない。
 検証ハーネスを整備するタスクで公式文書を確認して固定する。

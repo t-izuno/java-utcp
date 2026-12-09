@@ -1,0 +1,421 @@
+package io.nncdevel.utcp.security;
+
+import io.nncdevel.utcp.exception.UtcpSecurityException;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.UnknownHostException;
+import java.util.Locale;
+import java.util.OptionalLong;
+
+/**
+ * URL rules of the client-enforced trust boundary.
+ *
+ * <p>
+ * The UTCP specification requires that "every URL a client connects to ... must use HTTPS/WSS, or plain HTTP/WS to a
+ * literal loopback address only" ({@code docs/security.md}). The HTTP protocol page lists the loopback hosts as
+ * "{@code localhost}, {@code 127.0.0.0/8}, {@code ::1}, and their wildcard and IPv4-mapped forms"
+ * ({@code docs/protocols/http.md}, "HTTPS Enforcement"), so this class treats these hosts as loopback:
+ *
+ * <ul>
+ * <li>{@code localhost} (case-insensitive, with or without one trailing dot);
+ * <li>any IPv4 address in {@code 127.0.0.0/8} and the wildcard {@code 0.0.0.0}, in every spelling the system resolver
+ * accepts: dotted decimal, shortened ({@code 127.1}), a single integer ({@code 2130706433}), octal
+ * ({@code 0177.0.0.1}), hexadecimal ({@code 0x7f000001}), and with a trailing dot;
+ * <li>the IPv6 addresses {@code ::1} and {@code ::}, and the IPv4-mapped forms of the IPv4 addresses above.
+ * </ul>
+ *
+ * <p>
+ * The classification is purely syntactic: a DNS name is never resolved. Names that merely resolve to loopback
+ * (including subdomains of {@code localhost}) are not loopback here, so plain HTTP to them is refused.
+ */
+public final class TrustBoundary {
+
+    private static final int IPV4_BITS = 32;
+
+    private static final int BYTE_BITS = 8;
+
+    private static final int MAX_PORT = 65_535;
+
+    private static final int LOOPBACK_FIRST_OCTET = 127;
+
+    private static final int MAX_IPV4_PARTS = 4;
+
+    /** An octal part of a 32-bit address has at most 11 digits; longer parts would also overflow parseLong. */
+    private static final int MAX_IPV4_PART_DIGITS = 11;
+
+    private static final int DECIMAL = 10;
+
+    private static final int OCTAL = 8;
+
+    private static final int HEXADECIMAL = 16;
+
+    private static final int ASCII_LIMIT = 0x80;
+
+    private TrustBoundary() {
+        throw new AssertionError("not instantiable");
+    }
+
+    /** The families of URL schemes a caller connects with. */
+    public enum Transport {
+        /** {@code https}, or {@code http} to loopback. */
+        HTTP("https", "http"),
+        /** {@code wss}, or {@code ws} to loopback. */
+        WEBSOCKET("wss", "ws");
+
+        private final String secureScheme;
+
+        private final String plainScheme;
+
+        Transport(String secureScheme, String plainScheme) {
+            this.secureScheme = secureScheme;
+            this.plainScheme = plainScheme;
+        }
+
+        /**
+         * Returns the scheme that is allowed for every host.
+         *
+         * @return {@code https} or {@code wss}
+         */
+        public String secureScheme() {
+            return secureScheme;
+        }
+
+        /**
+         * Returns the scheme that is allowed for loopback hosts only.
+         *
+         * @return {@code http} or {@code ws}
+         */
+        public String plainScheme() {
+            return plainScheme;
+        }
+    }
+
+    /**
+     * Parses a URL and checks it against the destination rule.
+     *
+     * @param url the URL
+     * @param transport the scheme family the caller connects with
+     * @param context what the URL is used for, such as {@code manual discovery}; included in the error message
+     * @return the parsed URL
+     * @throws UtcpSecurityException if the URL cannot be parsed or is not allowed
+     * @see #requireAllowedUrl(URI, Transport, String)
+     */
+    public static URI requireAllowedUrl(String url, Transport transport, String context) {
+        URI uri;
+        try {
+            uri = new URI(url);
+        } catch (java.net.URISyntaxException e) {
+            throw new UtcpSecurityException("Invalid URL for " + context + ": " + e.getReason());
+        }
+        return requireAllowedUrl(uri, transport, context);
+    }
+
+    /**
+     * Checks a URL against the destination rule.
+     *
+     * <p>
+     * The URL must be absolute and hierarchical, have a host and no user information, use the secure scheme of the
+     * transport, or use the plain scheme with a {@linkplain #isLoopbackHost loopback host}. User information is refused
+     * because credentials in a URL would travel without the protection applied to headers, and because it makes a URL
+     * such as {@code https://127.0.0.1@example.com/} read as something it is not.
+     *
+     * @param uri the URL
+     * @param transport the scheme family the caller connects with
+     * @param context what the URL is used for, such as {@code tool invocation}; included in the error message
+     * @return the same URL
+     * @throws UtcpSecurityException if the URL is not allowed
+     */
+    public static URI requireAllowedUrl(URI uri, Transport transport, String context) {
+        String problem = findProblem(uri, transport);
+        if (problem != null) {
+            throw new UtcpSecurityException("URL for " + context + " is not allowed (" + problem + "): " + redact(uri));
+        }
+        return uri;
+    }
+
+    /**
+     * Tells whether a URL passes the destination rule.
+     *
+     * @param uri the URL
+     * @param transport the scheme family the caller connects with
+     * @return {@code true} when {@link #requireAllowedUrl(URI, Transport, String)} would accept it
+     */
+    public static boolean isAllowedUrl(URI uri, Transport transport) {
+        return findProblem(uri, transport) == null;
+    }
+
+    private static @org.jspecify.annotations.Nullable String findProblem(URI uri, Transport transport) {
+        String scheme = uri.getScheme();
+        if (scheme == null || uri.isOpaque()) {
+            return "not an absolute hierarchical URL";
+        }
+        String lowerScheme = scheme.toLowerCase(Locale.ROOT);
+        boolean plain = lowerScheme.equals(transport.plainScheme());
+        if (!plain && !lowerScheme.equals(transport.secureScheme())) {
+            return "scheme must be " + transport.secureScheme() + " or " + transport.plainScheme();
+        }
+        if (uri.getRawUserInfo() != null) {
+            return "user information is not allowed";
+        }
+        String host = uri.getHost();
+        if (host == null || host.isEmpty()) {
+            return "no valid host";
+        }
+        if (uri.getPort() > MAX_PORT) {
+            return "invalid port";
+        }
+        if (plain && !isLoopbackHost(host)) {
+            return transport.plainScheme() + " is allowed only to a literal loopback address";
+        }
+        return null;
+    }
+
+    /**
+     * Tells whether a URL points at a loopback host.
+     *
+     * <p>
+     * The host is taken from the raw authority, so spellings that {@link URI#getHost()} does not recognize as a host,
+     * such as {@code 2130706433}, are classified too.
+     *
+     * @param uri the URL
+     * @return {@code true} when the host is a loopback address
+     */
+    public static boolean isLoopback(URI uri) {
+        String authority = uri.getRawAuthority();
+        return authority != null && isLoopbackHost(hostOfAuthority(authority));
+    }
+
+    /**
+     * Tells whether a host is a literal loopback address, as described in the class documentation.
+     *
+     * @param host the host, with or without the brackets of an IPv6 literal
+     * @return {@code true} when the host is loopback
+     */
+    public static boolean isLoopbackHost(String host) {
+        String h = host.toLowerCase(Locale.ROOT);
+        if (h.startsWith("[") && h.endsWith("]")) {
+            h = h.substring(1, h.length() - 1);
+        }
+        if (h.contains(":")) {
+            return isLoopbackIpv6(h);
+        }
+        if (h.endsWith(".")) {
+            h = h.substring(0, h.length() - 1);
+        }
+        if (h.equals("localhost")) {
+            return true;
+        }
+        OptionalLong address = parseIpv4(h);
+        return address.isPresent() && isLoopbackIpv4(address.getAsLong());
+    }
+
+    /**
+     * Tells whether a URL template names a loopback host literally.
+     *
+     * <p>
+     * A template may contain placeholders such as {@code {port}} or {@code ${BASE_URL}}. A host that contains a
+     * placeholder is decided later and is not loopback here; {@link #requireLoopbackDeclared} refuses the call when
+     * such a host turns out to be loopback. A scheme-relative template ({@code //host/path}) is classified by its host;
+     * a relative template without an authority is not loopback.
+     *
+     * @param template the URL template
+     * @return {@code true} when the host part is literally a loopback address
+     */
+    public static boolean isLoopbackUrlTemplate(String template) {
+        int start;
+        if (template.startsWith("//")) {
+            start = 2;
+        } else {
+            int separator = template.indexOf("://");
+            if (separator <= 0 || !isSchemeLiteral(template.substring(0, separator))) {
+                return false;
+            }
+            start = separator + 3;
+        }
+        int end = start;
+        while (end < template.length() && "/?#".indexOf(template.charAt(end)) < 0) {
+            end++;
+        }
+        String host = hostOfAuthority(template.substring(start, end));
+        if (host.isEmpty() || host.contains("{") || host.contains("}") || host.contains("$")) {
+            return false;
+        }
+        return isLoopbackHost(host);
+    }
+
+    /**
+     * Refuses loopback URLs declared by a manual or OpenAPI specification that was discovered remotely.
+     *
+     * <p>
+     * The specification states: "a manual or OpenAPI specification discovered from a non-loopback origin may not
+     * declare tool or server URLs on the loopback interface. The local-development exemption is decided by the final
+     * origin after redirects" ({@code docs/security.md}). Pass the final URL of the discovery request, which
+     * {@link SecureHttpClient} reports as the URI of its response; because a redirect is never followed from a
+     * non-loopback origin into loopback, a loopback final URL means the whole chain stayed on loopback.
+     *
+     * <p>
+     * Pass every declared URL that the client will connect to: tool URLs, OpenAPI server URLs, and OAuth2 token URLs.
+     * Relative URLs must be resolved against the discovery URL first. Hosts left to a placeholder are accepted here and
+     * checked at call time by {@link #requireLoopbackDeclared}.
+     *
+     * @param discoveryUrl the final URL the manual or specification was fetched from
+     * @param declaredUrls the URLs (or URL templates) the manual or specification declares
+     * @param context what is being registered, such as {@code manual 'weather'}; included in the error message
+     * @throws UtcpSecurityException if the discovery URL is not loopback and a declared URL names a loopback host
+     */
+    public static void requireNoLoopbackDeclarations(URI discoveryUrl, Iterable<String> declaredUrls,
+            String context) {
+        if (isLoopback(discoveryUrl)) {
+            return;
+        }
+        for (String url : declaredUrls) {
+            if (isLoopbackUrlTemplate(url)) {
+                throw new UtcpSecurityException(context + " was discovered from a non-loopback origin ("
+                        + redact(discoveryUrl) + ") and may not declare the loopback URL " + redactTemplate(url));
+            }
+        }
+    }
+
+    /**
+     * Refuses a call whose URL became loopback only through placeholder substitution.
+     *
+     * <p>
+     * A template such as {@code http://{host}:7777/admin} is not loopback when the manual is registered, but would
+     * reach the agent's own services when called with {@code host=127.0.0.1}. Loopback is allowed at call time only
+     * when the template names a loopback host literally, which the registration check has already vetted.
+     *
+     * @param template the URL template as declared
+     * @param resolved the URL after substitution
+     * @param context what the URL is used for; included in the error message
+     * @throws UtcpSecurityException if the resolved URL is loopback but the template does not name a loopback host
+     */
+    public static void requireLoopbackDeclared(String template, URI resolved, String context) {
+        if (isLoopback(resolved) && !isLoopbackUrlTemplate(template)) {
+            throw new UtcpSecurityException("URL for " + context + " resolves to loopback, but the template "
+                    + redactTemplate(template) + " does not name a loopback host literally");
+        }
+    }
+
+    /**
+     * Returns a URL without user information, query, and fragment, for use in messages.
+     *
+     * @param uri the URL
+     * @return scheme, authority without user information, and path
+     */
+    public static String redact(URI uri) {
+        StringBuilder sb = new StringBuilder();
+        if (uri.getScheme() != null) {
+            sb.append(uri.getScheme()).append(':');
+        }
+        String authority = uri.getRawAuthority();
+        if (authority != null) {
+            sb.append("//").append(authority.substring(authority.lastIndexOf('@') + 1));
+        }
+        if (uri.getRawPath() != null) {
+            sb.append(uri.getRawPath());
+        } else if (uri.isOpaque()) {
+            sb.append("...");
+        }
+        return sb.toString();
+    }
+
+    private static String redactTemplate(String template) {
+        int end = template.length();
+        for (char c : new char[]{'?', '#'}) {
+            int index = template.indexOf(c);
+            if (index >= 0) {
+                end = Math.min(end, index);
+            }
+        }
+        return template.substring(0, end);
+    }
+
+    private static boolean isSchemeLiteral(String scheme) {
+        if (!Character.isLetter(scheme.charAt(0))) {
+            return false;
+        }
+        return scheme.chars().allMatch(c -> c < ASCII_LIMIT && (Character.isLetterOrDigit(c) || "+-.".indexOf(c) >= 0));
+    }
+
+    private static String hostOfAuthority(String authority) {
+        String hostPort = authority.substring(authority.lastIndexOf('@') + 1);
+        if (hostPort.startsWith("[")) {
+            int close = hostPort.indexOf(']');
+            return close < 0 ? hostPort : hostPort.substring(0, close + 1);
+        }
+        int colon = hostPort.indexOf(':');
+        return colon < 0 ? hostPort : hostPort.substring(0, colon);
+    }
+
+    private static boolean isLoopbackIpv4(long address) {
+        return address >>> (IPV4_BITS - BYTE_BITS) == LOOPBACK_FIRST_OCTET || address == 0;
+    }
+
+    private static boolean isLoopbackIpv6(String literal) {
+        int zone = literal.indexOf('%');
+        String address = zone < 0 ? literal : literal.substring(0, zone);
+        if (address.isEmpty() || !address.chars()
+                .allMatch(c -> c < ASCII_LIMIT && (Character.digit(c, HEXADECIMAL) >= 0 || c == ':' || c == '.'))) {
+            return false;
+        }
+        try {
+            // The text contains ':' and only hexadecimal digits, ':' and '.', so it is parsed as an IPv6 literal
+            // and never looked up in DNS. IPv4-mapped addresses come back as Inet4Address.
+            InetAddress parsed = InetAddress.getByName("[" + address + "]");
+            return parsed.isLoopbackAddress() || parsed.isAnyLocalAddress();
+        } catch (UnknownHostException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Parses an IPv4 address the way the BSD {@code inet_aton} function does: one to four parts separated by dots, each
+     * decimal, octal (leading {@code 0}), or hexadecimal (leading {@code 0x}); the last part fills the remaining bytes.
+     */
+    private static OptionalLong parseIpv4(String text) {
+        if (text.isEmpty()) {
+            return OptionalLong.empty();
+        }
+        String[] parts = text.split("\\.", -1);
+        if (parts.length > MAX_IPV4_PARTS) {
+            return OptionalLong.empty();
+        }
+        long address = 0;
+        for (int i = 0; i < parts.length; i++) {
+            OptionalLong part = parseIpv4Part(parts[i]);
+            if (part.isEmpty()) {
+                return OptionalLong.empty();
+            }
+            long value = part.getAsLong();
+            boolean last = i == parts.length - 1;
+            int bits = last ? BYTE_BITS * (MAX_IPV4_PARTS - i) : BYTE_BITS;
+            if (value >= 1L << bits) {
+                return OptionalLong.empty();
+            }
+            address = last ? address << bits | value : address << BYTE_BITS | value;
+        }
+        return OptionalLong.of(address);
+    }
+
+    private static OptionalLong parseIpv4Part(String part) {
+        int radix = DECIMAL;
+        String digits = part;
+        if (part.startsWith("0x")) {
+            radix = HEXADECIMAL;
+            digits = part.substring(2);
+        } else if (part.length() > 1 && part.startsWith("0")) {
+            radix = OCTAL;
+            digits = part.substring(1);
+        }
+        if (digits.isEmpty() || digits.length() > MAX_IPV4_PART_DIGITS) {
+            return OptionalLong.empty();
+        }
+        for (int i = 0; i < digits.length(); i++) {
+            char c = digits.charAt(i);
+            if (c >= ASCII_LIMIT || Character.digit(c, radix) < 0) {
+                return OptionalLong.empty();
+            }
+        }
+        return OptionalLong.of(Long.parseLong(digits, radix));
+    }
+}
