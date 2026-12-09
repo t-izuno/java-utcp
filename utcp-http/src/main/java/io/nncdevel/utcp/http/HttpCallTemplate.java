@@ -3,7 +3,7 @@ package io.nncdevel.utcp.http;
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.auth.Auth;
 import java.util.Collections;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -45,8 +45,9 @@ public record HttpCallTemplate(String name, String httpMethod, String url, Strin
     /** The content type used when {@code content_type} is omitted. */
     public static final String DEFAULT_CONTENT_TYPE = "application/json";
 
-    /** The methods the API reference allows for {@code http_method}. */
-    public static final Set<String> HTTP_METHODS = Set.of("GET", "POST", "PUT", "DELETE", "PATCH");
+    /** The methods the API reference allows for {@code http_method}, in the order of the reference. */
+    public static final Set<String> HTTP_METHODS = Collections.unmodifiableSequencedSet(new LinkedHashSet<>(List.of(
+            "GET", "POST", "PUT", "DELETE", "PATCH")));
 
     /**
      * Validates and copies the components.
@@ -61,15 +62,9 @@ public record HttpCallTemplate(String name, String httpMethod, String url, Strin
         if (!HTTP_METHODS.contains(httpMethod)) {
             throw new IllegalArgumentException("Unsupported http_method: " + httpMethod);
         }
-        if (headers != null) {
-            headers = Collections.unmodifiableMap(new LinkedHashMap<>(headers));
-        }
-        if (headerFields != null) {
-            headerFields = List.copyOf(headerFields);
-        }
-        if (allowedCommunicationProtocols != null) {
-            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
-        }
+        headers = NullableCopies.copy(headers);
+        headerFields = NullableCopies.copy(headerFields);
+        allowedCommunicationProtocols = NullableCopies.copy(allowedCommunicationProtocols);
     }
 
     @Override

@@ -2,7 +2,6 @@ package io.nncdevel.utcp.http;
 
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.auth.Auth;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,15 +51,9 @@ public record SseCallTemplate(String name, String url, @Nullable String eventTyp
         if (retryTimeout < 0) {
             throw new IllegalArgumentException("retry_timeout must not be negative: " + retryTimeout);
         }
-        if (headers != null) {
-            headers = Collections.unmodifiableMap(new LinkedHashMap<>(headers));
-        }
-        if (headerFields != null) {
-            headerFields = List.copyOf(headerFields);
-        }
-        if (allowedCommunicationProtocols != null) {
-            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
-        }
+        headers = NullableCopies.copy(headers);
+        headerFields = NullableCopies.copy(headerFields);
+        allowedCommunicationProtocols = NullableCopies.copy(allowedCommunicationProtocols);
     }
 
     @Override

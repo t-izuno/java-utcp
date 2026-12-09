@@ -28,6 +28,21 @@ final class PowerShellDialect implements ShellDialect {
     private static final String SINGLE_QUOTES = "'‘’‚‛";
     private static final String DOUBLE_QUOTES = "\"“”„";
     private static final char ESCAPE = '`';
+    private static final String SUB_EXPRESSION = "$(";
+    private static final String BLOCK_COMMENT_START = "<#";
+    private static final String BLOCK_COMMENT_END = "#>";
+
+    /** The escape character and the character it escapes. */
+    private static final int ESCAPE_SEQUENCE_LENGTH = 2;
+
+    /** A quote doubled inside a string of the same kind, which stands for one quote. */
+    private static final int DOUBLED_QUOTE_LENGTH = 2;
+
+    /** The {@code @} and the quote that open a here-string. */
+    private static final int HERE_STRING_START_LENGTH = 2;
+
+    /** The line break, the quote and the {@code @} that close a here-string. */
+    private static final int HERE_STRING_END_LENGTH = 3;
 
     private static final List<String> DEFAULT_INHERITED = List.of("PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE",
             "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "USERNAME", "COMPUTERNAME",
@@ -117,7 +132,7 @@ final class PowerShellDialect implements ShellDialect {
                 if (ch == '\n' && i + 1 < command.length() && isSingleQuote(command.charAt(i + 1))
                         && command.startsWith("@", i + 2)) {
                     frame.quote = Quote.NONE;
-                    yield copy(command, i, 3, out);
+                    yield copy(command, i, HERE_STRING_END_LENGTH, out);
                 }
                 yield copy(command, i, 1, out);
             }
@@ -131,7 +146,7 @@ final class PowerShellDialect implements ShellDialect {
             return copy(command, i, 1, out);
         }
         if (i + 1 < command.length() && isSingleQuote(command.charAt(i + 1))) {
-            return copy(command, i, 2, out);
+            return copy(command, i, DOUBLED_QUOTE_LENGTH, out);
         }
         frame.quote = Quote.NONE;
         return copy(command, i, 1, out);
@@ -141,23 +156,23 @@ final class PowerShellDialect implements ShellDialect {
         Frame frame = frames.element();
         char ch = command.charAt(i);
         if (ch == ESCAPE) {
-            return copy(command, i, 2, out);
+            return copy(command, i, ESCAPE_SEQUENCE_LENGTH, out);
         }
-        if (command.startsWith("$(", i)) {
+        if (command.startsWith(SUB_EXPRESSION, i)) {
             frames.push(new Frame(true));
-            return copy(command, i, 2, out);
+            return copy(command, i, SUB_EXPRESSION.length(), out);
         }
         if (frame.quote == Quote.DOUBLE_HERE) {
             if (ch == '\n' && i + 1 < command.length() && isDoubleQuote(command.charAt(i + 1))
                     && command.startsWith("@", i + 2)) {
                 frame.quote = Quote.NONE;
-                return copy(command, i, 3, out);
+                return copy(command, i, HERE_STRING_END_LENGTH, out);
             }
             return copy(command, i, 1, out);
         }
         if (isDoubleQuote(ch)) {
             if (i + 1 < command.length() && isDoubleQuote(command.charAt(i + 1))) {
-                return copy(command, i, 2, out);
+                return copy(command, i, DOUBLED_QUOTE_LENGTH, out);
             }
             frame.quote = Quote.NONE;
         }
@@ -168,7 +183,7 @@ final class PowerShellDialect implements ShellDialect {
         Frame frame = frames.element();
         char ch = command.charAt(i);
         if (ch == ESCAPE) {
-            return copy(command, i, 2, out);
+            return copy(command, i, ESCAPE_SEQUENCE_LENGTH, out);
         }
         if (ch == '@' && i + 1 < command.length() && startsHereString(command, i + 1)) {
             if (isSingleQuote(command.charAt(i + 1))) {
@@ -176,9 +191,9 @@ final class PowerShellDialect implements ShellDialect {
             } else {
                 frame.quote = Quote.DOUBLE_HERE;
             }
-            return copy(command, i, 2, out);
+            return copy(command, i, HERE_STRING_START_LENGTH, out);
         }
-        if (command.startsWith("<#", i)) {
+        if (command.startsWith(BLOCK_COMMENT_START, i)) {
             return copyBlockComment(command, i, out);
         }
         if (startsLineComment(command, i)) {
@@ -220,20 +235,15 @@ final class PowerShellDialect implements ShellDialect {
 
     /** Copies a block comment through its closing {@code #>}, or to the end of the command when it is unclosed. */
     private static int copyBlockComment(String command, int i, StringBuilder out) {
-        int end = command.indexOf("#>", i + 2);
+        int end = command.indexOf(BLOCK_COMMENT_END, i + BLOCK_COMMENT_START.length());
         if (end < 0) {
             return copy(command, i, command.length() - i, out);
         }
-        return copy(command, i, end + 2 - i, out);
+        return copy(command, i, end + BLOCK_COMMENT_END.length() - i, out);
     }
 
-    /** Copies a comment up to the end of its line, or to the end of the command on the last line. */
     private static int copyLineComment(String command, int i, StringBuilder out) {
-        int end = command.indexOf('\n', i);
-        if (end < 0) {
-            return copy(command, i, command.length() - i, out);
-        }
-        return copy(command, i, end - i, out);
+        return ScriptTextUtils.copyLineComment(command, i, out);
     }
 
     private static void closeParen(Deque<Frame> frames) {
@@ -254,9 +264,7 @@ final class PowerShellDialect implements ShellDialect {
     }
 
     private static int copy(String command, int i, int length, StringBuilder out) {
-        int end = Math.min(command.length(), i + length);
-        out.append(command, i, end);
-        return end;
+        return ScriptTextUtils.copy(command, i, length, out);
     }
 
     /** The quoting state inside one context. */

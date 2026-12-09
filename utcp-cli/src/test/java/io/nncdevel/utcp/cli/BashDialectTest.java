@@ -8,6 +8,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class BashDialectTest {
 
@@ -123,7 +125,7 @@ class BashDialectTest {
     void missingArgumentIsRejected() {
         assertThatThrownBy(() -> substitute("echo UTCP_ARG_missing_UTCP_END"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("missing");
+                .hasMessage("Missing argument 'missing' for placeholder UTCP_ARG_missing_UTCP_END");
     }
 
     @Test
@@ -168,7 +170,90 @@ class BashDialectTest {
                 .contains("printf '%s\\n' \"${CMD_1_OUTPUT}\"")
                 .doesNotContain("\"${CMD_0_OUTPUT}\"\n")
                 .doesNotContain("\"${CMD_2_OUTPUT}\"");
+    }
+
+    @Test
+    void commandLinePassesTheScriptAsOneArgumentOfDashC() {
         assertThat(dialect.commandLine("s")).containsExactly("bash", "-c", "s");
+    }
+
+    @Test
+    void defaultInheritedVariablesIncludePathHomeAndLang() {
         assertThat(dialect.defaultInheritedVariables()).contains("PATH", "HOME", "LANG");
+    }
+
+    // Arithmetic contexts (Bash evaluates the value of a variable there as an expression, even when it is quoted)
+
+    @ParameterizedTest
+    @ValueSource(strings = {"echo $((UTCP_ARG_x_UTCP_END + 1))", "echo \"$(( \"UTCP_ARG_x_UTCP_END\" ))\"",
+            "echo $(( (1 + UTCP_ARG_x_UTCP_END) ))", "echo $(( $(echo UTCP_ARG_x_UTCP_END) ))",
+            "(( UTCP_ARG_x_UTCP_END > 0 ))", "if ((\"UTCP_ARG_x_UTCP_END\")); then :; fi",
+            "for ((i = 0; i < UTCP_ARG_x_UTCP_END; i++)); do :; done", "[[ \"UTCP_ARG_x_UTCP_END\" -eq 1 ]]",
+            "[[ -n 'UTCP_ARG_x_UTCP_END' ]]", "let n=UTCP_ARG_x_UTCP_END", "let \"n = UTCP_ARG_x_UTCP_END\"",
+            "let\tm=1 n=UTCP_ARG_x_UTCP_END", "x=1; let n=UTCP_ARG_x_UTCP_END",
+            "echo `let n=UTCP_ARG_x_UTCP_END`"})
+    void placeholderInArithmeticContextIsRejected(String command) {
+        assertThatThrownBy(() -> substitute(command))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("Placeholder UTCP_ARG_x_UTCP_END appears inside $((...)), ((...)), [[...]]"
+                        + " or the arguments of let");
+    }
+
+    @Test
+    void placeholderAfterArithmeticExpansionIsAccepted() {
+        assertThat(substitute("echo $(( (1 + 2) * 3 )) UTCP_ARG_x_UTCP_END"))
+                .isEqualTo("echo $(( (1 + 2) * 3 )) \"$" + VAR + "\"");
+    }
+
+    @Test
+    void placeholderAfterArithmeticCommandIsAccepted() {
+        assertThat(substitute("(( 1 > 0 )) && echo UTCP_ARG_x_UTCP_END"))
+                .isEqualTo("(( 1 > 0 )) && echo \"$" + VAR + "\"");
+    }
+
+    @Test
+    void placeholderAfterConditionalCommandIsAccepted() {
+        assertThat(substitute("[[ -n a ]] && echo \"UTCP_ARG_x_UTCP_END\""))
+                .isEqualTo("[[ -n a ]] && echo \"${" + VAR + "}\"");
+    }
+
+    @Test
+    void placeholderAfterTheSemicolonThatEndsLetIsAccepted() {
+        assertThat(substitute("let n=1; echo UTCP_ARG_x_UTCP_END")).isEqualTo("let n=1; echo \"$" + VAR + "\"");
+    }
+
+    @Test
+    void placeholderAfterTheParenthesisThatEndsLetInACommandSubstitutionIsAccepted() {
+        assertThat(substitute("echo \"$(let n=1) UTCP_ARG_x_UTCP_END\""))
+                .isEqualTo("echo \"$(let n=1) ${" + VAR + "}\"");
+    }
+
+    @Test
+    void placeholderAfterTheBacktickThatEndsLetIsAccepted() {
+        assertThat(substitute("echo `let n=1` UTCP_ARG_x_UTCP_END")).isEqualTo("echo `let n=1` \"$" + VAR + "\"");
+    }
+
+    @Test
+    void wordThatOnlyStartsWithLetIsNotLet() {
+        assertThat(substitute("echo letter UTCP_ARG_x_UTCP_END")).isEqualTo("echo letter \"$" + VAR + "\"");
+    }
+
+    @Test
+    void doubleBracketInsideAWordIsNotAConditionalCommand() {
+        assertThat(substitute("echo a[[ UTCP_ARG_x_UTCP_END")).isEqualTo("echo a[[ \"$" + VAR + "\"");
+    }
+
+    // Bash reads $((cmd) ) as a command substitution holding a subshell, not as arithmetic.
+    @Test
+    void dollarDoubleParenthesisClosedByOneParenthesisIsACommandSubstitution() {
+        assertThat(substitute("echo \"$((cd /; ls) ; echo UTCP_ARG_x_UTCP_END)\""))
+                .isEqualTo("echo \"$((cd /; ls) ; echo \"$" + VAR + "\")\"");
+    }
+
+    // Bash reads ((cmd) ) as two nested subshells.
+    @Test
+    void doubleParenthesisClosedByOneParenthesisIsANestedSubshell() {
+        assertThat(substitute("((cd /; ls); echo UTCP_ARG_x_UTCP_END) 'UTCP_ARG_x_UTCP_END'"))
+                .isEqualTo("((cd /; ls); echo \"$" + VAR + "\") ''\"$" + VAR + "\"''");
     }
 }

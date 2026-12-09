@@ -1,8 +1,10 @@
 package io.nncdevel.utcp.openapi;
 
+import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
@@ -15,7 +17,9 @@ import org.jspecify.annotations.Nullable;
  * Every parameter becomes a property named after it. Header parameters are listed in {@code header_fields}; path and
  * query parameters need no mapping because the HTTP protocol fills {@code {name}} placeholders of the URL and sends the
  * remaining arguments as query parameters. The request body becomes one property, listed as {@code body_field}. OpenAPI
- * 2.0 form parameters are collected into that body object.
+ * 2.0 form parameters are collected into that body object. Path, query and header parameters that share a name are
+ * refused: the call template routes arguments by name only, so one argument cannot carry two values, and renaming
+ * either property would change the placeholder, query parameter or header it fills.
  *
  * <p>
  * Cookie parameters are left out: the HTTP call template has no way to send an argument as a cookie, and an argument
@@ -35,8 +39,14 @@ final class RequestConverter {
     private static final String TYPE = "type";
     private static final String EXAMPLE = "example";
     private static final String EXAMPLES = "examples";
-    private static final Set<String> NON_SCHEMA_PARAMETER_FIELDS = Set.of("name", "in", REQUIRED, "allowEmptyValue",
-            "collectionFormat", DESCRIPTION, "schema", "content", "style", "explode", "allowReserved", "deprecated",
+    private static final String NAME = "name";
+    private static final String IN = "in";
+    private static final String SCHEMA = "schema";
+    private static final String CONTENT = "content";
+    private static final String PARAMETERS = "parameters";
+    private static final String CONSUMES = "consumes";
+    private static final Set<String> NON_SCHEMA_PARAMETER_FIELDS = Set.of(NAME, IN, REQUIRED, "allowEmptyValue",
+            "collectionFormat", DESCRIPTION, SCHEMA, CONTENT, "style", "explode", "allowReserved", "deprecated",
             EXAMPLE, EXAMPLES);
 
     /**
@@ -62,50 +72,58 @@ final class RequestConverter {
      * @param operation the resolved operation, whose parameters override path parameters with the same name and
      *     location
      * @param defaultConsumes the document-level {@code consumes} of OpenAPI 2.0; empty for 3.x
+     * @param toolName the name of the tool, for error messages
      * @return the mapping
+     * @throws UtcpSerializerValidationException if a path, query or header parameter shares its name with another one
      */
-    static ArgumentMapping convert(Map<?, ?> pathItem, Map<?, ?> operation, List<String> defaultConsumes) {
+    static ArgumentMapping convert(Map<?, ?> pathItem, Map<?, ?> operation, List<String> defaultConsumes,
+            String toolName) {
         Map<String, Map<?, ?>> parameters = new LinkedHashMap<>();
-        for (Object parameter : NodeUtils.list(pathItem.get("parameters"))) {
+        for (Object parameter : NodeUtils.list(pathItem.get(PARAMETERS))) {
             putParameter(parameters, NodeUtils.object(parameter));
         }
-        for (Object parameter : NodeUtils.list(operation.get("parameters"))) {
+        for (Object parameter : NodeUtils.list(operation.get(PARAMETERS))) {
             putParameter(parameters, NodeUtils.object(parameter));
         }
         String bodyField = BODY;
-        if (parameters.values().stream().anyMatch(p -> BODY.equals(p.get("name")))) {
+        if (parameters.values().stream().anyMatch(p -> BODY.equals(p.get(NAME)))) {
             bodyField = BODY_ALTERNATIVE;
         }
+        List<String> consumes = consumes(operation, defaultConsumes);
 
         Map<String, Object> properties = new LinkedHashMap<>();
         List<String> required = new ArrayList<>();
         List<String> headerFields = new ArrayList<>();
         Map<String, Object> formProperties = new LinkedHashMap<>();
         List<String> formRequired = new ArrayList<>();
+        Map<String, String> locationsByName = new LinkedHashMap<>();
         Body body = null;
         for (Map<?, ?> parameter : parameters.values()) {
-            String name = String.valueOf(parameter.get("name"));
-            String in = String.valueOf(parameter.get("in"));
+            String name = String.valueOf(parameter.get(NAME));
+            String in = String.valueOf(parameter.get(IN));
             boolean isRequired = "path".equals(in) || Boolean.TRUE.equals(parameter.get(REQUIRED));
             switch (in) {
-                case "body" -> body = new Body(withDescription(schemaWithExamples(parameter.get("schema"),
-                        parameter), parameter.get(DESCRIPTION)), isRequired,
-                        preferredMediaType(consumes(operation, defaultConsumes), JSON));
+                case "body" -> body = new Body(withDescription(schemaWithExamples(parameter.get(SCHEMA),
+                        parameter), parameter.get(DESCRIPTION)), isRequired, preferredMediaType(consumes, JSON));
                 case "formData" -> addProperty(formProperties, formRequired, name, parameterSchema(parameter),
                         isRequired);
                 case "cookie" -> {
                     // Not expressible in the HTTP call template; see the class documentation.
                 }
                 case "header" -> {
+                    requireUniqueName(locationsByName, name, in, toolName);
                     headerFields.add(name);
                     addProperty(properties, required, name, parameterSchema(parameter), isRequired);
                 }
-                default -> addProperty(properties, required, name, parameterSchema(parameter), isRequired);
+                default -> {
+                    requireUniqueName(locationsByName, name, in, toolName);
+                    addProperty(properties, required, name, parameterSchema(parameter), isRequired);
+                }
             }
         }
         if (body == null && !formProperties.isEmpty()) {
             body = new Body(objectSchema(formProperties, formRequired), !formRequired.isEmpty(),
-                    formMediaType(consumes(operation, defaultConsumes), formProperties));
+                    formMediaType(consumes, formProperties));
         }
         if (body == null) {
             body = requestBody(operation);
@@ -122,7 +140,7 @@ final class RequestConverter {
 
     private static @Nullable Body requestBody(Map<?, ?> operation) {
         Map<?, ?> requestBody = NodeUtils.object(operation.get("requestBody"));
-        Map<?, ?> content = NodeUtils.object(requestBody.get("content"));
+        Map<?, ?> content = NodeUtils.object(requestBody.get(CONTENT));
         List<String> mediaTypes = new ArrayList<>();
         content.keySet().forEach(k -> mediaTypes.add(String.valueOf(k)));
         String mediaType = preferredMediaType(mediaTypes, null);
@@ -130,7 +148,7 @@ final class RequestConverter {
             return null;
         }
         Map<?, ?> mediaTypeObject = NodeUtils.object(content.get(mediaType));
-        Map<String, Object> schema = withDescription(schemaWithExamples(mediaTypeObject.get("schema"),
+        Map<String, Object> schema = withDescription(schemaWithExamples(mediaTypeObject.get(SCHEMA),
                 mediaTypeObject), requestBody.get(DESCRIPTION));
         String bodyMediaType = mediaType;
         if (mediaType.contains("*")) {
@@ -149,20 +167,35 @@ final class RequestConverter {
     static @Nullable String jsonMediaType(Iterable<String> mediaTypes) {
         String other = null;
         for (String mediaType : mediaTypes) {
-            String essence = TextUtils.beforeFirst(mediaType, ';').trim();
+            String essence = mediaType;
+            int semicolon = mediaType.indexOf(';');
+            if (semicolon >= 0) {
+                essence = mediaType.substring(0, semicolon);
+            }
+            essence = essence.trim();
             if (essence.equalsIgnoreCase(JSON)) {
                 return mediaType;
             }
-            if (other == null && essence.toLowerCase(java.util.Locale.ROOT).endsWith("+json")) {
+            if (other == null && essence.toLowerCase(Locale.ROOT).endsWith("+json")) {
                 other = mediaType;
             }
         }
         return other;
     }
 
+    private static void requireUniqueName(Map<String, String> locationsByName, String name, String in,
+            String toolName) {
+        String previous = locationsByName.putIfAbsent(name, in);
+        if (previous != null) {
+            throw new UtcpSerializerValidationException("The OpenAPI operation of tool '" + toolName
+                    + "' has a parameter '" + name + "' both in " + previous + " and in " + in
+                    + "; the HTTP call template routes arguments by name and cannot send both");
+        }
+    }
+
     private static void putParameter(Map<String, Map<?, ?>> parameters, Map<?, ?> parameter) {
-        Object name = parameter.get("name");
-        Object in = parameter.get("in");
+        Object name = parameter.get(NAME);
+        Object in = parameter.get(IN);
         if (name instanceof String && in instanceof String) {
             parameters.put(in + ":" + name, parameter);
         }
@@ -170,16 +203,16 @@ final class RequestConverter {
 
     private static Map<String, Object> parameterSchema(Map<?, ?> parameter) {
         Map<String, Object> schema;
-        if (parameter.containsKey("schema")) {
-            schema = schemaWithExamples(parameter.get("schema"), parameter);
-        } else if (parameter.containsKey("content")) {
+        if (parameter.containsKey(SCHEMA)) {
+            schema = schemaWithExamples(parameter.get(SCHEMA), parameter);
+        } else if (parameter.containsKey(CONTENT)) {
             // OpenAPI 3.x allows exactly one media type in a parameter's content.
-            Map<?, ?> content = NodeUtils.object(parameter.get("content"));
+            Map<?, ?> content = NodeUtils.object(parameter.get(CONTENT));
             Map<?, ?> mediaTypeObject = Map.of();
             if (!content.isEmpty()) {
                 mediaTypeObject = NodeUtils.object(content.values().iterator().next());
             }
-            schema = schemaWithExamples(mediaTypeObject.get("schema"), parameter, mediaTypeObject);
+            schema = schemaWithExamples(mediaTypeObject.get(SCHEMA), parameter, mediaTypeObject);
         } else {
             // OpenAPI 2.0 describes non-body parameters with JSON Schema keywords on the parameter itself.
             schema = NodeUtils.copy(parameter);
@@ -258,8 +291,8 @@ final class RequestConverter {
     }
 
     private static List<String> consumes(Map<?, ?> operation, List<String> defaultConsumes) {
-        if (operation.containsKey("consumes")) {
-            return NodeUtils.strings(operation.get("consumes"));
+        if (operation.containsKey(CONSUMES)) {
+            return NodeUtils.strings(operation.get(CONSUMES));
         }
         return defaultConsumes;
     }

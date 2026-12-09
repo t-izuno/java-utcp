@@ -9,6 +9,8 @@ import io.nncdevel.utcp.data.UtcpManual;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class RefResolutionTest {
 
@@ -282,5 +284,73 @@ class RefResolutionTest {
                       tags: [x]
                       parameters: [{$ref: '#/paths/~1a/get/tags/3'}]
                 """)).isInstanceOf(UtcpSerializerValidationException.class).hasMessageContaining("tags/3");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "00", "01", "-0", "+0", " 0", "0x0", "\u0660", "1234567890", "99999999999"})
+    void tokenThatIsNotAnArrayIndexIsRejectedForAnArray(String token) {
+        assertThatThrownBy(() -> convert("""
+                openapi: 3.0.3
+                paths:
+                  /a:
+                    get:
+                      operationId: a
+                      tags: [x]
+                      parameters: [{$ref: '#/paths/~1a/get/tags/%s'}]
+                """.formatted(token))).isInstanceOf(UtcpSerializerValidationException.class)
+                .hasMessageContaining("tags/" + token);
+    }
+
+    @Test
+    void emptyPointerTokenNamesTheEmptyKey() {
+        UtcpManual manual = convert("""
+                openapi: 3.0.3
+                paths:
+                  /a:
+                    get:
+                      operationId: a
+                      responses:
+                        '200': {description: ok, content: {application/json: {schema: {$ref: '#/x-defs/'}}}}
+                x-defs:
+                  '': {type: string}
+                """);
+
+        assertThat(tool(manual, "a").outputs().toMap()).isEqualTo(Map.of("type", "string"));
+    }
+
+    @Test
+    void referencesThatFanOutBeyondTheExpansionLimitAreRejected() {
+        assertThatThrownBy(() -> convert("""
+                openapi: 3.0.3
+                paths:
+                  /a:
+                    get:
+                      operationId: a
+                      responses:
+                        '200': {description: ok, content: {application/json: {schema: {$ref: '#/x/S0'}}}}
+                x:
+                  S0: {type: object, properties: {a: {$ref: '#/x/S1'}, b: {$ref: '#/x/S1'}}}
+                  S1: {type: object, properties: {a: {$ref: '#/x/S2'}, b: {$ref: '#/x/S2'}}}
+                  S2: {type: object, properties: {a: {$ref: '#/x/S3'}, b: {$ref: '#/x/S3'}}}
+                  S3: {type: object, properties: {a: {$ref: '#/x/S4'}, b: {$ref: '#/x/S4'}}}
+                  S4: {type: object, properties: {a: {$ref: '#/x/S5'}, b: {$ref: '#/x/S5'}}}
+                  S5: {type: object, properties: {a: {$ref: '#/x/S6'}, b: {$ref: '#/x/S6'}}}
+                  S6: {type: object, properties: {a: {$ref: '#/x/S7'}, b: {$ref: '#/x/S7'}}}
+                  S7: {type: object, properties: {a: {$ref: '#/x/S8'}, b: {$ref: '#/x/S8'}}}
+                  S8: {type: object, properties: {a: {$ref: '#/x/S9'}, b: {$ref: '#/x/S9'}}}
+                  S9: {type: object, properties: {a: {$ref: '#/x/S10'}, b: {$ref: '#/x/S10'}}}
+                  S10: {type: object, properties: {a: {$ref: '#/x/S11'}, b: {$ref: '#/x/S11'}}}
+                  S11: {type: object, properties: {a: {$ref: '#/x/S12'}, b: {$ref: '#/x/S12'}}}
+                  S12: {type: object, properties: {a: {$ref: '#/x/S13'}, b: {$ref: '#/x/S13'}}}
+                  S13: {type: object, properties: {a: {$ref: '#/x/S14'}, b: {$ref: '#/x/S14'}}}
+                  S14: {type: object, properties: {a: {$ref: '#/x/S15'}, b: {$ref: '#/x/S15'}}}
+                  S15: {type: object, properties: {a: {$ref: '#/x/S16'}, b: {$ref: '#/x/S16'}}}
+                  S16: {type: object, properties: {a: {$ref: '#/x/S17'}, b: {$ref: '#/x/S17'}}}
+                  S17: {type: object, properties: {a: {$ref: '#/x/S18'}, b: {$ref: '#/x/S18'}}}
+                  S18: {type: object, properties: {a: {$ref: '#/x/S19'}, b: {$ref: '#/x/S19'}}}
+                  S19: {type: object, properties: {a: {$ref: '#/x/S20'}, b: {$ref: '#/x/S20'}}}
+                  S20: {type: string}
+                """)).isInstanceOf(UtcpSerializerValidationException.class).hasMessageContaining(
+                "expands to more than 1000000 nodes");
     }
 }

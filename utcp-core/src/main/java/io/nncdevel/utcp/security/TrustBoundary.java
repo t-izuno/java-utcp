@@ -1,14 +1,19 @@
 package io.nncdevel.utcp.security;
 
+import io.nncdevel.utcp.data.Tool;
+import io.nncdevel.utcp.data.UtcpManual;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
+import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.net.InetAddress;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalLong;
+import org.jspecify.annotations.Nullable;
 
 /**
  * URL rules of the client-enforced trust boundary.
@@ -37,8 +42,6 @@ public final class TrustBoundary {
 
     private static final int BYTE_BITS = 8;
 
-    private static final int MAX_PORT = 65_535;
-
     private static final int LOOPBACK_FIRST_OCTET = 127;
 
     private static final int MAX_IPV4_PARTS = 4;
@@ -53,6 +56,9 @@ public final class TrustBoundary {
     private static final int HEXADECIMAL = 16;
 
     private static final int ASCII_LIMIT = 0x80;
+
+    /** Stands for the parts of a URL that messages leave out. */
+    private static final String OMITTED = "...";
 
     private TrustBoundary() {
         throw new AssertionError("not instantiable");
@@ -107,7 +113,7 @@ public final class TrustBoundary {
         URI uri;
         try {
             uri = new URI(url);
-        } catch (java.net.URISyntaxException e) {
+        } catch (URISyntaxException e) {
             throw new UtcpSecurityException("Invalid URL for " + context + ": " + e.getReason());
         }
         return requireAllowedUrl(uri, transport, context);
@@ -136,18 +142,7 @@ public final class TrustBoundary {
         return uri;
     }
 
-    /**
-     * Tells whether a URL passes the destination rule.
-     *
-     * @param uri the URL
-     * @param transport the scheme family the caller connects with
-     * @return {@code true} when {@link #requireAllowedUrl(URI, Transport, String)} would accept it
-     */
-    public static boolean isAllowedUrl(URI uri, Transport transport) {
-        return findProblem(uri, transport) == null;
-    }
-
-    private static @org.jspecify.annotations.Nullable String findProblem(URI uri, Transport transport) {
+    private static @Nullable String findProblem(URI uri, Transport transport) {
         String scheme = uri.getScheme();
         if (scheme == null || uri.isOpaque()) {
             return "not an absolute hierarchical URL";
@@ -164,7 +159,7 @@ public final class TrustBoundary {
         if (host == null || host.isEmpty()) {
             return "no valid host";
         }
-        if (uri.getPort() > MAX_PORT) {
+        if (uri.getPort() > Origin.MAX_PORT) {
             return "invalid port";
         }
         if (plain && !isLoopbackHost(host)) {
@@ -233,13 +228,9 @@ public final class TrustBoundary {
             if (separator <= 0 || !isSchemeLiteral(template.substring(0, separator))) {
                 return false;
             }
-            start = separator + 3;
+            start = separator + "://".length();
         }
-        int end = start;
-        while (end < template.length() && "/?#".indexOf(template.charAt(end)) < 0) {
-            end++;
-        }
-        String host = hostOfAuthority(template.substring(start, end));
+        String host = hostOfAuthority(template.substring(start, authorityEnd(template, start)));
         if (host.isEmpty() || host.contains("{") || host.contains("}") || host.contains("$")) {
             return false;
         }
@@ -277,6 +268,28 @@ public final class TrustBoundary {
                         + redact(discoveryUrl) + ") and may not declare the loopback URL " + redactTemplate(url));
             }
         }
+    }
+
+    /**
+     * Refuses loopback endpoints declared by the tools of a manual that was discovered remotely.
+     *
+     * <p>
+     * The declared endpoints of each tool call template are those of {@link #declaredEndpoints}; the rule is the one
+     * of {@link #requireNoLoopbackDeclarations(URI, Iterable, String)}.
+     *
+     * @param discoveryUrl the final URL the manual was fetched from
+     * @param manual the manual
+     * @param registry the registry that converts the tool call templates to JSON objects
+     * @param context what is being registered, such as {@code manual 'weather'}; included in the error message
+     * @throws UtcpSecurityException if the discovery URL is not loopback and a tool declares a loopback endpoint
+     */
+    public static void requireNoLoopbackDeclarations(URI discoveryUrl, UtcpManual manual, UtcpRegistry registry,
+            String context) {
+        List<String> endpoints = new ArrayList<>();
+        for (Tool tool : manual.tools()) {
+            endpoints.addAll(declaredEndpoints(registry.callTemplateToMap(tool.toolCallTemplate())));
+        }
+        requireNoLoopbackDeclarations(discoveryUrl, endpoints, context);
     }
 
     /**
@@ -327,7 +340,7 @@ public final class TrustBoundary {
         return endpoints;
     }
 
-    private static String socketEndpoint(String type, String host, @org.jspecify.annotations.Nullable Object port) {
+    private static String socketEndpoint(String type, String host, @Nullable Object port) {
         StringBuilder endpoint = new StringBuilder().append(type).append("://");
         if (host.contains(":") && !host.startsWith("[")) {
             endpoint.append('[').append(host).append(']');
@@ -340,7 +353,7 @@ public final class TrustBoundary {
         return endpoint.toString();
     }
 
-    private static void collectUrls(@org.jspecify.annotations.Nullable Object value, List<String> endpoints) {
+    private static void collectUrls(@Nullable Object value, List<String> endpoints) {
         if (value instanceof Map<?, ?> map) {
             map.forEach((key, child) -> collectUrl(String.valueOf(key), child, endpoints));
         } else if (value instanceof List<?> list) {
@@ -348,7 +361,7 @@ public final class TrustBoundary {
         }
     }
 
-    private static void collectUrl(String name, @org.jspecify.annotations.Nullable Object child,
+    private static void collectUrl(String name, @Nullable Object child,
             List<String> endpoints) {
         if (child instanceof String text && (name.equals("url") || name.endsWith("_url"))) {
             endpoints.add(text);
@@ -358,37 +371,59 @@ public final class TrustBoundary {
     }
 
     /**
-     * Returns a URL without user information, query, and fragment, for use in messages.
+     * Returns the origin part of a URL for use in messages.
+     *
+     * <p>
+     * Paths, queries, fragments, and user information are left out, because some APIs put keys into them. The host is
+     * taken from the raw authority, so a host that {@link URI#getHost()} cannot parse is still shown.
      *
      * @param uri the URL
-     * @return scheme, authority without user information, and path
+     * @return {@code scheme://host[:port]}; for a URL without an authority, the scheme followed by {@code :...}, or
+     *     {@code ...} when there is no scheme either
      */
     public static String redact(URI uri) {
-        StringBuilder sb = new StringBuilder();
-        if (uri.getScheme() != null) {
-            sb.append(uri.getScheme()).append(':');
-        }
-        String authority = uri.getRawAuthority();
-        if (authority != null) {
-            sb.append("//").append(authority.substring(authority.lastIndexOf('@') + 1));
-        }
-        if (uri.getRawPath() != null) {
-            sb.append(uri.getRawPath());
-        } else if (uri.isOpaque()) {
-            sb.append("...");
-        }
-        return sb.toString();
+        return redacted(uri.getScheme(), uri.getRawAuthority());
     }
 
+    /**
+     * Returns the origin part of a URL template for use in messages, as {@link #redact(URI)} does for a URL.
+     *
+     * @param template the URL template, which may not parse as a URL
+     * @return {@code scheme://host[:port]}, {@code //host[:port]} for a scheme-relative template, or {@code ...}
+     */
     private static String redactTemplate(String template) {
-        int end = template.length();
-        for (char c : new char[]{'?', '#'}) {
-            int index = template.indexOf(c);
-            if (index >= 0) {
-                end = Math.min(end, index);
-            }
+        if (template.startsWith("//")) {
+            return "//" + hostAndPort(template.substring(2, authorityEnd(template, 2)));
         }
-        return template.substring(0, end);
+        int separator = template.indexOf("://");
+        if (separator <= 0 || !isSchemeLiteral(template.substring(0, separator))) {
+            return OMITTED;
+        }
+        int start = separator + "://".length();
+        return redacted(template.substring(0, separator), template.substring(start, authorityEnd(template, start)));
+    }
+
+    private static String redacted(@Nullable String scheme, @Nullable String rawAuthority) {
+        StringBuilder sb = new StringBuilder();
+        if (scheme != null) {
+            sb.append(scheme).append(':');
+        }
+        if (rawAuthority == null) {
+            return sb.append(OMITTED).toString();
+        }
+        return sb.append("//").append(hostAndPort(rawAuthority)).toString();
+    }
+
+    private static int authorityEnd(String template, int start) {
+        int end = start;
+        while (end < template.length() && "/?#".indexOf(template.charAt(end)) < 0) {
+            end++;
+        }
+        return end;
+    }
+
+    private static String hostAndPort(String authority) {
+        return authority.substring(authority.lastIndexOf('@') + 1);
     }
 
     private static boolean isSchemeLiteral(String scheme) {
@@ -399,9 +434,9 @@ public final class TrustBoundary {
     }
 
     private static String hostOfAuthority(String authority) {
-        String hostPort = authority.substring(authority.lastIndexOf('@') + 1);
+        String hostPort = hostAndPort(authority);
         if (!hostPort.startsWith("[")) {
-            return before(hostPort, ':');
+            return textBefore(hostPort, ':');
         }
         int close = hostPort.indexOf(']');
         if (close < 0) {
@@ -417,7 +452,7 @@ public final class TrustBoundary {
      * @param separator the separator
      * @return the text up to the first separator, or the whole text when it has none
      */
-    static String before(String text, char separator) {
+    static String textBefore(String text, char separator) {
         int index = text.indexOf(separator);
         if (index < 0) {
             return text;
@@ -433,7 +468,7 @@ public final class TrustBoundary {
      * @param separator the separator
      * @return the parts
      */
-    static List<String> split(String text, char separator) {
+    static List<String> splitKeepingEmptyParts(String text, char separator) {
         List<String> parts = new ArrayList<>();
         int start = 0;
         int index = text.indexOf(separator);
@@ -451,7 +486,7 @@ public final class TrustBoundary {
     }
 
     private static boolean isLoopbackIpv6(String literal) {
-        String address = before(literal, '%');
+        String address = textBefore(literal, '%');
         if (address.isEmpty() || !address.chars()
                 .allMatch(c -> c < ASCII_LIMIT && (Character.digit(c, HEXADECIMAL) >= 0 || c == ':' || c == '.'))) {
             return false;
@@ -474,7 +509,7 @@ public final class TrustBoundary {
         if (text.isEmpty()) {
             return OptionalLong.empty();
         }
-        List<String> parts = split(text, '.');
+        List<String> parts = splitKeepingEmptyParts(text, '.');
         if (parts.size() > MAX_IPV4_PARTS) {
             return OptionalLong.empty();
         }

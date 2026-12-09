@@ -10,7 +10,7 @@ import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.data.auth.Auth;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
-import java.lang.reflect.Proxy;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -19,20 +19,22 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @DisabledOnOs(OS.WINDOWS)
 class CliCommunicationProtocolTest {
 
-    private static final UtcpClient CALLER = (UtcpClient) Proxy.newProxyInstance(
-            CliCommunicationProtocolTest.class.getClassLoader(), new Class<?>[]{UtcpClient.class}, (proxy, method,
-                    args) -> {
-                throw new UnsupportedOperationException(method.getName());
-            });
+    private static final UtcpClient CALLER = UnsupportedCaller.INSTANCE;
 
     private static final Map<String, String> HOST = Map.of("PATH", System.getenv("PATH"), "HOME", "/home/test",
             "SECRET_TOKEN", "host-secret", "OPENAI_API_KEY", "sk-host");
@@ -65,6 +67,29 @@ class CliCommunicationProtocolTest {
 
     private @Nullable Object call(CallTemplate template) {
         return call(template, Map.of());
+    }
+
+    private @Nullable Object callWithLimits(Duration timeout, int maxOutputBytes, String command) {
+        return protocol(timeout, maxOutputBytes).callTool(CALLER, "tools.t", Map.of(), template(command));
+    }
+
+    /** Reads the process ID that a command wrote to a file. */
+    private static long pidIn(Path file) throws IOException {
+        return Long.parseLong(Files.readString(file).strip());
+    }
+
+    /** Tells whether the process is gone within a few seconds; a killed process may take a moment to be reaped. */
+    private static boolean exitsSoon(long pid) throws InterruptedException, ExecutionException {
+        Optional<ProcessHandle> handle = ProcessHandle.of(pid);
+        if (handle.isEmpty()) {
+            return true;
+        }
+        try {
+            handle.get().onExit().get(5, TimeUnit.SECONDS);
+            return true;
+        } catch (TimeoutException e) {
+            return false;
+        }
     }
 
     // Manual discovery
@@ -157,14 +182,17 @@ class CliCommunicationProtocolTest {
     }
 
     @Test
-    void appendToFinalOutputSelectsSteps() {
+    void appendToFinalOutputFalseExcludesTheLastStep() {
         CliCallTemplate template = CliCallTemplate.of("tools", List.of(new CommandStep("echo one", true),
                 new CommandStep("echo two", false), new CommandStep("echo three", false)));
         assertThat(call(template)).isEqualTo("one");
+    }
 
-        CliCallTemplate both = CliCallTemplate.of("tools", List.of(new CommandStep("echo one", true),
+    @Test
+    void appendToFinalOutputTrueAddsAnEarlierStepBeforeTheLastStep() {
+        CliCallTemplate template = CliCallTemplate.of("tools", List.of(new CommandStep("echo one", true),
                 CommandStep.of("echo two")));
-        assertThat(call(both)).isEqualTo("one\ntwo");
+        assertThat(call(template)).isEqualTo("one\ntwo");
     }
 
     @Test
@@ -233,34 +261,65 @@ class CliCommunicationProtocolTest {
 
     // Command injection (spec: tool arguments never become shell syntax)
 
-    @Test
-    void injectionOutsideQuotesIsNotExecuted() {
-        assertNotInjected("echo UTCP_ARG_x_UTCP_END", "; touch %s", "$(touch %s)", "`touch %s`");
+    @ParameterizedTest
+    @ValueSource(strings = {"; touch %s", "$(touch %s)", "`touch %s`"})
+    void injectionOutsideQuotesIsNotExecuted(String payloadFormat) {
+        Path marker = dir.resolve("pwned");
+        String payload = payloadFormat.formatted(marker);
+
+        Object result = call(template("echo UTCP_ARG_x_UTCP_END"), Map.of("x", payload));
+
+        assertThat(marker).doesNotExist();
+        assertThat(result).asString().contains(payload);
     }
 
-    @Test
-    void injectionInsideDoubleQuotesIsNotExecuted() {
-        assertNotInjected("echo \"value: UTCP_ARG_x_UTCP_END\"", "\"; touch %s; \"", "$(touch %s)");
+    @ParameterizedTest
+    @ValueSource(strings = {"\"; touch %s; \"", "$(touch %s)"})
+    void injectionInsideDoubleQuotesIsNotExecuted(String payloadFormat) {
+        Path marker = dir.resolve("pwned");
+        String payload = payloadFormat.formatted(marker);
+
+        Object result = call(template("echo \"value: UTCP_ARG_x_UTCP_END\""), Map.of("x", payload));
+
+        assertThat(marker).doesNotExist();
+        assertThat(result).asString().contains(payload);
     }
 
     @Test
     void injectionInsideSingleQuotesIsNotExecuted() {
-        assertNotInjected("echo 'value: UTCP_ARG_x_UTCP_END'", "'; touch %s; '");
+        Path marker = dir.resolve("pwned");
+        String payload = "'; touch " + marker + "; '";
+
+        Object result = call(template("echo 'value: UTCP_ARG_x_UTCP_END'"), Map.of("x", payload));
+
+        assertThat(marker).doesNotExist();
+        assertThat(result).asString().contains(payload);
     }
 
-    @Test
-    void injectionInsideCommandSubstitutionIsNotExecuted() {
-        assertNotInjected("echo \"$(echo UTCP_ARG_x_UTCP_END)\"", "\"; touch %s; \"", "$(touch %s)");
+    @ParameterizedTest
+    @ValueSource(strings = {"\"; touch %s; \"", "$(touch %s)"})
+    void injectionInsideCommandSubstitutionIsNotExecuted(String payloadFormat) {
+        Path marker = dir.resolve("pwned");
+        String payload = payloadFormat.formatted(marker);
+
+        Object result = call(template("echo \"$(echo UTCP_ARG_x_UTCP_END)\""), Map.of("x", payload));
+
+        assertThat(marker).doesNotExist();
+        assertThat(result).asString().contains(payload);
     }
 
-    private void assertNotInjected(String command, String... payloadFormats) {
-        for (String format : payloadFormats) {
-            Path marker = dir.resolve("pwned");
-            String payload = String.format(format, marker);
-            Object result = call(template(command), Map.of("x", payload));
-            assertThat(marker).as(payload).doesNotExist();
-            assertThat(result).asString().contains(payload);
-        }
+    // Bash evaluates a variable's value as an arithmetic expression in these contexts, even when it is quoted.
+    @ParameterizedTest
+    @ValueSource(strings = {"echo $(( \"UTCP_ARG_x_UTCP_END\" + 1 ))", "(( \"UTCP_ARG_x_UTCP_END\" > 0 ))",
+            "[[ \"UTCP_ARG_x_UTCP_END\" -eq 1 ]]", "let \"n = UTCP_ARG_x_UTCP_END\""})
+    void placeholderInArithmeticContextIsRejectedBeforeAnythingRuns(String command) {
+        Path marker = dir.resolve("pwned");
+        String payload = "a[$(touch " + marker + ")]";
+
+        assertThatThrownBy(() -> call(template(command), Map.of("x", payload)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("arithmetic");
+        assertThat(marker).doesNotExist();
     }
 
     // Environment (spec: inherit_env_vars)
@@ -307,27 +366,91 @@ class CliCommunicationProtocolTest {
     }
 
     @Test
-    void missingWorkingDirFails() {
-        CliCallTemplate template = new CliCallTemplate("tools", List.of(CommandStep.of("pwd")), null, null,
-                dir.resolve("missing").toString(), null);
-        assertThatThrownBy(() -> call(template)).isInstanceOf(UtcpException.class);
+    void missingWorkingDirFailsNamingTheDirectory() {
+        String missing = dir.resolve("missing").toString();
+        CliCallTemplate template = new CliCallTemplate("tools", List.of(CommandStep.of("pwd")), null, null, missing,
+                null);
+        assertThatThrownBy(() -> call(template))
+                .isInstanceOf(UtcpException.class)
+                .hasMessage("The working directory '" + missing + "' does not exist or is not a directory");
     }
 
     @Test
-    void timeoutKillsTheProcess() {
-        CliCommunicationProtocol protocol = protocol(Duration.ofMillis(300), 1024);
-        assertThatThrownBy(() -> protocol.callTool(CALLER, "tools.t", Map.of(), template("sleep 30")))
+    void workingDirThatIsAFileFails() throws Exception {
+        Path file = Files.writeString(dir.resolve("file.txt"), "x");
+        CliCallTemplate template = new CliCallTemplate("tools", List.of(CommandStep.of("pwd")), null, null,
+                file.toString(), null);
+        assertThatThrownBy(() -> call(template))
+                .isInstanceOf(UtcpException.class)
+                .hasMessageContaining("is not a directory");
+    }
+
+    @Test
+    void timeoutFailsTheCallAndKillsTheShell() throws Exception {
+        Path pidFile = dir.resolve("pid");
+
+        assertThatThrownBy(() -> callWithLimits(Duration.ofSeconds(1), 1024, "echo $$ > " + pidFile + "; sleep 30"))
                 .isInstanceOf(UtcpException.class)
                 .hasMessageContaining("timed out");
+        assertThat(exitsSoon(pidIn(pidFile))).isTrue();
     }
 
     @Test
-    void excessOutputFails() {
-        CliCommunicationProtocol protocol = protocol(Duration.ofSeconds(30), 1024);
-        assertThatThrownBy(() -> protocol.callTool(CALLER, "tools.t", Map.of(), template(
-                "while true; do echo xxxxxxxxxxxxxxxx; done")))
+    void timeoutKillsTheDescendantsOfTheShell() throws Exception {
+        Path pidFile = dir.resolve("pid");
+
+        assertThatThrownBy(() -> callWithLimits(Duration.ofSeconds(1), 1024, "sleep 30 & echo $! > " + pidFile
+                + "; wait"))
                 .isInstanceOf(UtcpException.class)
-                .hasMessageContaining("exceeded");
+                .hasMessageContaining("timed out");
+        assertThat(exitsSoon(pidIn(pidFile))).isTrue();
+    }
+
+    @Test
+    void backgroundProcessHoldingTheOutputIsKilledAfterTheGracePeriod() throws Exception {
+        Path pidFile = dir.resolve("pid");
+
+        // The shell waits long enough for the runner to see the background process while the shell still runs.
+        assertThatThrownBy(() -> callWithLimits(Duration.ofSeconds(30), 1024, "sleep 30 & echo $! > " + pidFile
+                + "; sleep 1"))
+                .isInstanceOf(UtcpException.class)
+                .hasMessageContaining("kept its output open");
+        assertThat(exitsSoon(pidIn(pidFile))).isTrue();
+    }
+
+    @Test
+    void endlessOutputFails() {
+        assertThatThrownBy(() -> callWithLimits(Duration.ofSeconds(30), 1024,
+                "while true; do echo xxxxxxxxxxxxxxxx; done"))
+                .isInstanceOf(UtcpException.class)
+                .hasMessage("Command output exceeded 1024 bytes");
+    }
+
+    // The script prints the output of the last step followed by a line break, so 1023 characters make 1024 bytes.
+    @Test
+    void outputOfExactlyTheLimitIsReturned() {
+        assertThat(callWithLimits(Duration.ofSeconds(30), 1024, "printf 'x%.0s' {1..1023}")).asString().hasSize(1023);
+    }
+
+    @Test
+    void outputOfOneByteOverTheLimitFails() {
+        assertThatThrownBy(() -> callWithLimits(Duration.ofSeconds(30), 1024, "printf 'x%.0s' {1..1024}"))
+                .isInstanceOf(UtcpException.class)
+                .hasMessage("Command output exceeded 1024 bytes");
+    }
+
+    @Test
+    void standardErrorOverTheLimitFails() {
+        assertThatThrownBy(() -> callWithLimits(Duration.ofSeconds(30), 1024, "printf 'x%.0s' {1..1025} >&2"))
+                .isInstanceOf(UtcpException.class)
+                .hasMessage("Command output exceeded 1024 bytes");
+    }
+
+    // 200,000 bytes are more than a pipe buffer holds, so an unread standard error would block the command.
+    @Test
+    void largeStandardErrorDoesNotBlockTheCommand() {
+        assertThat(callWithLimits(Duration.ofSeconds(30), 1 << 20, "printf 'x%.0s' {1..200000} >&2; echo ok"))
+                .isEqualTo("ok");
     }
 
     @Test
@@ -340,11 +463,17 @@ class CliCommunicationProtocolTest {
     }
 
     @Test
-    void limitsMustBePositive() {
-        assertThatThrownBy(() -> new CliCommunicationProtocol(registry, Duration.ZERO, 1)).isInstanceOf(
-                IllegalArgumentException.class);
-        assertThatThrownBy(() -> new CliCommunicationProtocol(registry, Duration.ofSeconds(1), 0)).isInstanceOf(
-                IllegalArgumentException.class);
+    void zeroTimeoutIsRejected() {
+        assertThatThrownBy(() -> new CliCommunicationProtocol(registry, Duration.ZERO, 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("timeout must be positive");
+    }
+
+    @Test
+    void zeroOutputLimitIsRejected() {
+        assertThatThrownBy(() -> new CliCommunicationProtocol(registry, Duration.ofSeconds(1), 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("maxOutputBytes must be positive");
     }
 
     @Test

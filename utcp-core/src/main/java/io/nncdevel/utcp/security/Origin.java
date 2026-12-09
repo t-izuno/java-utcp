@@ -18,7 +18,15 @@ import java.util.Optional;
  */
 public record Origin(String scheme, String host, int port) {
 
-    private static final int MAX_PORT = 65_535;
+    /** The largest TCP port number; {@link TrustBoundary} refuses URLs with a larger port. */
+    static final int MAX_PORT = 65_535;
+
+    private static final int HTTP_DEFAULT_PORT = 80;
+
+    private static final int HTTPS_DEFAULT_PORT = 443;
+
+    /** The port {@link URI#getPort()} reports when the URL has none, also used for a scheme without a default port. */
+    private static final int UNDEFINED_PORT = -1;
 
     /** Validates the components. */
     public Origin {
@@ -41,7 +49,7 @@ public record Origin(String scheme, String host, int port) {
         }
         String lowerScheme = scheme.toLowerCase(Locale.ROOT);
         int port = uri.getPort();
-        if (port == -1) {
+        if (port == UNDEFINED_PORT) {
             port = defaultPort(lowerScheme);
         }
         if (port < 0 || port > MAX_PORT) {
@@ -68,9 +76,9 @@ public record Origin(String scheme, String host, int port) {
 
     private static int defaultPort(String scheme) {
         return switch (scheme) {
-            case "http", "ws" -> 80;
-            case "https", "wss" -> 443;
-            default -> -1;
+            case "http", "ws" -> HTTP_DEFAULT_PORT;
+            case "https", "wss" -> HTTPS_DEFAULT_PORT;
+            default -> UNDEFINED_PORT;
         };
     }
 }

@@ -25,6 +25,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class FileCommunicationProtocolTest {
@@ -83,6 +85,12 @@ class FileCommunicationProtocolTest {
         return Files.writeString(rootDir.resolve(relativePath), text, StandardCharsets.UTF_8);
     }
 
+    /** Creates a named pipe in the root directory; nothing ever writes to it, so opening it would block. */
+    private void namedPipe(String name) throws IOException, InterruptedException {
+        Process mkfifo = new ProcessBuilder("mkfifo", rootDir.resolve(name).toString()).inheritIO().start();
+        assertThat(mkfifo.waitFor()).isZero();
+    }
+
     private RegisterManualResult register(String filePath) {
         return protocol.registerManual(client, new FileCallTemplate("manual", filePath));
     }
@@ -107,12 +115,17 @@ class FileCommunicationProtocolTest {
         }
 
         @Test
-        void readsYamlManualsWithEitherExtension() throws IOException {
+        void readsAYamlManualWithTheExtensionYml() throws IOException {
             write("manual.yml", YAML_MANUAL);
-            write("MANUAL2.YAML", YAML_MANUAL);
 
             assertThat(register("manual.yml").manual().manualVersion()).isEqualTo("3.0.0");
-            assertThat(register("MANUAL2.YAML").success()).isTrue();
+        }
+
+        @Test
+        void readsAYamlManualWithTheExtensionYamlInUpperCase() throws IOException {
+            write("MANUAL2.YAML", YAML_MANUAL);
+
+            assertThat(register("MANUAL2.YAML").manual().manualVersion()).isEqualTo("3.0.0");
         }
 
         @Test
@@ -165,13 +178,36 @@ class FileCommunicationProtocolTest {
             assertThat(error(register(secret.toString()))).contains("outside the root directory");
         }
 
+        // Path.startsWith compares whole names; a string prefix check would let root-evil pass as inside root.
         @Test
-        void refusesASymbolicLinkThatLeavesTheRoot() throws IOException {
+        void refusesASiblingDirectoryWhoseNameStartsWithTheRootName() throws IOException {
+            Path evil = Files.createDirectory(tempDir.resolve("root-evil"));
+            Files.writeString(evil.resolve("secret.json"), JSON_MANUAL);
+
+            assertThat(error(register("../root-evil/secret.json"))).contains("outside the root directory");
+        }
+
+        @Test
+        void refusesAnAbsolutePathIntoASiblingDirectoryWhoseNameStartsWithTheRootName() throws IOException {
+            Path evil = Files.createDirectory(tempDir.resolve("root-evil"));
+            Path secret = Files.writeString(evil.resolve("secret.json"), JSON_MANUAL);
+
+            assertThat(error(register(secret.toString()))).contains("outside the root directory");
+        }
+
+        @Test
+        void refusesASymbolicLinkToAFileOutsideTheRoot() throws IOException {
             Path secret = Files.writeString(outsideDir.resolve("secret.json"), JSON_MANUAL);
             Files.createSymbolicLink(rootDir.resolve("link.json"), secret);
-            Files.createSymbolicLink(rootDir.resolve("linked-dir"), outsideDir);
 
             assertThat(error(register("link.json"))).contains("outside the root directory");
+        }
+
+        @Test
+        void refusesAFileUnderASymbolicLinkToADirectoryOutsideTheRoot() throws IOException {
+            Files.writeString(outsideDir.resolve("secret.json"), JSON_MANUAL);
+            Files.createSymbolicLink(rootDir.resolve("linked-dir"), outsideDir);
+
             assertThat(error(register("linked-dir/secret.json"))).contains("outside the root directory");
         }
 
@@ -179,7 +215,15 @@ class FileCommunicationProtocolTest {
         void followsASymbolicLinkThatStaysInsideTheRoot() throws IOException {
             Files.createSymbolicLink(rootDir.resolve("alias.json"), rootDir.resolve("manual.json"));
 
-            assertThat(register("alias.json").success()).isTrue();
+            assertThat(register("alias.json").manual().manualVersion()).isEqualTo("2.0.0");
+        }
+
+        @Test
+        @DisabledOnOs(OS.WINDOWS)
+        void reportsANamedPipeWithoutOpeningIt() throws Exception {
+            namedPipe("pipe.json");
+
+            assertThat(error(register("pipe.json"))).contains("not a regular file");
         }
 
         @Test
@@ -200,10 +244,20 @@ class FileCommunicationProtocolTest {
         }
 
         @Test
+        void reportsAnUnsupportedExtensionBeforeReadingTheFile() {
+            FileCommunicationProtocol small = new FileCommunicationProtocol(registry, 1);
+
+            String error = error(small.registerManual(client, new FileCallTemplate("manual", "data/readme.txt")));
+
+            assertThat(error).contains(".json, .yaml or .yml").doesNotContain("larger than");
+        }
+
+        @Test
         void reportsInvalidJson() throws IOException {
             write("broken.json", "{\"tools\": [");
 
-            assertThat(error(register("broken.json"))).contains("manual");
+            assertThat(error(register("broken.json")))
+                    .startsWith("Cannot read the file manual 'manual': Invalid JSON: ");
         }
 
         @Test
@@ -264,9 +318,13 @@ class FileCommunicationProtocolTest {
         }
 
         @Test
-        void rejectsAnInvalidSizeLimit() {
+        void rejectsASizeLimitOfZero() {
             assertThatThrownBy(() -> new FileCommunicationProtocol(registry, 0)).isInstanceOf(
                     IllegalArgumentException.class);
+        }
+
+        @Test
+        void rejectsASizeLimitOfIntegerMaxValue() {
             assertThatThrownBy(() -> new FileCommunicationProtocol(registry, Integer.MAX_VALUE)).isInstanceOf(
                     IllegalArgumentException.class);
         }
@@ -295,6 +353,49 @@ class FileCommunicationProtocolTest {
 
             assertThatThrownBy(() -> protocol.callTool(client, "m.t", Map.of(), new FileCallTemplate("t",
                     "../outside/secret.txt"))).isInstanceOf(UtcpSecurityException.class);
+        }
+
+        @Test
+        void refusesASymbolicLinkToAFileOutsideTheRoot() throws IOException {
+            Path secret = Files.writeString(outsideDir.resolve("secret.txt"), "secret");
+            Files.createSymbolicLink(rootDir.resolve("link.txt"), secret);
+
+            assertThatThrownBy(() -> protocol.callTool(client, "m.t", Map.of(), new FileCallTemplate("t",
+                    "link.txt"))).isInstanceOf(UtcpSecurityException.class).hasMessageContaining(
+                            "outside the root directory");
+        }
+
+        @Test
+        void refusesAnAbsolutePathOutsideTheRoot() throws IOException {
+            Path secret = Files.writeString(outsideDir.resolve("secret.txt"), "secret");
+
+            assertThatThrownBy(() -> protocol.callTool(client, "m.t", Map.of(), new FileCallTemplate("t",
+                    secret.toString()))).isInstanceOf(UtcpSecurityException.class).hasMessageContaining(
+                            "outside the root directory");
+        }
+
+        @Test
+        @DisabledOnOs(OS.WINDOWS)
+        void reportsANamedPipeWithoutOpeningIt() throws Exception {
+            namedPipe("pipe.txt");
+
+            assertThatThrownBy(() -> protocol.callTool(client, "m.t", Map.of(), new FileCallTemplate("t",
+                    "pipe.txt"))).isInstanceOf(UtcpException.class).hasMessageContaining("not a regular file");
+        }
+
+        @Test
+        void returnsAFileOfAnyExtension() {
+            assertThat(protocol.callTool(client, "m.t", Map.of(), new FileCallTemplate("t", "manual.json")))
+                    .isEqualTo(JSON_MANUAL);
+        }
+
+        @Test
+        void reportsAFileLargerThanTheLimit() {
+            FileCommunicationProtocol small = new FileCommunicationProtocol(registry, 10);
+
+            assertThatThrownBy(() -> small.callTool(client, "m.t", Map.of(), new FileCallTemplate("t",
+                    "data/readme.txt"))).isInstanceOf(UtcpException.class).hasMessage(
+                            "The file 'data/readme.txt' is larger than 10 bytes");
         }
 
         @Test

@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class InMemToolRepositoryTest {
@@ -101,30 +103,46 @@ class InMemToolRepositoryTest {
     }
 
     @Test
-    void concurrentSavesAndReadsStayConsistent() throws Exception {
+    void concurrentSavesKeepEveryManualAndTool() throws Exception {
         saveTwoToolManualsConcurrentlyWhileListingTools(50);
 
         assertThat(repository.getManuals()).hasSize(50);
         assertThat(repository.getTools()).hasSize(100);
     }
 
+    @Test
+    void readsConcurrentWithSavesSeeEachManualWithAllOrNoneOfItsTools() throws Exception {
+        List<List<Tool>> reads = saveTwoToolManualsConcurrentlyWhileListingTools(50);
+
+        assertThat(reads).hasSize(50).allSatisfy(read -> assertThat(read.stream().map(t -> t.name().substring(0, t
+                .name().indexOf('.'))).collect(Collectors.groupingBy(m -> m, Collectors.counting())).values())
+                .containsOnly(2L));
+    }
+
     /**
-     * Saves manuals {@code m0..m(count-1)} with tools {@code a} and {@code b} on virtual threads, interleaved with
-     * reads.
+     * Saves manuals {@code m0..m(count-1)} with tools {@code a} and {@code b} on virtual threads, each interleaved with
+     * a read of all tools.
+     *
+     * @return the results of the reads
      */
-    private void saveTwoToolManualsConcurrentlyWhileListingTools(int count) throws Exception {
-        List<Future<?>> futures = new ArrayList<>();
+    private List<List<Tool>> saveTwoToolManualsConcurrentlyWhileListingTools(int count) throws Exception {
+        List<Future<?>> saves = new ArrayList<>();
+        List<Future<List<Tool>>> reads = new ArrayList<>();
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            for (int i = 0; i < count; i++) {
-                String name = "m" + i;
-                futures.add(executor.submit(() -> repository.saveManual(manual(name), UtcpManual.of(List.of(tool(name
+            IntStream.range(0, count).mapToObj(i -> "m" + i).forEach(name -> {
+                saves.add(executor.submit(() -> repository.saveManual(manual(name), UtcpManual.of(List.of(tool(name
                         + ".a"), tool(name + ".b"))))));
-                futures.add(executor.submit(repository::getTools));
-            }
-            for (Future<?> future : futures) {
-                future.get();
-            }
+                reads.add(executor.submit(repository::getTools));
+            });
         }
+        List<List<Tool>> results = new ArrayList<>();
+        for (Future<?> save : saves) {
+            save.get();
+        }
+        for (Future<List<Tool>> read : reads) {
+            results.add(read.get());
+        }
+        return results;
     }
 
     @Test

@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.Objects;
 
 /**
  * Reads client configuration files.
@@ -45,11 +46,7 @@ public final class ClientConfigFiles {
     }
 
     private static boolean isYaml(Path file) {
-        Path name = file.getFileName();
-        if (name == null) {
-            return false;
-        }
-        String lower = name.toString().toLowerCase(Locale.ROOT);
+        String lower = Objects.toString(file.getFileName(), "").toLowerCase(Locale.ROOT);
         return lower.endsWith(".yaml") || lower.endsWith(".yml");
     }
 }

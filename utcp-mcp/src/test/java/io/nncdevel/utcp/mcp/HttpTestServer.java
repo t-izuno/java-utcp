@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -22,7 +23,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Paths: {@code /mcp} serves MCP with one tool, {@code whoami}, which returns the request's {@code Authorization}
  * header; {@code /redirect} answers 302 to {@code /target}, which records hits; {@code /token} issues {@code token-1},
  * {@code token-2}, ...; {@code /token-redirect} answers 302 to {@code /token}; {@code /token-bad} issues a token with a
- * space in it.
+ * space in it; {@code /token-uncached} issues tokens that expire at once, so every call fetches one, until
+ * {@link #dropTokenRequests()} makes it close the connection without an answer.
  */
 final class HttpTestServer implements AutoCloseable {
 
@@ -44,6 +46,8 @@ final class HttpTestServer implements AutoCloseable {
 
     private final List<String> authorizations = new CopyOnWriteArrayList<>();
 
+    private final AtomicBoolean droppingTokenRequests = new AtomicBoolean();
+
     /**
      * Starts the server on an ephemeral loopback port.
      *
@@ -61,6 +65,7 @@ final class HttpTestServer implements AutoCloseable {
                 + tokensIssued.incrementAndGet() + "\", \"expires_in\": 3600}"));
         server.createContext("/token-redirect", exchange -> redirect(exchange, "/token"));
         server.createContext("/token-bad", exchange -> respond(exchange, OK, "{\"access_token\": \"bad token\"}"));
+        server.createContext("/token-uncached", this::uncachedToken);
         server.start();
     }
 
@@ -87,6 +92,11 @@ final class HttpTestServer implements AutoCloseable {
     /** Returns the {@code Authorization} headers of the MCP requests received, {@code none} when absent. */
     List<String> authorizations() {
         return List.copyOf(authorizations);
+    }
+
+    /** Makes {@code /token-uncached} close every later connection without an answer, which fails the request. */
+    void dropTokenRequests() {
+        droppingTokenRequests.set(true);
     }
 
     @Override
@@ -133,6 +143,15 @@ final class HttpTestServer implements AutoCloseable {
                 : Map.of("jsonrpc", "2.0", "id", id, "result", result);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
         respond(exchange, OK, codec.writeJson(response));
+    }
+
+    private void uncachedToken(HttpExchange exchange) throws IOException {
+        if (droppingTokenRequests.get()) {
+            exchange.close();
+            return;
+        }
+        respond(exchange, OK,
+                "{\"access_token\": \"token-" + tokensIssued.incrementAndGet() + "\", \"expires_in\": 0}");
     }
 
     private static void redirect(HttpExchange exchange, String path) throws IOException {

@@ -191,6 +191,37 @@
          uses in its own build/plugins. -->
     <pluginManagement>
       <plugins>
+        <!-- Default lifecycle plugins: pinned so the build does not depend on the Maven version (requirePluginVersions) -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-clean-plugin</artifactId>
+          <version>3.5.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-resources-plugin</artifactId>
+          <version>3.5.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>3.5.1</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-install-plugin</artifactId>
+          <version>3.2.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-deploy-plugin</artifactId>
+          <version>3.2.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-site-plugin</artifactId>
+          <version>3.22.0</version>
+        </plugin>
         <plugin>
           <groupId>org.codehaus.mojo</groupId>
           <artifactId>exec-maven-plugin</artifactId>
@@ -221,6 +252,9 @@
                   </requireMavenVersion>
                   <dependencyConvergence/>
                   <banDuplicatePomDependencyVersions/>
+                  <requirePluginVersions>
+                    <banSnapshots>true</banSnapshots>
+                  </requirePluginVersions>
                 </rules>
               </configuration>
             </execution>
@@ -277,6 +311,7 @@
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-compiler-plugin</artifactId>
+          <version>3.16.0</version>
           <configuration>
             <release>${maven.compiler.release}</release>
             <parameters>true</parameters>

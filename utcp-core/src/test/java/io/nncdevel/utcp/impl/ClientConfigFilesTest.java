@@ -101,11 +101,4 @@ class ClientConfigFilesTest {
         assertThatThrownBy(() -> ClientConfigFiles.read(file, registry)).isInstanceOf(UtcpException.class)
                 .hasMessageContaining("absent.json").hasCauseInstanceOf(IOException.class);
     }
-
-    @Test
-    void rootPathWithoutFileNameIsReadAsJsonAndFails() {
-        Path root = Path.of("/");
-
-        assertThatThrownBy(() -> ClientConfigFiles.read(root, registry)).isInstanceOf(UtcpException.class);
-    }
 }

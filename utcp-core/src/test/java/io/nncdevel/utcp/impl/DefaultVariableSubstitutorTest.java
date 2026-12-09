@@ -9,11 +9,21 @@ import io.nncdevel.utcp.data.variable.VariableLoader;
 import io.nncdevel.utcp.exception.UtcpVariableNotFoundException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DefaultVariableSubstitutorTest {
+
+    /** The reference grammar as a regular expression; the hand-written scanner must find exactly what it finds. */
+    private static final Pattern ORACLE = Pattern.compile("\\$\\{([a-zA-Z0-9_]+)\\}|\\$([a-zA-Z0-9_]+)");
 
     private static VariableLoader loader(Map<String, String> values, List<String> lookups) {
         return new VariableLoader() {
@@ -122,13 +132,53 @@ class DefaultVariableSubstitutorTest {
     }
 
     @Test
-    void findRequiredVariablesListsDistinctNamesInOrder() {
-        Object input = Map.of("url", "https://${HOST}/api/$HOST", "auth", Map.of("key", "$API_KEY"), "n", 1);
+    void findRequiredVariablesInANestedObjectListsQualifiedNamesInDocumentOrderOnce() {
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("url", "https://${HOST}/api/$HOST");
+        input.put("auth", Map.of("key", "$API_KEY"));
+        input.put("n", 1);
 
-        assertThat(substitutor.findRequiredVariables(input, "web_api")).containsExactlyInAnyOrder("web__api_HOST",
-                "web__api_API_KEY").hasSize(2);
+        assertThat(substitutor.findRequiredVariables(input, "web_api")).containsExactly("web__api_HOST",
+                "web__api_API_KEY");
+    }
+
+    @Test
+    void findRequiredVariablesInAListKeepsTheOrderOfFirstOccurrence() {
         assertThat(substitutor.findRequiredVariables(List.of("$B", "$A", "$B"), null)).containsExactly("B", "A");
+    }
+
+    @Test
+    void findRequiredVariablesOfANumberIsEmpty() {
         assertThat(substitutor.findRequiredVariables(42, null)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "$", "$$", "a", "$a", "${a}", "${", "${}", "${a", "${a-b}", "$-", "$a$b", "${a}${b}",
+        "$a${b}", "${a}b", "$$a", "$${a}", "x$A_1.y", "${A_1}}", "{a}", "$ä", "${ä}", "$aä", "a$", "${a}$", "$_",
+        "${_}", "$9", "$ {a}", "${ a}", "$a}", "${{a}}", "prefix ${HOST}:${PORT}/path"})
+    void substituteReplacesExactlyTheReferencesOfTheReferenceGrammar(String text) {
+        DefaultVariableSubstitutor bracketing = new DefaultVariableSubstitutor(name -> "<" + name + ">");
+
+        assertThat(bracketing.substitute(text, UtcpClientConfig.defaults(), null)).isEqualTo(substitutedByOracle(
+                text));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"a|true", "z|true", "A|true", "Z|true", "0|true", "9|true", "_|true",
+        "-|false", "{|false", "}|false", "`|false", "@|false", "[|false", "/|false", ":|false", "ä|false",
+        "١|false", "' '|false"})
+    void findRequiredVariablesAcceptsOnlyAsciiLettersDigitsAndUnderscoreInNames(char c, boolean partOfName) {
+        String expected = partOfName ? "x" + c : "x";
+
+        assertThat(substitutor.findRequiredVariables("$x" + c, null)).containsExactly(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"$ref|true", "{\"$ref\": \"#/a\"}|true", "$ref/x|true",
+        "$refresh_token|false", "${refresh}|false", "$ref1|false", "$ref_|false", "$refA $ref|true", "''|false",
+        "$re|false", "$ref١|true", "x$ref|true"})
+    void isSchemaReferenceTreatsRefAsAKeywordOnlyWithoutAFollowingNameCharacter(String text, boolean expected) {
+        assertThat(DefaultVariableSubstitutor.isSchemaReference(text)).isEqualTo(expected);
     }
 
     @Test
@@ -147,5 +197,11 @@ class DefaultVariableSubstitutorTest {
 
         assertThatThrownBy(() -> real.substitute("$UTCP_TEST_SURELY_UNDEFINED_VARIABLE", UtcpClientConfig
                 .defaults(), null)).isInstanceOf(UtcpVariableNotFoundException.class);
+    }
+
+    /** Replaces references the way the grammar states them as a regular expression, the oracle of the scanner. */
+    private static String substitutedByOracle(String text) {
+        return ORACLE.matcher(text).replaceAll(m -> Matcher.quoteReplacement("<" + Objects.requireNonNullElseGet(m
+                .group(1), () -> m.group(2)) + ">"));
     }
 }

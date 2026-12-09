@@ -1,5 +1,6 @@
 package io.nncdevel.utcp.security;
 
+import io.nncdevel.utcp.annotation.SharedMutableState;
 import io.nncdevel.utcp.data.auth.OAuth2Auth;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
@@ -77,6 +78,9 @@ public final class OAuth2TokenClient {
 
     private static final Duration MAX_REFRESH_MARGIN = Duration.ofSeconds(30);
 
+    /** The refresh margin is at most the lifetime divided by this, so that a short-lived token is still reused. */
+    private static final int REFRESH_MARGIN_LIFETIME_DIVISOR = 2;
+
     private final SecureHttpClient httpClient;
 
     private final JsonCodec codec;
@@ -85,15 +89,14 @@ public final class OAuth2TokenClient {
 
     private final Duration timeout;
 
-    /**
-     * Tokens per credential configuration. The map is shared by every call through this instance on purpose: protocols
-     * are shared instances and the specification asks for tokens to be reused. The key is the full configuration, so
-     * configurations never see each other's tokens; each slot guards its token with its own lock.
-     */
+    @SharedMutableState(reason = "Tokens per credential configuration, shared by every call through this instance on "
+            + "purpose: protocols are shared instances and the specification asks for tokens to be reused. The key is "
+            + "the full configuration, so configurations never see each other's tokens; each slot guards its token "
+            + "with its own lock.")
     private final ConcurrentHashMap<CacheKey, Slot> cache = new ConcurrentHashMap<>();
 
     /**
-     * Creates a provider with the system clock and {@link #DEFAULT_TIMEOUT}.
+     * Creates a client with the system clock and {@link #DEFAULT_TIMEOUT}.
      *
      * @param httpClient the client that sends token requests under the trust boundary
      * @param codec the codec that parses token responses
@@ -103,7 +106,7 @@ public final class OAuth2TokenClient {
     }
 
     /**
-     * Creates a provider.
+     * Creates a client.
      *
      * @param httpClient the client that sends token requests under the trust boundary
      * @param codec the codec that parses token responses
@@ -237,9 +240,9 @@ public final class OAuth2TokenClient {
         if (lifetime == null) {
             return new CachedToken(value, null);
         }
-        Duration margin = MAX_REFRESH_MARGIN;
-        if (lifetime.dividedBy(2).compareTo(MAX_REFRESH_MARGIN) < 0) {
-            margin = lifetime.dividedBy(2);
+        Duration margin = lifetime.dividedBy(REFRESH_MARGIN_LIFETIME_DIVISOR);
+        if (margin.compareTo(MAX_REFRESH_MARGIN) > 0) {
+            margin = MAX_REFRESH_MARGIN;
         }
         return new CachedToken(value, clock.instant().plus(lifetime).minus(margin));
     }

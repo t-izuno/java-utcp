@@ -47,7 +47,7 @@ public final class JsonSchema {
         if (values.isEmpty()) {
             return EMPTY;
         }
-        return new JsonSchema(DataValues.deepCopyMap(values));
+        return new JsonSchema(UnmodifiableDeepCopies.deepCopyMap(values));
     }
 
     /**
@@ -168,7 +168,7 @@ public final class JsonSchema {
     public @Nullable List<Object> enumValues() {
         Object value = values.get("enum");
         if (value instanceof List<?> list) {
-            return DataValues.deepCopyList(list);
+            return UnmodifiableDeepCopies.deepCopyList(list);
         }
         return null;
     }
@@ -207,7 +207,7 @@ public final class JsonSchema {
 
     private static JsonSchema toSchema(@Nullable Object value) {
         if (value instanceof Map<?, ?> map && !map.isEmpty()) {
-            return new JsonSchema(DataValues.deepCopyMap(map));
+            return new JsonSchema(UnmodifiableDeepCopies.deepCopyMap(map));
         }
         return EMPTY;
     }

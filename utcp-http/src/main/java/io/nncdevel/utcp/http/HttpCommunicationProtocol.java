@@ -5,13 +5,10 @@ import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.exception.UtcpException;
-import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
-import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.registry.UtcpRegistry;
-import io.nncdevel.utcp.security.OAuth2TokenClient;
-import io.nncdevel.utcp.security.SecureHttpClient;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Collections;
@@ -41,13 +38,9 @@ public final class HttpCommunicationProtocol implements CommunicationProtocol {
 
     private static final String CONTEXT = "tool invocation";
 
-    private final SecureHttpClient client;
-
-    private final RequestFactory requests;
+    private final HttpProtocolSupport support;
 
     private final ManualDiscovery discovery;
-
-    private final JsonCodec codec;
 
     /**
      * Creates the protocol with the HTTP client factory and the JSON codec of a registry.
@@ -57,10 +50,8 @@ public final class HttpCommunicationProtocol implements CommunicationProtocol {
      */
     public HttpCommunicationProtocol(UtcpRegistry registry) {
         Objects.requireNonNull(registry, "registry");
-        this.codec = registry.jsonCodec();
-        this.client = SecureHttpClient.create(registry.httpClientFactory());
-        this.requests = new RequestFactory(codec, new OAuth2TokenClient(client, codec));
-        this.discovery = new ManualDiscovery(client, requests, codec, registry);
+        this.support = new HttpProtocolSupport(registry);
+        this.discovery = new ManualDiscovery(support, registry);
     }
 
     /**
@@ -99,7 +90,8 @@ public final class HttpCommunicationProtocol implements CommunicationProtocol {
      * @return the parsed JSON body, or the body text
      * @throws IllegalArgumentException if the call template is not an {@link HttpCallTemplate}
      * @throws io.nncdevel.utcp.exception.UtcpSecurityException if the request would cross the trust boundary
-     * @throws UtcpException if a path parameter is missing, the request fails, or the status is not 2xx
+     * @throws UtcpException if a path parameter is missing, the body cannot be encoded, the request fails, the status
+     *     is not 2xx, or the response body is longer than 16 MiB
      */
     @Override
     public @Nullable Object callTool(UtcpClient caller, String toolName, Map<String, ?> toolArgs,
@@ -107,14 +99,15 @@ public final class HttpCommunicationProtocol implements CommunicationProtocol {
         HttpCallTemplate template = cast(toolCallTemplate);
         RequestSpec spec = template.requestSpec();
         try {
-            RequestFactory.PreparedRequest prepared = requests.prepare(spec, toolArgs, TOOL_TIMEOUT, CONTEXT);
-            HttpResponse<String> response = client.send(prepared.request(), HttpResponse.BodyHandlers.ofString(),
-                    prepared.credentials(), CONTEXT);
+            HttpResponse<InputStream> response = support.send(spec, toolArgs, TOOL_TIMEOUT, CONTEXT);
             if (!HttpResponses.isSuccess(response.statusCode())) {
-                requests.tokenRejected(spec.auth(), response.statusCode());
-                throw HttpResponses.statusError("Call of tool '" + toolName + "'", response, response.body());
+                throw support.statusError(spec, "Call of tool '" + toolName + "'", response);
             }
-            return parseBody(response);
+            String body = HttpResponses.readBody(response.body());
+            if (!HttpResponses.isJson(HttpResponses.mediaType(response))) {
+                return body;
+            }
+            return HttpResponses.parseJsonOrText(support.codec(), body);
         } catch (IOException e) {
             throw new UtcpException("Call of tool '" + toolName + "' failed: " + e.getMessage(), e);
         } catch (InterruptedException e) {
@@ -140,23 +133,7 @@ public final class HttpCommunicationProtocol implements CommunicationProtocol {
         return ToolStream.of(Collections.singletonList(callTool(caller, toolName, toolArgs, toolCallTemplate)));
     }
 
-    private @Nullable Object parseBody(HttpResponse<String> response) {
-        if (!RequestFactory.isJson(HttpResponses.mediaType(response))) {
-            return response.body();
-        }
-        try {
-            return codec.parseJson(response.body());
-        } catch (UtcpSerializerValidationException e) {
-            // The server labeled the body as JSON but sent something else; the text is still the tool's answer.
-            return response.body();
-        }
-    }
-
     private static HttpCallTemplate cast(CallTemplate template) {
-        if (template instanceof HttpCallTemplate http) {
-            return http;
-        }
-        throw new IllegalArgumentException("The http protocol needs an HttpCallTemplate, not "
-                + template.getClass().getName());
+        return HttpProtocolSupport.cast(template, HttpCallTemplate.class, HttpCallTemplate.TYPE);
     }
 }

@@ -6,15 +6,14 @@ import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.data.UtcpManual;
 import io.nncdevel.utcp.data.auth.Auth;
 import io.nncdevel.utcp.exception.UtcpException;
-import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.openapi.OpenApiConverter;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.security.SecureHttpClient;
 import io.nncdevel.utcp.security.TrustBoundary;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,7 +31,8 @@ import org.jspecify.annotations.Nullable;
  * is refused when it was discovered from a non-loopback origin but declares a loopback URL ({@code docs/security.md},
  * "No redirection at loopback"). The decision uses the final URL after redirects, and covers the endpoints of every
  * tool call template as reported by {@link TrustBoundary#declaredEndpoints}: tool URLs, converted OpenAPI server URLs,
- * OAuth2 {@code token_url}s, and the destinations of other call template types.
+ * OAuth2 {@code token_url}s, and the destinations of other call template types. A document longer than 16 MiB fails the
+ * discovery.
  */
 final class ManualDiscovery {
 
@@ -41,27 +41,19 @@ final class ManualDiscovery {
 
     private static final String CONTEXT = "manual discovery";
 
-    private final SecureHttpClient client;
-
-    private final RequestFactory requests;
-
-    private final JsonCodec codec;
+    private final HttpProtocolSupport support;
 
     private final UtcpRegistry registry;
 
     /**
      * Creates a discovery helper.
      *
-     * @param client sends the discovery request
-     * @param requests builds the discovery request
-     * @param codec parses the fetched document
+     * @param support sends the discovery request and parses the fetched document
      * @param registry converts the manual and the call templates of converted OpenAPI operations
      */
-    ManualDiscovery(SecureHttpClient client, RequestFactory requests, JsonCodec codec, UtcpRegistry registry) {
-        this.client = Objects.requireNonNull(client, "client");
-        this.requests = Objects.requireNonNull(requests, "requests");
-        this.codec = Objects.requireNonNull(codec, "codec");
-        this.registry = Objects.requireNonNull(registry, "registry");
+    ManualDiscovery(HttpProtocolSupport support, UtcpRegistry registry) {
+        this.support = support;
+        this.registry = registry;
     }
 
     /**
@@ -88,15 +80,13 @@ final class ManualDiscovery {
 
     private UtcpManual fetch(CallTemplate template, RequestSpec spec, boolean openApi, @Nullable Auth authTools)
             throws IOException, InterruptedException {
-        RequestFactory.PreparedRequest prepared = requests.prepare(spec, Map.of(), TIMEOUT, CONTEXT);
-        HttpResponse<String> response = client.send(prepared.request(), HttpResponse.BodyHandlers.ofString(
-                StandardCharsets.UTF_8), prepared.credentials(), CONTEXT);
+        HttpResponse<InputStream> response = support.send(spec, Map.of(), TIMEOUT, CONTEXT);
         if (!HttpResponses.isSuccess(response.statusCode())) {
-            requests.tokenRejected(spec.auth(), response.statusCode());
-            throw HttpResponses.statusError(CONTEXT, response, response.body());
+            throw support.statusError(spec, CONTEXT, response);
         }
         URI finalUrl = response.uri();
-        Map<String, Object> document = parseDocument(response, finalUrl);
+        Map<String, Object> document = parseDocument(HttpResponses.readBody(response.body()), isYaml(response,
+                finalUrl));
         UtcpManual manual;
         if (openApi && OpenApiConverter.isOpenApiDocument(document)) {
             manual = OpenApiConverter.builder(document, registry).specUrl(finalUrl.toString()).callTemplateName(template
@@ -109,11 +99,11 @@ final class ManualDiscovery {
         return manual;
     }
 
-    private Map<String, Object> parseDocument(HttpResponse<String> response, URI finalUrl) {
-        if (isYaml(response, finalUrl)) {
-            return codec.parseYamlObject(response.body());
+    private Map<String, Object> parseDocument(String body, boolean yaml) {
+        if (yaml) {
+            return support.codec().parseYamlObject(body);
         }
-        return codec.parseJsonObject(response.body());
+        return support.codec().parseJsonObject(body);
     }
 
     private static boolean isYaml(HttpResponse<?> response, URI finalUrl) {

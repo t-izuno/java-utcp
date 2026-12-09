@@ -30,7 +30,8 @@ import org.jspecify.annotations.Nullable;
  *
  * <ul>
  * <li>Tool name: {@code operationId}, or the lower-case method and the path joined with {@code _} when it is absent
- * ({@code GET /users/{id}} becomes {@code get_users_id}).</li>
+ * ({@code GET /users/{id}} becomes {@code get_users_id}). Two operations with the same tool name fail the
+ * conversion.</li>
  * <li>Description: {@code summary}, else {@code description}, else empty. Tags: the operation's {@code tags}.</li>
  * <li>Inputs: one property per path, query and header parameter, plus one property for the request body ({@code body},
  * or {@code request_body} when a parameter is already named {@code body}). Header parameters are listed in
@@ -38,7 +39,8 @@ import org.jspecify.annotations.Nullable;
  * preferred. OpenAPI 2.0 form parameters become the properties of the body object. Cookie parameters are left out
  * because the HTTP call template cannot send an argument as a cookie. Local {@code $ref}s are inlined; a reference that
  * closes a cycle is kept as {@code $ref}. The {@code example} and {@code examples} values of a parameter, its media
- * type and its schema become the {@code examples} array of the property, without duplicates.</li>
+ * type and its schema become the {@code examples} array of the property, without duplicates. Path, query and header
+ * parameters that share a name fail the conversion, because the call template routes arguments by name.</li>
  * <li>Outputs: the JSON schema of the lowest explicit 2xx response, else of the {@code 2XX} range; empty when there is
  * none or it has no JSON content.</li>
  * <li>URL: the base URL from {@code servers} (3.x, with variables set to their defaults) or {@code host},
@@ -60,6 +62,11 @@ public final class OpenApiConverter {
 
     private static final Set<String> SUPPORTED_METHODS = Set.of("get", "put", "post", "delete", "patch");
     private static final String SERVERS = "servers";
+    private static final String SWAGGER = "swagger";
+    private static final String INFO = "info";
+    private static final String CONTENT = "content";
+    private static final String SCHEMA = "schema";
+    private static final int STATUS_CODE_LENGTH = 3;
 
     private final Map<String, ?> document;
     private final UtcpRegistry registry;
@@ -99,7 +106,7 @@ public final class OpenApiConverter {
      * @return {@code true} if the document is an OpenAPI or Swagger document
      */
     public static boolean isOpenApiDocument(Map<String, ?> document) {
-        return document.containsKey("openapi") || document.containsKey("swagger");
+        return document.containsKey("openapi") || document.containsKey(SWAGGER);
     }
 
     /**
@@ -110,11 +117,13 @@ public final class OpenApiConverter {
      * field {@code swagger} is read as OpenAPI 2.0; any other document as OpenAPI 3.x.
      *
      * @return the manual with one tool per supported operation, in document order
-     * @throws UtcpSerializerValidationException if a local {@code $ref} points to nothing, a URL cannot be resolved, or
-     *     the registry rejects a generated call template
+     * @throws UtcpSerializerValidationException if a local {@code $ref} points to nothing, the references expand to
+     *     more nodes than a conversion allows, two operations produce the same tool name, an operation has two
+     *     parameters of the same name in different locations, a URL cannot be resolved, or the registry rejects a
+     *     generated call template
      */
     public UtcpManual convert() {
-        boolean swagger2 = document.containsKey("swagger");
+        boolean swagger2 = document.containsKey(SWAGGER);
         RefResolver resolver = new RefResolver(document);
         Map<?, ?> schemes = securitySchemes(resolver, swagger2);
         ServerUrlConverter serverUrls = new ServerUrlConverter(specUrl);
@@ -124,18 +133,19 @@ public final class OpenApiConverter {
         }
         String swagger2BaseUrl = "";
         if (swagger2 && baseUrl == null) {
-            swagger2BaseUrl = serverUrls.swagger2(document);
+            swagger2BaseUrl = serverUrls.resolveSwagger2BaseUrl(document);
         }
         Conversion conversion = new Conversion(swagger2, serverUrls,
                 new SecuritySchemeConverter(schemes, NodeUtils.list(document.get("security")), authTools),
                 defaultConsumes, swagger2BaseUrl, templateName());
 
+        Map<String, String> operationsByToolName = new LinkedHashMap<>();
         List<Tool> tools = new ArrayList<>();
         for (Map.Entry<?, ?> pathEntry : NodeUtils.object(document.get("paths")).entrySet()) {
-            addTools(tools, conversion, String.valueOf(pathEntry.getKey()), resolver.resolveObject(pathEntry
-                    .getValue()));
+            addTools(tools, operationsByToolName, conversion, String.valueOf(pathEntry.getKey()), resolver
+                    .resolveObject(pathEntry.getValue()));
         }
-        String manualVersion = NodeUtils.nonEmptyString(NodeUtils.object(document.get("info")).get("version"));
+        String manualVersion = NodeUtils.nonEmptyString(NodeUtils.object(document.get(INFO)).get("version"));
         return new UtcpManual(UtcpVersion.SPEC_VERSION, Objects.requireNonNullElse(manualVersion,
                 UtcpManual.DEFAULT_MANUAL_VERSION), tools);
     }
@@ -152,16 +162,36 @@ public final class OpenApiConverter {
             List<String> defaultConsumes, String swagger2BaseUrl, String templateName) {
     }
 
-    private void addTools(List<Tool> tools, Conversion conversion, String path, Map<String, Object> pathItem) {
+    private void addTools(List<Tool> tools, Map<String, String> operationsByToolName, Conversion conversion,
+            String path,
+            Map<String, Object> pathItem) {
         for (Map.Entry<String, Object> operationEntry : pathItem.entrySet()) {
             String method = operationEntry.getKey().toLowerCase(Locale.ROOT);
             if (SUPPORTED_METHODS.contains(method)) {
-                tools.add(toTool(conversion, path, pathItem, method, NodeUtils.object(operationEntry.getValue())));
+                Map<?, ?> operation = NodeUtils.object(operationEntry.getValue());
+                String toolName = toolName(operation, method, path);
+                requireUniqueToolName(operationsByToolName, toolName, method.toUpperCase(Locale.ROOT) + " " + path);
+                tools.add(toTool(conversion, path, pathItem, method, operation, toolName));
             }
         }
     }
 
-    private Tool toTool(Conversion conversion, String path, Map<?, ?> pathItem, String method, Map<?, ?> operation) {
+    /**
+     * Rejects a second operation with the same tool name. Renaming one of them (a numeric suffix, for example) would
+     * make a tool's name depend on the order of the document, and the client would replace one tool with the other
+     * under the same name, so the conversion fails and names both operations.
+     */
+    private static void requireUniqueToolName(Map<String, String> operationsByToolName, String toolName,
+            String operation) {
+        String previous = operationsByToolName.putIfAbsent(toolName, operation);
+        if (previous != null) {
+            throw new UtcpSerializerValidationException("The OpenAPI operations '" + previous + "' and '" + operation
+                    + "' both have the tool name '" + toolName + "'; give them distinct operationIds");
+        }
+    }
+
+    private Tool toTool(Conversion conversion, String path, Map<?, ?> pathItem, String method, Map<?, ?> operation,
+            String toolName) {
         // The document's base URL is not computed at all when overridden, so an unusable server URL that the override
         // replaces does not fail the conversion.
         String operationBaseUrl;
@@ -170,14 +200,16 @@ public final class OpenApiConverter {
         } else if (conversion.swagger2()) {
             operationBaseUrl = conversion.swagger2BaseUrl();
         } else {
-            operationBaseUrl = conversion.serverUrls().openApi3(NodeUtils.list(operation.get(SERVERS)), NodeUtils
-                    .list(pathItem.get(SERVERS)), NodeUtils.list(document.get(SERVERS)));
+            operationBaseUrl = conversion.serverUrls().resolveOpenApi3BaseUrl(NodeUtils.list(operation.get(SERVERS)),
+                    NodeUtils
+                            .list(pathItem.get(SERVERS)),
+                    NodeUtils.list(document.get(SERVERS)));
         }
         RequestConverter.ArgumentMapping mapping = RequestConverter.convert(pathItem, operation, conversion
-                .defaultConsumes());
+                .defaultConsumes(), toolName);
         Map<String, Object> callTemplate = callTemplate(conversion.templateName(), method, operationBaseUrl + path,
                 mapping, conversion.security().authFor(operation, operationBaseUrl));
-        return new Tool(toolName(operation, method, path), description(operation), JsonSchema.of(mapping.inputs()),
+        return new Tool(toolName, description(operation), JsonSchema.of(mapping.inputs()),
                 outputs(operation), NodeUtils.strings(operation.get("tags")), null, registry.callTemplateFromMap(
                         callTemplate));
     }
@@ -208,7 +240,7 @@ public final class OpenApiConverter {
         if (callTemplateName != null) {
             return callTemplateName;
         }
-        String title = NodeUtils.nonEmptyString(NodeUtils.object(document.get("info")).get("title"));
+        String title = NodeUtils.nonEmptyString(NodeUtils.object(document.get(INFO)).get("title"));
         // One name for every tool of the manual, normalized the same way the client normalizes manual names. Leaving
         // the name out would make the call template serializer pick a different random name for each tool.
         if (title == null) {
@@ -222,11 +254,23 @@ public final class OpenApiConverter {
         if (operationId != null) {
             return operationId;
         }
-        String pathPart = TextUtils.trimUnderscores(TextUtils.replaceNonAlphanumericRuns(path));
+        String pathPart = trimUnderscores(TextUtils.replaceNonAlphanumericRuns(path));
         if (pathPart.isEmpty()) {
             return method;
         }
         return method + "_" + pathPart;
+    }
+
+    private static String trimUnderscores(String text) {
+        int start = 0;
+        int end = text.length();
+        while (start < end && text.charAt(start) == '_') {
+            start++;
+        }
+        while (end > start && text.charAt(end - 1) == '_') {
+            end--;
+        }
+        return text.substring(start, end);
     }
 
     private static String description(Map<?, ?> operation) {
@@ -239,18 +283,18 @@ public final class OpenApiConverter {
 
     private static JsonSchema outputs(Map<?, ?> operation) {
         Map<?, ?> response = successResponse(NodeUtils.object(operation.get("responses")));
-        if (!response.containsKey("content")) {
+        if (!response.containsKey(CONTENT)) {
             // OpenAPI 2.0 puts the schema on the response; its media type comes from produces, JSON in practice.
-            return JsonSchema.of(NodeUtils.copy(response.get("schema")));
+            return JsonSchema.of(NodeUtils.copy(response.get(SCHEMA)));
         }
-        Map<?, ?> content = NodeUtils.object(response.get("content"));
+        Map<?, ?> content = NodeUtils.object(response.get(CONTENT));
         List<String> mediaTypes = new ArrayList<>();
         content.keySet().forEach(k -> mediaTypes.add(String.valueOf(k)));
         String json = RequestConverter.jsonMediaType(mediaTypes);
         if (json == null) {
             return JsonSchema.empty();
         }
-        return JsonSchema.of(NodeUtils.copy(NodeUtils.object(content.get(json)).get("schema")));
+        return JsonSchema.of(NodeUtils.copy(NodeUtils.object(content.get(json)).get(SCHEMA)));
     }
 
     private static Map<?, ?> successResponse(Map<?, ?> responses) {
@@ -258,11 +302,17 @@ public final class OpenApiConverter {
         TreeSet<String> explicitCodes = new TreeSet<>();
         for (Object code : responses.keySet()) {
             String text = String.valueOf(code);
-            if (TextUtils.isSuccessStatusCode(text)) {
+            if (isSuccessStatusCode(text)) {
                 explicitCodes.add(text);
             }
         }
         return NodeUtils.object(responses.get(explicitCodes.stream().findFirst().orElse("2XX")));
+    }
+
+    /** Tells whether a response key is an explicit success status code: {@code 2} followed by two ASCII digits. */
+    private static boolean isSuccessStatusCode(String text) {
+        return text.length() == STATUS_CODE_LENGTH && text.charAt(0) == '2' && TextUtils.isAsciiDigit(text.charAt(1))
+                && TextUtils.isAsciiDigit(text.charAt(2));
     }
 
     /**
@@ -326,11 +376,7 @@ public final class OpenApiConverter {
             if (!uri.isAbsolute() || uri.isOpaque()) {
                 throw new IllegalArgumentException("The base URL must be absolute: " + url);
             }
-            int end = url.length();
-            while (end > 0 && url.charAt(end - 1) == '/') {
-                end--;
-            }
-            this.baseUrl = url.substring(0, end);
+            this.baseUrl = ServerUrlConverter.withoutTrailingSlash(url);
             return this;
         }
 

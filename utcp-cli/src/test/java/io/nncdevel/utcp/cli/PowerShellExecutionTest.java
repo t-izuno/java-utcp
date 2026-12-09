@@ -2,10 +2,8 @@ package io.nncdevel.utcp.cli;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.io.File;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -18,12 +16,6 @@ import org.junit.jupiter.api.io.TempDir;
 /** Runs PowerShell scripts; skipped unless {@code pwsh} is on the {@code PATH}. */
 @EnabledIf("pwshAvailable")
 class PowerShellExecutionTest {
-
-    private static final UtcpClient CALLER = (UtcpClient) Proxy.newProxyInstance(
-            PowerShellExecutionTest.class.getClassLoader(), new Class<?>[]{UtcpClient.class}, (proxy, method,
-                    args) -> {
-                throw new UnsupportedOperationException(method.getName());
-            });
 
     @TempDir
     Path dir;
@@ -41,7 +33,7 @@ class PowerShellExecutionTest {
     private Object call(List<CommandStep> steps, Map<String, ?> args) {
         CliCommunicationProtocol protocol = new CliCommunicationProtocol(UtcpRegistry.of(new CliPlugin()),
                 new PowerShellDialect("pwsh"), Duration.ofSeconds(60), 1 << 20, System::getenv);
-        return protocol.callTool(CALLER, "tools.t", args, CliCallTemplate.of("tools", steps));
+        return protocol.callTool(UnsupportedCaller.INSTANCE, "tools.t", args, CliCallTemplate.of("tools", steps));
     }
 
     @Test

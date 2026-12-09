@@ -167,6 +167,30 @@ class McpCallTemplateTest {
     }
 
     @Test
+    void toString_stdio_hidesArgumentValues() {
+        assertThat(new McpServerConfig.Stdio("node", List.of("--token", "secret-arg"), null, Map.of()))
+                .asString()
+                .doesNotContain("secret-arg")
+                .contains("args=2 not shown");
+    }
+
+    @Test
+    void toString_http_showsOnlyTheOriginOfTheUrl() {
+        assertThat(new McpServerConfig.Http("https://x.example:8443/v1/secret-path?key=secret-query", Map.of(), null))
+                .asString()
+                .doesNotContain("secret-path", "secret-query")
+                .contains("https://x.example:8443");
+    }
+
+    @Test
+    void toString_httpWithUnparsableUrl_hidesTheWholeUrl() {
+        assertThat(new McpServerConfig.Http("https://x example/secret-path", Map.of(), null))
+                .asString()
+                .doesNotContain("secret-path", "x example")
+                .contains("url=...");
+    }
+
+    @Test
     void stdio_emptyCommand_isRejectedByTheConstructor() {
         assertThatThrownBy(() -> new McpServerConfig.Stdio("", List.of(), null, Map.of()))
                 .isInstanceOf(IllegalArgumentException.class);

@@ -6,6 +6,7 @@ import io.nncdevel.utcp.data.UtcpClientConfig;
 import io.nncdevel.utcp.exception.UtcpVariableNotFoundException;
 import io.nncdevel.utcp.json.JacksonJsonCodec;
 import io.nncdevel.utcp.json.JsonCodec;
+import io.nncdevel.utcp.spi.ManualNames;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -27,7 +28,8 @@ import org.junit.jupiter.params.provider.MethodSource;
  * Compares manual name normalization and variable substitution with the results of the Python SDK (utcp 1.2.0) for the
  * inputs in {@code python-sdk/cases.json}. The expected results were generated once by
  * {@code python-sdk/generate_expected.py}; see {@code python-sdk/README.md}. Cases where the libraries differ are left
- * out of the equality checks: each has its own test that states both results.
+ * out of the equality checks: each has its own test that states both results. The recorded results are an oracle for
+ * interoperability only; the test names state the behavior expected of this library.
  */
 class PythonSdkComparisonTest {
 
@@ -128,13 +130,13 @@ class PythonSdkComparisonTest {
 
     @ParameterizedTest
     @MethodSource("manualNames")
-    void manualNameIsNormalizedLikeThePythonSdk(String name, String pythonNormalized) {
-        assertThat(UtcpClientImpl.normalizeManualName(name)).isEqualTo(pythonNormalized);
+    void normalizedManualNameEqualsTheRecordedResult(String name, String pythonNormalized) {
+        assertThat(ManualNames.normalize(name)).isEqualTo(pythonNormalized);
     }
 
     @ParameterizedTest
     @MethodSource("nonEmptyNormalizedManualNames")
-    void normalizedManualNameQualifiesVariablesLikeThePythonSdk(String normalizedName, String pythonVariable) {
+    void normalizedManualNameQualifiesVariablesAsRecorded(String normalizedName, String pythonVariable) {
         List<String> required = new DefaultVariableSubstitutor(k -> null).findRequiredVariables("$API_KEY",
                 normalizedName);
 
@@ -142,8 +144,8 @@ class PythonSdkComparisonTest {
     }
 
     @Test
-    void emptyNamespaceQualifiesWithALeadingUnderscoreWhereasThePythonSdkIgnoresIt() {
-        // Not reachable through the client: MapReader.callTemplateName() replaces an empty manual name with a generated
+    void emptyNamespaceQualifiesWithALeadingUnderscore() {
+        // The Python SDK ignores an empty namespace instead. Not reachable through the client: MapReader.callTemplateName() replaces an empty manual name with a generated
         // one before the name is used as a namespace.
         List<String> required = new DefaultVariableSubstitutor(k -> null).findRequiredVariables("$API_KEY", "");
 
@@ -153,18 +155,19 @@ class PythonSdkComparisonTest {
 
     @ParameterizedTest
     @MethodSource("matchingRequiredVariables")
-    void requiredVariablesMatchThePythonSdk(String id, List<String> pythonRequired) {
+    void requiredVariablesEqualTheRecordedResult(String id, List<String> pythonRequired) {
         assertThat(substitutionCase(id).requiredVariables()).containsExactlyElementsOf(pythonRequired);
     }
 
     @ParameterizedTest
     @MethodSource("matchingSubstitutionOutcomes")
-    void substitutionOutcomeMatchesThePythonSdk(String id, Object pythonOutcome) {
+    void substitutionOutcomeEqualsTheRecordedResult(String id, Object pythonOutcome) {
         assertThat(substitutionCase(id).substituteOrMissingVariable()).isEqualTo(pythonOutcome);
     }
 
     @Test
-    void emptyEnvironmentVariableIsUsedWhereasThePythonSdkTreatsItAsMissing() {
+    void emptyEnvironmentVariableIsUsedAsItsValue() {
+        // The Python SDK treats an empty environment variable as missing.
         SubstitutionCase testCase = substitutionCase("empty_environment_variable");
 
         assertThat(testCase.substituteOrMissingVariable()).isEqualTo("[]");

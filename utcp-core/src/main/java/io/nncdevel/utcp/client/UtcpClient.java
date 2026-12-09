@@ -20,7 +20,9 @@ import org.jspecify.annotations.Nullable;
 public interface UtcpClient extends AutoCloseable {
 
     /**
-     * Returns the configuration, with the config variables already substituted.
+     * Returns the configuration the client was created with, with the relative paths of its variable loaders resolved
+     * against {@link #rootDir()}. Variable references are left as they are; they are substituted each time a call
+     * template is used.
      *
      * @return the configuration
      */
@@ -41,6 +43,9 @@ public interface UtcpClient extends AutoCloseable {
      * @return the result; a protocol-level failure is reported in the result rather than thrown
      * @throws IllegalArgumentException if a manual with the same name is already registered or the protocol type is
      *     unknown
+     * @throws io.nncdevel.utcp.exception.UtcpVariableNotFoundException if a variable of the manual call template cannot
+     *     be resolved
+     * @throws IllegalStateException if the client is closed
      */
     RegisterManualResult registerManual(CallTemplate manualCallTemplate);
 
@@ -49,6 +54,7 @@ public interface UtcpClient extends AutoCloseable {
      *
      * @param manualCallTemplates the call templates
      * @return the results in the order of the arguments
+     * @throws IllegalStateException if the client is closed
      */
     List<RegisterManualResult> registerManuals(List<? extends CallTemplate> manualCallTemplates);
 
@@ -67,6 +73,9 @@ public interface UtcpClient extends AutoCloseable {
      * @param toolArgs the arguments
      * @return the result after post-processing
      * @throws IllegalArgumentException if the tool is not registered or its protocol is not allowed
+     * @throws io.nncdevel.utcp.exception.UtcpVariableNotFoundException if a variable of the tool call template cannot be
+     *     resolved
+     * @throws IllegalStateException if the client is closed
      */
     @Nullable
     Object callTool(String toolName, Map<String, ?> toolArgs);
@@ -78,6 +87,9 @@ public interface UtcpClient extends AutoCloseable {
      * @param toolArgs the arguments
      * @return the stream; every element is post-processed
      * @throws IllegalArgumentException if the tool is not registered or its protocol is not allowed
+     * @throws io.nncdevel.utcp.exception.UtcpVariableNotFoundException if a variable of the tool call template cannot be
+     *     resolved
+     * @throws IllegalStateException if the client is closed
      */
     ToolStream callToolStreaming(String toolName, Map<String, ?> toolArgs);
 
@@ -121,7 +133,8 @@ public interface UtcpClient extends AutoCloseable {
     List<String> getRequiredVariablesForRegisteredTool(String toolName);
 
     /**
-     * Closes the protocols created for this client.
+     * Closes the protocols created for this client. Afterwards, registering manuals and calling tools throw
+     * {@link IllegalStateException}.
      *
      * @throws io.nncdevel.utcp.exception.UtcpProtocolCloseException if a protocol fails to close
      */

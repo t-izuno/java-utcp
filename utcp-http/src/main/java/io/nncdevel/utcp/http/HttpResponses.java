@@ -1,18 +1,40 @@
 package io.nncdevel.utcp.http;
 
 import io.nncdevel.utcp.exception.UtcpException;
+import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
+import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.security.TrustBoundary;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import org.jspecify.annotations.Nullable;
 
-/** Status and header checks shared by the protocols of this module. */
+/**
+ * Status, header, and body handling shared by the protocols of this module.
+ *
+ * <p>
+ * Bodies are decoded as UTF-8 regardless of a {@code charset} parameter. JSON (RFC 8259, section 8.1), NDJSON, and
+ * event streams (HTML Living Standard, section 9.2.6) are UTF-8 by definition, and decoding every body the same way
+ * keeps the three protocols consistent; honoring the parameter only for plain text bodies would make the result of a
+ * tool depend on which protocol fetched it.
+ */
 final class HttpResponses {
 
     /** The status code of a rejected credential. */
     static final int UNAUTHORIZED = 401;
+
+    /**
+     * The largest response body, in bytes, and the largest SSE event or NDJSON line, in characters (16 MiB, as for the
+     * {@code file} protocol). A fixed limit keeps a hostile server from exhausting memory without adding a setting.
+     */
+    static final int MAX_BODY_SIZE = 16 * 1024 * 1024;
+
+    private static final String JSON_MEDIA_TYPE = "application/json";
+
+    private static final String JSON_SUFFIX = "+json";
 
     private static final int STATUS_CLASS_DIVISOR = 100;
 
@@ -21,7 +43,7 @@ final class HttpResponses {
     /** Longer error bodies are cut, so that a large error page does not flood the message. */
     private static final int MAX_BODY_EXCERPT = 200;
 
-    /** How much of a streamed error response is read for the exception message. */
+    /** How much of an error response is read for the exception message. */
     private static final int MAX_ERROR_BODY_BYTES = 1024;
 
     private HttpResponses() {
@@ -43,8 +65,8 @@ final class HttpResponses {
      *
      * @param context what the request was for
      * @param response the response
-     * @param body the response body, or {@code null} when it was not read
-     * @return the exception; its message contains the status, the URL without query, and the start of the body
+     * @param body the start of the response body, or {@code null} when it was not read
+     * @return the exception; its message contains the status, the redacted URL, and the start of the body
      */
     static UtcpException statusError(String context, HttpResponse<?> response, @Nullable String body) {
         StringBuilder message = new StringBuilder();
@@ -53,7 +75,7 @@ final class HttpResponses {
                 .append(response.statusCode());
         if (body != null && !body.isBlank()) {
             message.append(": ");
-            excerpt(body).codePoints().forEach(c -> message.appendCodePoint(printable(c)));
+            excerpt(body).codePoints().forEach(c -> message.appendCodePoint(replaceControlCharacter(c)));
         }
         return new UtcpException(message.toString());
     }
@@ -66,7 +88,7 @@ final class HttpResponses {
     }
 
     /** Replaces a control character with a space, so that the message stays on one line. */
-    private static int printable(int codePoint) {
+    private static int replaceControlCharacter(int codePoint) {
         if (Character.isISOControl(codePoint)) {
             return ' ';
         }
@@ -74,7 +96,7 @@ final class HttpResponses {
     }
 
     /**
-     * Reads the start of a streamed error body and closes the stream.
+     * Reads the start of an error body and closes the stream.
      *
      * @param body the response body
      * @return up to {@value #MAX_ERROR_BODY_BYTES} bytes decoded as UTF-8
@@ -87,12 +109,85 @@ final class HttpResponses {
     }
 
     /**
-     * Returns the media type of the response, from {@link RequestFactory#mediaType(String)}.
+     * Reads a whole body and closes the stream.
+     *
+     * @param body the response body
+     * @return the body decoded as UTF-8
+     * @throws IOException if reading fails
+     * @throws UtcpException if the body is longer than {@value #MAX_BODY_SIZE} bytes
+     */
+    static String readBody(InputStream body) throws IOException {
+        try (body) {
+            byte[] bytes = body.readNBytes(MAX_BODY_SIZE + 1);
+            if (bytes.length > MAX_BODY_SIZE) {
+                throw new UtcpException("The response body is longer than " + MAX_BODY_SIZE + " bytes");
+            }
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+    }
+
+    /**
+     * Parses a text as JSON, or returns it unchanged when it is not JSON: a server may label a body as JSON and send
+     * something else, and the text is still the tool's answer.
+     *
+     * @param codec the JSON codec
+     * @param text the text
+     * @return the parsed value, or the text
+     */
+    static @Nullable Object parseJsonOrText(JsonCodec codec, String text) {
+        try {
+            return codec.parseJson(text);
+        } catch (UtcpSerializerValidationException e) {
+            return text;
+        }
+    }
+
+    /**
+     * Closes a stream whose remaining content is no longer wanted.
+     *
+     * @param stream the stream
+     */
+    static void closeQuietly(Closeable stream) {
+        try {
+            stream.close();
+        } catch (IOException e) {
+            // Closing aborts the connection; there is nothing left to report to the caller.
+        }
+    }
+
+    /**
+     * Returns the media type of the response.
      *
      * @param response the response
-     * @return the media type, empty when the response has no {@code Content-Type}
+     * @return the media type as {@link #mediaType(String)} returns it, empty when the response has no
+     * {@code Content-Type}
      */
     static String mediaType(HttpResponse<?> response) {
-        return RequestFactory.mediaType(response.headers().firstValue("Content-Type").orElse(""));
+        return mediaType(response.headers().firstValue("Content-Type").orElse(""));
+    }
+
+    /**
+     * Returns the media type of a {@code Content-Type} value: lower case, without parameters.
+     *
+     * @param contentType the header value, possibly empty
+     * @return the media type
+     */
+    static String mediaType(String contentType) {
+        int semicolon = contentType.indexOf(';');
+        String type = contentType;
+        if (semicolon >= 0) {
+            type = contentType.substring(0, semicolon);
+        }
+        return type.strip().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Tells whether a media type is JSON: {@code application/json} or a {@code +json} suffix type.
+     *
+     * @param mediaType the media type from {@link #mediaType(String)}
+     * @return {@code true} for JSON
+     */
+    static boolean isJson(String mediaType) {
+        return mediaType.equals(JSON_MEDIA_TYPE) || mediaType.endsWith(JSON_SUFFIX);
     }
 }

@@ -23,10 +23,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -197,21 +199,68 @@ class McpStdioTest {
     void callTool_concurrentFirstCalls_shareOneSession() throws Exception {
         McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(), REGISTRY
                 .jsonCodec());
-        McpCallTemplate template = (McpCallTemplate) REGISTRY.callTemplateFromMap(manual("parallel", "test", false,
-                Map.of()));
-        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<Object>> calls = new ArrayList<>();
-            for (int i = 0; i < 6; i++) {
-                calls.add(executor.submit(() -> ((Map<?, ?>) protocol.callTool(client, "parallel.test.process", Map
-                        .of(), template)).get("pid")));
-            }
-            Set<Object> processIds = new HashSet<>();
-            for (Future<Object> call : calls) {
-                processIds.add(call.get());
-            }
-            assertThat(processIds).hasSize(1);
+        McpCallTemplate template = template(manual("parallel", "test", false, Map.of()));
+        try {
+            assertThat(processIdsOfConcurrentCalls(protocol, template, 6)).hasSize(1);
         } finally {
             protocol.close();
+        }
+    }
+
+    @Test
+    void callTool_changedServerConfiguration_closesTheOldSessionAndOpensOneWithTheNewConfiguration()
+            throws Exception {
+        McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(), REGISTRY
+                .jsonCodec());
+        try {
+            Map<?, ?> before = process(protocol, template(manual("reconf", "test", false, Map.of("env", Map.of(
+                    "CONFIGURED", "before")))));
+            Map<?, ?> after = process(protocol, template(manual("reconf", "test", false, Map.of("env", Map.of(
+                    "CONFIGURED", "after")))));
+
+            assertThat(after.get("configured")).isEqualTo("after");
+            assertThat(after.get("pid")).isNotEqualTo(before.get("pid"));
+            assertThat(exitsSoon(((Number) before.get("pid")).longValue())).isTrue();
+        } finally {
+            protocol.close();
+        }
+    }
+
+    @Test
+    void callTool_resourceAfterTheServerWasKilled_isRetriedOnceOnANewSession() throws Exception {
+        try (UtcpClient own = Utcp.createClient(rootDir, UtcpClientConfig.defaults(), SHORT_TIMEOUT)) {
+            own.registerManual(SHORT_TIMEOUT.callTemplateFromMap(manual("killed", "test", true, Map.of())));
+            long firstPid = pid(own, "killed");
+            killAndAwaitExit(firstPid);
+
+            assertThat(own.callTool("killed.test.resource_config", Map.of())).isEqualTo(Map.of("contents", List.of(
+                    Map.of("uri", "file:///config.txt", "mimeType", "text/plain", "text", "debug=true"))));
+            assertThat(pid(own, "killed")).isNotEqualTo(firstPid);
+        }
+    }
+
+    @Test
+    void callTool_resourceThatKillsEveryServer_failsAfterOneRetryWithTheFirstFailureSuppressed() {
+        try (UtcpClient own = Utcp.createClient(rootDir, UtcpClientConfig.defaults(), SHORT_TIMEOUT)) {
+            own.registerManual(SHORT_TIMEOUT.callTemplateFromMap(manual("crashy", "test", true, Map.of())));
+
+            assertThatThrownBy(() -> own.callTool("crashy.test.resource_crash", Map.of()))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessage("The session of MCP server 'test' failed again after it was reopened")
+                    .satisfies(e -> assertThat(e.getSuppressed()).hasSize(1));
+        }
+    }
+
+    @Test
+    void deregisterManual_leavesTheSessionsOfOtherManualsOpen() {
+        try (UtcpClient own = Utcp.createClient(rootDir, UtcpClientConfig.defaults(), REGISTRY)) {
+            own.registerManual(REGISTRY.callTemplateFromMap(manual("staying", "test", false, Map.of())));
+            own.registerManual(REGISTRY.callTemplateFromMap(manual("going", "test", false, Map.of())));
+            long stayingPid = pid(own, "staying");
+
+            own.deregisterManual("going");
+
+            assertThat(pid(own, "staying")).isEqualTo(stayingPid);
         }
     }
 
@@ -273,6 +322,52 @@ class McpStdioTest {
         registry.registerCommunicationProtocolFactory(McpCallTemplate.TYPE, () -> new McpCommunicationProtocol(registry
                 .httpClientFactory(), registry.jsonCodec(), timeout), true);
         return registry;
+    }
+
+    private static McpCallTemplate template(Map<String, Object> manual) {
+        return (McpCallTemplate) REGISTRY.callTemplateFromMap(manual);
+    }
+
+    /** Calls the {@code process} tool of the template's {@code test} server through a protocol directly. */
+    private static Map<?, ?> process(McpCommunicationProtocol protocol, McpCallTemplate template) {
+        return (Map<?, ?>) protocol.callTool(client, template.name() + ".test.process", Map.of(), template);
+    }
+
+    /** Starts {@code count} calls of the {@code process} tool at once and returns the server process IDs they saw. */
+    private static Set<Object> processIdsOfConcurrentCalls(McpCommunicationProtocol protocol, McpCallTemplate template,
+            int count) throws InterruptedException, ExecutionException {
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<Object>> calls = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                calls.add(executor.submit(() -> process(protocol, template).get("pid")));
+            }
+            Set<Object> processIds = new HashSet<>();
+            for (Future<Object> call : calls) {
+                processIds.add(call.get());
+            }
+            return processIds;
+        }
+    }
+
+    private static void killAndAwaitExit(long pid) throws InterruptedException, ExecutionException,
+            TimeoutException {
+        ProcessHandle server = ProcessHandle.of(pid).orElseThrow();
+        server.destroyForcibly();
+        server.onExit().get(10, TimeUnit.SECONDS);
+    }
+
+    /** Tells whether the process is gone within a few seconds. */
+    private static boolean exitsSoon(long pid) throws InterruptedException, ExecutionException {
+        Optional<ProcessHandle> handle = ProcessHandle.of(pid);
+        if (handle.isEmpty()) {
+            return true;
+        }
+        try {
+            handle.get().onExit().get(10, TimeUnit.SECONDS);
+            return true;
+        } catch (TimeoutException e) {
+            return false;
+        }
     }
 
     private static long pid(UtcpClient utcp, String manual) {

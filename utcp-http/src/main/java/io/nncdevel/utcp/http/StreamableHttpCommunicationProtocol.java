@@ -5,11 +5,7 @@ import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.exception.UtcpException;
-import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
-import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.registry.UtcpRegistry;
-import io.nncdevel.utcp.security.OAuth2TokenClient;
-import io.nncdevel.utcp.security.SecureHttpClient;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -39,7 +35,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <ul>
  * <li>{@code application/x-ndjson}: one value per non-blank line, parsed as JSON, or the line text when it is not JSON;
- * <li>{@code application/json}: the whole body as one value, or the text when it is not JSON;
+ * a line of more than 16 Mi (16,777,216) characters fails the stream;
+ * <li>{@code application/json}: the whole body as one value, or the text when it is not JSON; a body longer than 16 MiB
+ * fails the call;
  * <li>anything else: {@code byte[]} chunks of at most {@code chunk_size} bytes, delivered as they arrive.
  * </ul>
  *
@@ -53,13 +51,9 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
 
     private static final String NDJSON = "application/x-ndjson";
 
-    private final SecureHttpClient client;
-
-    private final RequestFactory requests;
+    private final HttpProtocolSupport support;
 
     private final ManualDiscovery discovery;
-
-    private final JsonCodec codec;
 
     /**
      * Creates the protocol with the HTTP client factory and the JSON codec of a registry.
@@ -69,10 +63,8 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
      */
     public StreamableHttpCommunicationProtocol(UtcpRegistry registry) {
         Objects.requireNonNull(registry, "registry");
-        this.codec = registry.jsonCodec();
-        this.client = SecureHttpClient.create(registry.httpClientFactory());
-        this.requests = new RequestFactory(codec, new OAuth2TokenClient(client, codec));
-        this.discovery = new ManualDiscovery(client, requests, codec, registry);
+        this.support = new HttpProtocolSupport(registry);
+        this.discovery = new ManualDiscovery(support, registry);
     }
 
     /**
@@ -148,25 +140,23 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
     private Opened open(StreamableHttpCallTemplate template, Map<String, ?> toolArgs, String toolName) {
         RequestSpec spec = template.requestSpec();
         try {
-            RequestFactory.PreparedRequest prepared = requests.prepare(spec, toolArgs, Duration.ofMillis(template
-                    .timeout()), CONTEXT);
-            HttpResponse<InputStream> response = client.send(prepared.request(), HttpResponse.BodyHandlers
-                    .ofInputStream(), prepared.credentials(), CONTEXT);
+            HttpResponse<InputStream> response = support.send(spec, toolArgs, Duration.ofMillis(template.timeout()),
+                    CONTEXT);
             if (!HttpResponses.isSuccess(response.statusCode())) {
-                String body = HttpResponses.readErrorBody(response.body());
-                requests.tokenRejected(spec.auth(), response.statusCode());
-                throw HttpResponses.statusError("Call of tool '" + toolName + "'", response, body);
+                throw support.statusError(spec, "Call of tool '" + toolName + "'", response);
             }
             String mediaType = HttpResponses.mediaType(response);
             InputStream body = response.body();
             if (mediaType.equals(NDJSON)) {
-                return new Opened(Kind.NDJSON, ToolStream.of(new LineIterator(body), () -> closeQuietly(body)));
+                return new Opened(Kind.NDJSON, ToolStream.of(new LineIterator(body), () -> HttpResponses.closeQuietly(
+                        body)));
             }
-            if (RequestFactory.isJson(mediaType)) {
-                return new Opened(Kind.JSON, ToolStream.of(Collections.singletonList(parse(readText(body)))));
+            if (HttpResponses.isJson(mediaType)) {
+                return new Opened(Kind.JSON, ToolStream.of(Collections.singletonList(HttpResponses.parseJsonOrText(
+                        support.codec(), HttpResponses.readBody(body)))));
             }
             return new Opened(Kind.BINARY, ToolStream.of(new ChunkIterator(body, template.chunkSize()),
-                    () -> closeQuietly(body)));
+                    () -> HttpResponses.closeQuietly(body)));
         } catch (IOException e) {
             throw new UtcpException("Call of tool '" + toolName + "' failed: " + e.getMessage(), e);
         } catch (InterruptedException e) {
@@ -182,20 +172,6 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
         return values.getFirst();
     }
 
-    private static String readText(InputStream body) throws IOException {
-        try (body) {
-            return new String(body.readAllBytes(), StandardCharsets.UTF_8);
-        }
-    }
-
-    private @Nullable Object parse(String text) {
-        try {
-            return codec.parseJson(text);
-        } catch (UtcpSerializerValidationException e) {
-            return text;
-        }
-    }
-
     private static byte[] join(List<@Nullable Object> chunks) {
         ByteArrayOutputStream joined = new ByteArrayOutputStream();
         for (Object chunk : chunks) {
@@ -204,20 +180,8 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
         return joined.toByteArray();
     }
 
-    private static void closeQuietly(InputStream stream) {
-        try {
-            stream.close();
-        } catch (IOException e) {
-            // Closing aborts the connection; there is nothing left to report to the caller.
-        }
-    }
-
     private static StreamableHttpCallTemplate cast(CallTemplate template) {
-        if (template instanceof StreamableHttpCallTemplate streamable) {
-            return streamable;
-        }
-        throw new IllegalArgumentException("The streamable_http protocol needs a StreamableHttpCallTemplate, not "
-                + template.getClass().getName());
+        return HttpProtocolSupport.cast(template, StreamableHttpCallTemplate.class, StreamableHttpCallTemplate.TYPE);
     }
 
     /** How the response body is split. */
@@ -229,7 +193,10 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
     private record Opened(Kind kind, ToolStream stream) {
     }
 
-    /** Reads NDJSON lines lazily; blank lines are skipped. */
+    /**
+     * Reads NDJSON lines lazily; blank lines are skipped. Lines end at LF, CR, or CRLF, as for
+     * {@link BufferedReader#readLine()}, which is not used because it buffers a line of any length.
+     */
     private final class LineIterator implements Iterator<@Nullable Object> {
 
         private final BufferedReader reader;
@@ -237,6 +204,8 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
         private @Nullable String nextLine;
 
         private boolean done;
+
+        private boolean skipLineFeed;
 
         LineIterator(InputStream body) {
             this.reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
@@ -262,15 +231,40 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
             }
             String line = Objects.requireNonNull(nextLine);
             nextLine = null;
-            return parse(line);
+            return HttpResponses.parseJsonOrText(support.codec(), line);
         }
 
         private @Nullable String readLine() {
             try {
-                return reader.readLine();
+                return readBoundedLine();
             } catch (IOException e) {
                 throw new UtcpException("Reading the NDJSON stream failed: " + e.getMessage(), e);
             }
+        }
+
+        /** Returns the next line without its terminator, or {@code null} at the end of the stream. */
+        private @Nullable String readBoundedLine() throws IOException {
+            int c = reader.read();
+            if (skipLineFeed && c == '\n') {
+                c = reader.read();
+            }
+            skipLineFeed = false;
+            if (c < 0) {
+                return null;
+            }
+            StringBuilder line = new StringBuilder();
+            while (c >= 0 && c != '\n' && c != '\r') {
+                if (line.length() == HttpResponses.MAX_BODY_SIZE) {
+                    done = true;
+                    HttpResponses.closeQuietly(reader);
+                    throw new UtcpException("An NDJSON line is longer than " + HttpResponses.MAX_BODY_SIZE
+                            + " characters");
+                }
+                line.append((char) c);
+                c = reader.read();
+            }
+            skipLineFeed = c == '\r';
+            return line.toString();
         }
     }
 

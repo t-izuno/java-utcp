@@ -22,7 +22,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.StringJoiner;
@@ -43,6 +42,8 @@ final class RequestFactory {
 
     private static final String FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
 
+    private static final String ENCODED_DOT = "%2E";
+
     private final JsonCodec codec;
 
     private final OAuth2TokenClient tokens;
@@ -54,8 +55,8 @@ final class RequestFactory {
      * @param tokens fetches OAuth2 access tokens
      */
     RequestFactory(JsonCodec codec, OAuth2TokenClient tokens) {
-        this.codec = Objects.requireNonNull(codec, "codec");
-        this.tokens = Objects.requireNonNull(tokens, "tokens");
+        this.codec = codec;
+        this.tokens = tokens;
     }
 
     /**
@@ -75,7 +76,8 @@ final class RequestFactory {
      * @return the request and the locations of its credentials
      * @throws io.nncdevel.utcp.exception.UtcpSecurityException if the URL is not allowed, became loopback through a
      *     placeholder, or a header name or value is invalid
-     * @throws UtcpException if a path placeholder has no argument, the token request fails, or the JDK refuses a header
+     * @throws UtcpException if a path placeholder has no argument, an object or array body has a media type other than
+     *     JSON or form, the token request fails, or the JDK refuses a header
      * @throws IOException if the token request fails to send or receive
      * @throws InterruptedException if the thread is interrupted while fetching a token
      */
@@ -113,7 +115,8 @@ final class RequestFactory {
         HttpRequest.BodyPublisher publisher = HttpRequest.BodyPublishers.noBody();
         if (body != null) {
             headers.putIfAbsent(CONTENT_TYPE, contentType);
-            publisher = HttpRequest.BodyPublishers.ofString(encodeBody(body, contentType), StandardCharsets.UTF_8);
+            publisher = HttpRequest.BodyPublishers.ofString(encodeBody(body, contentType, context),
+                    StandardCharsets.UTF_8);
         }
         headers.forEach(HeaderValidator::requireValid);
 
@@ -166,8 +169,21 @@ final class RequestFactory {
             if (value == null) {
                 throw new UtcpException("Missing required path parameter: " + name);
             }
-            return encode(toText(value));
+            return encodePathSegment(toText(value));
         });
+    }
+
+    /**
+     * Percent-encodes a path argument. A whole value of {@code .} or {@code ..} would be a dot segment, which removing
+     * dot segments (RFC 3986, section 5.2.4) turns into the current or parent directory; its dots are encoded as well,
+     * so the value stays one segment for that step, which works on the encoded path.
+     */
+    private static String encodePathSegment(String value) {
+        return switch (value) {
+            case "." -> ENCODED_DOT;
+            case ".." -> ENCODED_DOT + ENCODED_DOT;
+            default -> encode(value);
+        };
     }
 
     /**
@@ -256,9 +272,9 @@ final class RequestFactory {
         return form.toString();
     }
 
-    private String encodeBody(Object body, String contentType) {
-        String mediaType = mediaType(contentType);
-        if (isJson(mediaType)) {
+    private String encodeBody(Object body, String contentType, String context) {
+        String mediaType = HttpResponses.mediaType(contentType);
+        if (HttpResponses.isJson(mediaType)) {
             return codec.writeJson(body);
         }
         if (mediaType.equals(FORM_MEDIA_TYPE) && body instanceof Map<?, ?> fields) {
@@ -267,32 +283,12 @@ final class RequestFactory {
         if (body instanceof String text) {
             return text;
         }
-        return codec.writeJson(body);
-    }
-
-    /**
-     * Returns the media type of a {@code Content-Type} value: lower case, without parameters.
-     *
-     * @param contentType the header value, possibly empty
-     * @return the media type
-     */
-    static String mediaType(String contentType) {
-        int semicolon = contentType.indexOf(';');
-        String type = contentType;
-        if (semicolon >= 0) {
-            type = contentType.substring(0, semicolon);
+        if (body instanceof Map<?, ?> || body instanceof List<?>) {
+            // Writing JSON under another media type would send a body the server cannot read as declared.
+            throw new UtcpException("The body of " + context + " is an object or array, which cannot be sent as '"
+                    + contentType + "'; use a JSON or application/x-www-form-urlencoded content type, or a string");
         }
-        return type.strip().toLowerCase(Locale.ROOT);
-    }
-
-    /**
-     * Tells whether a media type is JSON: {@code application/json} or a {@code +json} suffix type.
-     *
-     * @param mediaType the media type from {@link #mediaType(String)}
-     * @return {@code true} for JSON
-     */
-    static boolean isJson(String mediaType) {
-        return mediaType.equals("application/json") || mediaType.endsWith("+json");
+        return codec.writeJson(body);
     }
 
     private static String appendQuery(String url, List<String> query) {

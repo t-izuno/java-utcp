@@ -34,6 +34,16 @@ final class SecuritySchemeConverter {
         API_KEY, BASIC, OAUTH2
     }
 
+    private static final String IN = "in";
+    private static final String TYPE = "type";
+    private static final String SCHEME = "scheme";
+    private static final String API_KEY = "API_KEY";
+    private static final String BEARER = "bearer";
+    private static final String HTTP = "http";
+    private static final String SECURITY = "security";
+    private static final String TOKEN_URL = "tokenUrl";
+    private static final String FLOWS = "flows";
+
     private final Map<?, ?> schemes;
     private final List<?> defaultRequirements;
     private final @Nullable Auth authTools;
@@ -90,8 +100,8 @@ final class SecuritySchemeConverter {
     }
 
     private List<?> requirements(Map<?, ?> operation) {
-        if (operation.containsKey("security")) {
-            return NodeUtils.list(operation.get("security"));
+        if (operation.containsKey(SECURITY)) {
+            return NodeUtils.list(operation.get(SECURITY));
         }
         return defaultRequirements;
     }
@@ -126,21 +136,19 @@ final class SecuritySchemeConverter {
     }
 
     private static ApiKeyAuth apiKey(Map<?, ?> scheme, String suffix) {
-        if (isHttpScheme(scheme, "bearer")) {
-            return new ApiKeyAuth("Bearer " + variable("API_KEY", suffix), "Authorization",
+        if (isHttpScheme(scheme, BEARER)) {
+            return new ApiKeyAuth("Bearer " + variable(API_KEY, suffix), "Authorization",
                     ApiKeyAuth.Location.HEADER);
         }
-        String in = NodeUtils.string(scheme.get("in"));
         String name = NodeUtils.nonEmptyString(scheme.get("name"));
-        return new ApiKeyAuth(variable("API_KEY", suffix), Objects.requireNonNullElse(name,
-                ApiKeyAuth.DEFAULT_VAR_NAME),
-                ApiKeyAuth.Location.valueOf(Objects.requireNonNullElse(in, "HEADER")
-                        .toUpperCase(Locale.ROOT)));
+        // kind() accepted the scheme, so its location is supported.
+        return new ApiKeyAuth(variable(API_KEY, suffix), Objects.requireNonNullElse(name, ApiKeyAuth.DEFAULT_VAR_NAME),
+                Objects.requireNonNull(location(scheme.get(IN))));
     }
 
     private static OAuth2Auth oauth2(Map<?, ?> scheme, List<String> requiredScopes, String suffix, String baseUrl) {
         Map<?, ?> flow = clientCredentialsFlow(scheme);
-        String tokenUrl = String.valueOf(flow.get("tokenUrl"));
+        String tokenUrl = String.valueOf(flow.get(TOKEN_URL));
         // The operation's required scopes are requested rather than every scope the flow defines (least privilege).
         String scope = null;
         if (!requiredScopes.isEmpty()) {
@@ -151,7 +159,7 @@ final class SecuritySchemeConverter {
     }
 
     private static @Nullable Kind kind(Map<?, ?> scheme) {
-        String type = NodeUtils.string(scheme.get("type"));
+        String type = NodeUtils.string(scheme.get(TYPE));
         if (type == null) {
             return null;
         }
@@ -159,14 +167,14 @@ final class SecuritySchemeConverter {
         return switch (type) {
             case "apiKey" -> apiKeyKind(scheme);
             case "basic" -> Kind.BASIC;
-            case "http" -> httpKind(scheme);
+            case HTTP -> httpKind(scheme);
             case "oauth2" -> oauth2Kind(scheme);
             default -> null;
         };
     }
 
     private static @Nullable Kind apiKeyKind(Map<?, ?> scheme) {
-        if (isSupportedLocation(scheme.get("in"))) {
+        if (location(scheme.get(IN)) != null) {
             return Kind.API_KEY;
         }
         return null;
@@ -176,31 +184,43 @@ final class SecuritySchemeConverter {
         if (isHttpScheme(scheme, "basic")) {
             return Kind.BASIC;
         }
-        if (isHttpScheme(scheme, "bearer")) {
+        if (isHttpScheme(scheme, BEARER)) {
             return Kind.API_KEY;
         }
         return null;
     }
 
     private static @Nullable Kind oauth2Kind(Map<?, ?> scheme) {
-        if (NodeUtils.nonEmptyString(clientCredentialsFlow(scheme).get("tokenUrl")) != null) {
+        if (NodeUtils.nonEmptyString(clientCredentialsFlow(scheme).get(TOKEN_URL)) != null) {
             return Kind.OAUTH2;
         }
         return null;
     }
 
-    private static boolean isSupportedLocation(@Nullable Object in) {
-        return in == null || "header".equals(in) || "query".equals(in) || "cookie".equals(in);
+    /**
+     * Returns the API key location an {@code in} value names, in the lower case OpenAPI uses; a missing value means a
+     * header.
+     */
+    private static ApiKeyAuth.@Nullable Location location(@Nullable Object in) {
+        if (in == null) {
+            return ApiKeyAuth.Location.HEADER;
+        }
+        for (ApiKeyAuth.Location location : ApiKeyAuth.Location.values()) {
+            if (location.value().equals(in)) {
+                return location;
+            }
+        }
+        return null;
     }
 
     private static boolean isHttpScheme(Map<?, ?> scheme, String httpScheme) {
-        String value = NodeUtils.string(scheme.get("scheme"));
-        return "http".equals(scheme.get("type")) && httpScheme.equalsIgnoreCase(value);
+        String value = NodeUtils.string(scheme.get(SCHEME));
+        return HTTP.equals(scheme.get(TYPE)) && httpScheme.equalsIgnoreCase(value);
     }
 
     private static Map<?, ?> clientCredentialsFlow(Map<?, ?> scheme) {
-        if (scheme.containsKey("flows")) {
-            return NodeUtils.object(NodeUtils.object(scheme.get("flows")).get("clientCredentials"));
+        if (scheme.containsKey(FLOWS)) {
+            return NodeUtils.object(NodeUtils.object(scheme.get(FLOWS)).get("clientCredentials"));
         }
         if ("application".equals(scheme.get("flow"))) {
             return scheme;

@@ -38,7 +38,6 @@ import org.jspecify.annotations.Nullable;
  * line breaks. When a step fails, the script stops and the call returns the standard error of the process as text.
  * Every run has a time limit and a limit on the size of its output.
  *
- * 
  * <p>
  * The protocol holds no per-call state and is shared by all clients of a registry.
  */
@@ -215,6 +214,8 @@ public final class CliCommunicationProtocol implements CommunicationProtocol {
             try {
                 return registry.jsonCodec().parseJson(trimmed);
             } catch (UtcpSerializerValidationException e) {
+                // Command output is not required to be JSON; text that merely starts like JSON, such as a log line
+                // "[INFO] ...", is a valid result and must not fail the call.
                 return output;
             }
         }

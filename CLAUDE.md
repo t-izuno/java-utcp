@@ -16,6 +16,7 @@ If the code and `docs/design.md` disagree, report the divergence instead of sile
 ## Language of documents
 
 - `docs/design.md` and `docs/task.md` are written in Japanese.
+- `README.ja.md` is the Japanese translation of `README.md`; update both together.
 - Everything else (README files, this file, Javadoc, code comments) is written in English.
 
 ## Commands
@@ -30,8 +31,8 @@ Always use the Maven Wrapper (`./mvnw`, Maven 3.9.15), never `mvn`. Maven runs o
 | Single unit test | `./mvnw test -pl <module> -am -Dtest=<Class>#<method> -Dsurefire.failIfNoSpecifiedTests=false` |
 | Single integration test | `./mvnw verify -pl <module> -am -Dit.test=<Class> -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false` |
 | SonarQube quality gate | `docker compose up -d`, then `SONAR_TOKEN=<token> ./mvnw verify -Psonar` |
-| Spell check (config: `cspell.json`) | `cspell --no-progress "**/*.{java,md,xml,yml,yaml,json,properties}" ".github/**/*.yml"` |
-| Markdown lint | `markdownlint-cli2 "docs/**/*.md" "**/README.md" CLAUDE.md` |
+| Spell check (config: `cspell.json`; test sources are excluded) | `cspell --no-progress "**/*.{java,md,xml,yml,yaml,json,properties}" ".github/**/*.yml"` |
+| Markdown lint | `markdownlint-cli2 "docs/**/*.md" "**/README*.md" CLAUDE.md` |
 
 Before reporting a task complete, run `./mvnw spotless:apply`, then `./mvnw verify`, `cspell` (0 issues), and `markdownlint-cli2` when Markdown changed. All must pass. Fix spelling in the source; add a word to `cspell.json` only when it is an official name or a stable identifier.
 Every package has a `package-info.java` with a Javadoc stating its role and JSpecify `@NullMarked` (Checkstyle `JavadocPackage`). `@SuppressWarnings` is forbidden in main and test sources (Checkstyle); fix the cause instead. Do not use a means whose correctness tests and coverage cannot verify. Regular expressions are forbidden in main sources (ArchUnit: no `java.util.regex`, no `String.matches`/`replaceAll`/`replaceFirst`/`split`); write explicit character-scanning code with boundary tests. The conditional operator `?:` is forbidden in main sources (Checkstyle `AvoidInlineConditionals`; test sources may use it): line coverage cannot show which outcome ran, so write if/else, a switch expression, or `Objects.requireNonNullElse`. Nesting is limited (coding standards: flatten with early returns; three levels is the hard cap): Checkstyle `NestedIfDepth`/`NestedForDepth`/`NestedTryDepth` and PMD `CollapsibleIfStatements`/`CognitiveComplexity` (`config/pmd-ruleset.xml`) fail the build, in main and test sources. Compiler warnings fail the build (`-Werror`), and NullAway treats every type in `io.nncdevel.utcp` as non-null unless it is annotated with JSpecify `@Nullable`.

@@ -54,31 +54,55 @@ class PowerShellDialectTest {
     }
 
     @Test
-    void doubledSingleQuoteStaysInsideTheString() {
+    void placeholderAfterADoubledSingleQuoteIsStillInsideTheString() {
         assertThatThrownBy(() -> substitute("'it''s UTCP_ARG_x_UTCP_END'"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void placeholderAfterAStringWithADoubledSingleQuoteIsOutsideIt() {
         assertThat(substitute("'it''s' UTCP_ARG_x_UTCP_END")).isEqualTo("'it''s' " + REF);
     }
 
     @Test
-    void escapedQuotesDoNotChangeTheState() {
+    void escapedDoubleQuoteDoesNotEndTheString() {
         assertThat(substitute("\"a`\" ' UTCP_ARG_x_UTCP_END\"")).isEqualTo("\"a`\" ' " + REF + "\"");
+    }
+
+    @Test
+    void doubledDoubleQuoteDoesNotEndTheString() {
         assertThat(substitute("\"a\"\"' UTCP_ARG_x_UTCP_END\"")).isEqualTo("\"a\"\"' " + REF + "\"");
+    }
+
+    @Test
+    void escapedSingleQuoteOutsideQuotesDoesNotStartAString() {
         assertThat(substitute("`' UTCP_ARG_x_UTCP_END")).isEqualTo("`' " + REF);
     }
 
     @Test
-    void subExpressionInDoubleQuotesStartsANewContext() {
+    void singleQuotesInsideASubExpressionInDoubleQuotesRejectThePlaceholder() {
         assertThatThrownBy(() -> substitute("\"$( 'UTCP_ARG_x_UTCP_END' )\""))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void nestedParenthesesStayInsideTheSubExpression() {
         assertThat(substitute("\"$( (1) ) UTCP_ARG_x_UTCP_END\"")).isEqualTo("\"$( (1) ) " + REF + "\"");
     }
 
     @Test
-    void singleQuotedHereStringIsRejectedAndDoubleQuotedHereStringExpands() {
+    void placeholderInSingleQuotedHereStringIsRejected() {
         assertThatThrownBy(() -> substitute("@'\nUTCP_ARG_x_UTCP_END\n'@"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void placeholderAfterSingleQuotedHereStringIsAccepted() {
         assertThat(substitute("@'\na\n'@ UTCP_ARG_x_UTCP_END")).isEqualTo("@'\na\n'@ " + REF);
+    }
+
+    @Test
+    void placeholderInDoubleQuotedHereStringExpands() {
         assertThat(substitute("@\"\n' UTCP_ARG_x_UTCP_END\n\"@ 'b'")).isEqualTo("@\"\n' " + REF + "\n\"@ 'b'");
     }
 
@@ -88,8 +112,12 @@ class PowerShellDialectTest {
     }
 
     @Test
-    void commentsAreSkipped() {
+    void quoteInLineCommentDoesNotChangeTheStateOfTheNextLine() {
         assertThat(substitute("Get-Date # don't\nUTCP_ARG_x_UTCP_END")).isEqualTo("Get-Date # don't\n" + REF);
+    }
+
+    @Test
+    void quoteInBlockCommentDoesNotChangeTheState() {
         assertThat(substitute("<# it's #> UTCP_ARG_x_UTCP_END")).isEqualTo("<# it's #> " + REF);
     }
 
@@ -111,6 +139,10 @@ class PowerShellDialectTest {
         assertThat(line).startsWith("pwsh", "-NoProfile", "-NonInteractive", "-EncodedCommand");
         assertThat(new String(Base64.getDecoder().decode(line.get(4)), StandardCharsets.UTF_16LE))
                 .isEqualTo("Write-Output \"é\"");
+    }
+
+    @Test
+    void defaultInheritedVariablesIncludePathTempAndAppData() {
         assertThat(dialect.defaultInheritedVariables()).contains("PATH", "TEMP", "APPDATA");
     }
 }

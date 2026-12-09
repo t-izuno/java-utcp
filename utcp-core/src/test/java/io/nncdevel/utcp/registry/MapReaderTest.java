@@ -10,7 +10,11 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class MapReaderTest {
 
@@ -32,16 +36,34 @@ class MapReaderTest {
     }
 
     @Test
-    void stringsAreValidated() {
-        MapReader reader = reader(Map.of("s", "v", "n", 1));
+    void requireStringReturnsAPresentString() {
+        assertThat(reader(Map.of("s", "v")).requireString("s")).isEqualTo("v");
+    }
 
-        assertThat(reader.requireString("s")).isEqualTo("v");
-        assertThat(reader.optString("missing")).isNull();
-        assertThat(reader.optString("missing", "d")).isEqualTo("d");
-        assertThat(reader.optString("s", "d")).isEqualTo("v");
-        assertThatThrownBy(() -> reader.requireString("missing")).isInstanceOf(
+    @Test
+    void requireStringOfAMissingKeyFailsWithItsPath() {
+        assertThatThrownBy(() -> reader(Map.of()).requireString("missing")).isInstanceOf(
                 UtcpSerializerValidationException.class).hasMessage("root.missing is required");
-        assertThatThrownBy(() -> reader.optString("n")).hasMessage("root.n must be a string");
+    }
+
+    @Test
+    void optStringOfAMissingKeyIsNull() {
+        assertThat(reader(Map.of()).optString("missing")).isNull();
+    }
+
+    @Test
+    void optStringWithDefaultReturnsTheDefaultForAMissingKey() {
+        assertThat(reader(Map.of()).optString("missing", "d")).isEqualTo("d");
+    }
+
+    @Test
+    void optStringWithDefaultReturnsAPresentString() {
+        assertThat(reader(Map.of("s", "v")).optString("s", "d")).isEqualTo("v");
+    }
+
+    @Test
+    void optStringOfANumberFails() {
+        assertThatThrownBy(() -> reader(Map.of("n", 1)).optString("n")).hasMessage("root.n must be a string");
     }
 
     @Test
@@ -56,67 +78,129 @@ class MapReaderTest {
     }
 
     @Test
-    void enumsAreCaseInsensitiveAndRestricted() {
-        MapReader reader = reader(Map.of("loc", "QUERY", "bad", "body"));
-
-        assertThat(reader.optEnum("loc", "header", "header", "query")).isEqualTo("query");
-        assertThat(reader.optEnum("missing", "header", "header", "query")).isEqualTo("header");
-        assertThatThrownBy(() -> reader.optEnum("bad", "header", "header", "query")).hasMessage(
-                "root.bad must be one of header, query but was 'body'");
+    void optEnumMatchesAllowedValuesIgnoringCase() {
+        assertThat(reader(Map.of("loc", "QUERY")).optEnum("loc", "header", "header", "query")).isEqualTo("query");
     }
 
     @Test
-    void integersAcceptWholeNumbersOnly() {
-        MapReader reader = reader(Map.of("i", 3, "d", 4.0, "f", 1.5, "s", "1"));
-
-        assertThat(reader.optInt("i")).isEqualTo(3);
-        assertThat(reader.optInt("d")).isEqualTo(4);
-        assertThat(reader.optInt("missing")).isNull();
-        assertThat(reader.optInt("missing", 7)).isEqualTo(7);
-        assertThat(reader.optInt("i", 7)).isEqualTo(3);
-        assertThatThrownBy(() -> reader.optInt("f")).hasMessage("root.f must be an integer");
-        assertThatThrownBy(() -> reader.optInt("s")).hasMessage("root.s must be an integer");
+    void optEnumOfAMissingKeyReturnsTheDefault() {
+        assertThat(reader(Map.of()).optEnum("missing", "header", "header", "query")).isEqualTo("header");
     }
 
     @Test
-    void integersOutsideTheIntRangeAreRejected() {
-        MapReader reader = reader(Map.of("big", 3_000_000_000L));
+    void optEnumOfAValueOutsideTheAllowedOnesFailsListingThem() {
+        assertThatThrownBy(() -> reader(Map.of("bad", "body")).optEnum("bad", "header", "header", "query"))
+                .hasMessage("root.bad must be one of header, query but was 'body'");
+    }
 
-        assertThatThrownBy(() -> reader.optInt("big")).hasMessage("root.big must be an integer");
+    @ParameterizedTest
+    @MethodSource("wholeNumbers")
+    void optIntAcceptsWholeNumbers(Object value, int expected) {
+        assertThat(reader(Map.of("i", value)).optInt("i")).isEqualTo(expected);
+    }
+
+    static Stream<Arguments> wholeNumbers() {
+        return Stream.of(Arguments.of(3, 3), Arguments.of(4.0, 4));
+    }
+
+    @ParameterizedTest
+    @MethodSource("nonIntegers")
+    void optIntRejectsValuesThatAreNotIntegersInTheIntRange(Object value) {
+        assertThatThrownBy(() -> reader(Map.of("v", value)).optInt("v")).hasMessage("root.v must be an integer");
+    }
+
+    static Stream<Object> nonIntegers() {
+        return Stream.of(1.5, "1", 3_000_000_000L);
     }
 
     @Test
-    void doublesAndBooleansAreValidated() {
-        MapReader reader = reader(Map.of("d", 2, "b", true, "s", "x"));
-
-        assertThat(reader.optDouble("d", 0)).isEqualTo(2.0);
-        assertThat(reader.optDouble("missing", 1.5)).isEqualTo(1.5);
-        assertThat(reader.optBoolean("b", false)).isTrue();
-        assertThat(reader.optBoolean("missing", true)).isTrue();
-        assertThatThrownBy(() -> reader.optDouble("s", 0)).hasMessage("root.s must be a number");
-        assertThatThrownBy(() -> reader.optBoolean("s", false)).hasMessage("root.s must be a boolean");
+    void optIntOfAMissingKeyIsNull() {
+        assertThat(reader(Map.of()).optInt("missing")).isNull();
     }
 
     @Test
-    void stringListsAreValidatedPerElement() {
-        MapReader reader = reader(Map.of("l", List.of("a", "b"), "bad", List.of("a", 2), "s", "x"));
-
-        assertThat(reader.optStringList("l")).containsExactly("a", "b");
-        assertThat(reader.optStringList("missing")).isNull();
-        assertThat(reader.stringList("missing")).isEmpty();
-        assertThatThrownBy(() -> reader.optStringList("bad")).hasMessage("root.bad[1] must be a string");
-        assertThatThrownBy(() -> reader.optList("s")).hasMessage("root.s must be an array");
+    void optIntWithDefaultReturnsTheDefaultForAMissingKey() {
+        assertThat(reader(Map.of()).optInt("missing", 7)).isEqualTo(7);
     }
 
     @Test
-    void stringMapsConvertScalarsToStrings() {
-        MapReader reader = reader(Map.of("m", Map.of("port", 8080, "debug", true, "name", "n"), "bad", Map.of("x",
-                List.of())));
+    void optIntWithDefaultReturnsAPresentInteger() {
+        assertThat(reader(Map.of("i", 3)).optInt("i", 7)).isEqualTo(3);
+    }
 
-        assertThat(reader.optStringMap("m")).containsEntry("port", "8080").containsEntry("debug", "true")
-                .containsEntry("name", "n");
-        assertThat(reader.optStringMap("missing")).isNull();
-        assertThatThrownBy(() -> reader.optStringMap("bad")).hasMessage("root.bad.x must be a string");
+    @Test
+    void optDoubleConvertsAnInteger() {
+        assertThat(reader(Map.of("d", 2)).optDouble("d", 0)).isEqualTo(2.0);
+    }
+
+    @Test
+    void optDoubleOfAMissingKeyReturnsTheDefault() {
+        assertThat(reader(Map.of()).optDouble("missing", 1.5)).isEqualTo(1.5);
+    }
+
+    @Test
+    void optDoubleOfAStringFails() {
+        assertThatThrownBy(() -> reader(Map.of("s", "x")).optDouble("s", 0)).hasMessage("root.s must be a number");
+    }
+
+    @Test
+    void optBooleanReturnsAPresentBoolean() {
+        assertThat(reader(Map.of("b", true)).optBoolean("b", false)).isTrue();
+    }
+
+    @Test
+    void optBooleanOfAMissingKeyReturnsTheDefault() {
+        assertThat(reader(Map.of()).optBoolean("missing", true)).isTrue();
+    }
+
+    @Test
+    void optBooleanOfAStringFails() {
+        assertThatThrownBy(() -> reader(Map.of("s", "x")).optBoolean("s", false)).hasMessage(
+                "root.s must be a boolean");
+    }
+
+    @Test
+    void optStringListReturnsTheStrings() {
+        assertThat(reader(Map.of("l", List.of("a", "b"))).optStringList("l")).containsExactly("a", "b");
+    }
+
+    @Test
+    void optStringListOfAMissingKeyIsNull() {
+        assertThat(reader(Map.of()).optStringList("missing")).isNull();
+    }
+
+    @Test
+    void stringListOfAMissingKeyIsEmpty() {
+        assertThat(reader(Map.of()).stringList("missing")).isEmpty();
+    }
+
+    @Test
+    void optStringListWithANonStringElementFailsWithTheElementPath() {
+        assertThatThrownBy(() -> reader(Map.of("bad", List.of("a", 2))).optStringList("bad")).hasMessage(
+                "root.bad[1] must be a string");
+    }
+
+    @Test
+    void optListOfAStringFails() {
+        assertThatThrownBy(() -> reader(Map.of("s", "x")).optList("s")).hasMessage("root.s must be an array");
+    }
+
+    @Test
+    void optStringMapConvertsScalarValuesToStrings() {
+        MapReader reader = reader(Map.of("m", Map.of("port", 8080, "debug", true, "name", "n")));
+
+        assertThat(reader.optStringMap("m")).isEqualTo(Map.of("port", "8080", "debug", "true", "name", "n"));
+    }
+
+    @Test
+    void optStringMapOfAMissingKeyIsNull() {
+        assertThat(reader(Map.of()).optStringMap("missing")).isNull();
+    }
+
+    @Test
+    void optStringMapWithAStructuredValueFailsWithTheEntryPath() {
+        assertThatThrownBy(() -> reader(Map.of("bad", Map.of("x", List.of()))).optStringMap("bad")).hasMessage(
+                "root.bad.x must be a string");
     }
 
     @Test

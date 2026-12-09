@@ -68,40 +68,54 @@ final class McpSessions implements AutoCloseable {
      * @param operation the operation
      * @return the result of the operation
      * @throws McpError if the server answers with an error
-     * @throws UtcpException if the session cannot be opened or fails
+     * @throws UtcpException if the session cannot be opened or fails, or its OAuth2 token cannot be fetched
      * @throws IllegalStateException if the store is closed
      */
     <T> T call(Target target, boolean idempotent, Function<McpSyncClient, T> operation) {
+        return runOnSession(target, operation, failure -> {
+            if (!idempotent) {
+                throw new UtcpException("The session of MCP server '" + target.serverName() + "' failed; it was"
+                        + " closed and will be reopened by the next call", failure);
+            }
+            LOG.debug("The session of MCP server '{}' failed; retrying on a new session", target.serverName(), failure);
+            return runOnSession(target, operation, again -> {
+                UtcpException retryFailure = new UtcpException("The session of MCP server '" + target.serverName()
+                        + "' failed again after it was reopened", again);
+                retryFailure.addSuppressed(failure);
+                throw retryFailure;
+            });
+        });
+    }
+
+    /**
+     * Runs an operation on the session of a server. A failure other than the server's answer discards the session and
+     * is handed to {@code onBroken}, whose result or exception the call then returns or throws.
+     */
+    private <T> T runOnSession(Target target, Function<McpSyncClient, T> operation,
+            Function<RuntimeException, T> onBroken) {
         Session session = open(target);
-        session.connected().refreshCredentials().run();
+        refreshCredentials(target, session);
         try {
             return operation.apply(session.client());
         } catch (McpError e) {
             throw e;
         } catch (RuntimeException e) {
             discard(target, session);
-            if (!idempotent) {
-                throw new UtcpException("The session of MCP server '" + target.serverName() + "' failed; it was"
-                        + " closed and will be reopened by the next call", e);
-            }
-            LOG.debug("The session of MCP server '{}' failed; retrying on a new session", target.serverName(), e);
-            return retry(target, operation, e);
+            return onBroken.apply(e);
         }
     }
 
-    private <T> T retry(Target target, Function<McpSyncClient, T> operation, RuntimeException first) {
-        Session session = open(target);
-        session.connected().refreshCredentials().run();
+    /**
+     * Refreshes the bearer token of a session. A token that cannot be fetched does not break the session, so the
+     * session stays open and the next call tries again.
+     */
+    private static void refreshCredentials(Target target, Session session) {
         try {
-            return operation.apply(session.client());
-        } catch (McpError e) {
+            session.connected().refreshCredentials().run();
+        } catch (UtcpException e) {
             throw e;
         } catch (RuntimeException e) {
-            discard(target, session);
-            UtcpException failure = new UtcpException("The session of MCP server '" + target.serverName()
-                    + "' failed again after it was reopened", e);
-            failure.addSuppressed(first);
-            throw failure;
+            throw new UtcpException("Could not get an OAuth2 token for MCP server '" + target.serverName() + "'", e);
         }
     }
 
@@ -160,8 +174,8 @@ final class McpSessions implements AutoCloseable {
         }
     }
 
-    /** Empties a slot if it still holds the given session. */
-    private static void release(Slot slot, Session session) {
+    /** Empties a slot if it still holds the given session, without closing the session. */
+    private static void clearIfCurrent(Slot slot, Session session) {
         slot.lock.lock();
         try {
             if (session.equals(slot.session)) {
@@ -175,7 +189,7 @@ final class McpSessions implements AutoCloseable {
     private void discard(Target target, Session session) {
         Slot slot = slots.get(new SessionKey(target.manualName(), target.serverName()));
         if (slot != null) {
-            release(slot, session);
+            clearIfCurrent(slot, session);
         }
         McpConnector.close(target.serverName(), session.client());
         OAuth2Auth auth = session.connection().auth();

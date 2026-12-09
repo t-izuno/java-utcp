@@ -14,7 +14,7 @@ public final class DoNotIncludeArchitectureRules implements ImportOption {
 
     private static final String RULES_PATH = "/" + UtcpPackages.ARCHITECTURE.replace('.', '/') + "/";
 
-    /** Creates the option; ArchUnit instantiates it through this constructor. */
+    /** Creates the option. */
     public DoNotIncludeArchitectureRules() {
         // Stateless; nothing to initialize.
     }

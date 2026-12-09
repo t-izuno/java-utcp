@@ -6,6 +6,7 @@ import io.nncdevel.utcp.registry.Serializer;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Serializers of the call templates of this module. Field names, types, and defaults follow the API reference
@@ -18,7 +19,7 @@ final class CallTemplateSerializers {
         @Override
         public HttpCallTemplate fromMap(MapReader map) {
             String method = map.optEnum("http_method", HttpCallTemplate.DEFAULT_HTTP_METHOD.toLowerCase(Locale.ROOT),
-                    "get", "post", "put", "delete", "patch");
+                    lowerCase(HttpCallTemplate.HTTP_METHODS));
             return new HttpCallTemplate(map.callTemplateName(), method.toUpperCase(Locale.ROOT), map.requireString(
                     "url"), map.optString("content_type", HttpCallTemplate.DEFAULT_CONTENT_TYPE),
                     map
@@ -79,7 +80,7 @@ final class CallTemplateSerializers {
     static final Serializer<StreamableHttpCallTemplate> STREAMABLE_HTTP = new Serializer<>() {
         @Override
         public StreamableHttpCallTemplate fromMap(MapReader map) {
-            String method = map.optEnum("http_method", "get", "get", "post");
+            String method = map.optEnum("http_method", "get", lowerCase(StreamableHttpCallTemplate.HTTP_METHODS));
             int chunkSize = map.optInt("chunk_size", StreamableHttpCallTemplate.DEFAULT_CHUNK_SIZE);
             if (chunkSize <= 0) {
                 throw map.error("chunk_size", "must be positive");
@@ -109,6 +110,11 @@ final class CallTemplateSerializers {
             return map;
         }
     };
+
+    /** Returns the methods in the lower case of the JSON form, which {@link MapReader#optEnum} compares against. */
+    private static String[] lowerCase(Set<String> methods) {
+        return methods.stream().map(method -> method.toLowerCase(Locale.ROOT)).toArray(String[]::new);
+    }
 
     private CallTemplateSerializers() {
         throw new AssertionError("not instantiable");

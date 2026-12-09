@@ -3,7 +3,7 @@ package io.nncdevel.utcp.http;
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.auth.Auth;
 import java.util.Collections;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -41,8 +41,9 @@ public record StreamableHttpCallTemplate(String name, String url, String httpMet
     /** The value of {@code call_template_type}. */
     public static final String TYPE = "streamable_http";
 
-    /** The methods the API reference allows for {@code http_method}. */
-    public static final Set<String> HTTP_METHODS = Set.of("GET", "POST");
+    /** The methods the API reference allows for {@code http_method}, in the order of the reference. */
+    public static final Set<String> HTTP_METHODS = Collections.unmodifiableSequencedSet(new LinkedHashSet<>(List.of(
+            "GET", "POST")));
 
     /** The content type used when {@code content_type} is omitted. */
     public static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
@@ -73,15 +74,9 @@ public record StreamableHttpCallTemplate(String name, String url, String httpMet
         if (timeout <= 0) {
             throw new IllegalArgumentException("timeout must be positive: " + timeout);
         }
-        if (headers != null) {
-            headers = Collections.unmodifiableMap(new LinkedHashMap<>(headers));
-        }
-        if (headerFields != null) {
-            headerFields = List.copyOf(headerFields);
-        }
-        if (allowedCommunicationProtocols != null) {
-            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
-        }
+        headers = NullableCopies.copy(headers);
+        headerFields = NullableCopies.copy(headerFields);
+        allowedCommunicationProtocols = NullableCopies.copy(allowedCommunicationProtocols);
     }
 
     @Override

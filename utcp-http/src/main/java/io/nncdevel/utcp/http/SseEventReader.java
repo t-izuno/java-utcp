@@ -2,6 +2,7 @@ package io.nncdevel.utcp.http;
 
 import io.nncdevel.utcp.exception.UtcpException;
 import java.io.BufferedReader;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -18,12 +19,12 @@ import org.jspecify.annotations.Nullable;
  * An event that grows beyond {@link #MAX_EVENT_CHARS} characters without a blank line fails the stream, as the SSE
  * protocol page requires for a malformed stream. Not thread-safe.
  */
-final class SseEventReader implements AutoCloseable {
+final class SseEventReader implements Closeable {
 
     /** The largest event, in characters, before the stream is treated as malformed (16 MiB). */
-    static final int MAX_EVENT_CHARS = 16 * 1024 * 1024;
+    static final int MAX_EVENT_CHARS = HttpResponses.MAX_BODY_SIZE;
 
-    private static final char BYTE_ORDER_MARK = '﻿';
+    private static final char BYTE_ORDER_MARK = '\uFEFF';
 
     private static final String DEFAULT_EVENT_TYPE = "message";
 

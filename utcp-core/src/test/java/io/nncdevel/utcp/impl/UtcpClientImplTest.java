@@ -18,6 +18,7 @@ import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.testsupport.FakeProtocol;
 import io.nncdevel.utcp.testsupport.TestCallTemplate;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,6 +27,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -87,13 +91,6 @@ class UtcpClientImplTest {
             assertThat(testProtocol.registered).extracting(CallTemplate::name).containsExactly("my_api_v1");
             assertThat(result.manualCallTemplate().name()).isEqualTo("my_api_v1");
             assertThat(client.searchTools("", 0)).extracting(Tool::name).containsExactly("my_api_v1.ping");
-        }
-
-        @Test
-        void normalizationKeepsUnicodeLettersDigitsAndUnderscores() {
-            assertThat(UtcpClientImpl.normalizeManualName("天気-api_2 v")).isEqualTo("天気_api_2_v");
-            assertThat(UtcpClientImpl.normalizeManualName("ok_name")).isEqualTo("ok_name");
-            assertThat(UtcpClientImpl.normalizeManualName("a.b/c@d")).isEqualTo("a_b_c_d");
         }
 
         @Test
@@ -210,15 +207,49 @@ class UtcpClientImplTest {
         }
 
         @Test
-        void protocolExceptionBecomesAFailedResult() {
+        void utcpExceptionOfTheProtocolBecomesAFailedResult() {
             testProtocol.manual("broken", template -> {
-                throw new IllegalStateException("connection refused");
+                throw new UtcpException("connection refused");
             });
 
             RegisterManualResult result = client().registerManual(manual("broken"));
 
             assertThat(result.success()).isFalse();
             assertThat(result.errors()).singleElement().asString().contains("connection refused");
+        }
+
+        @Test
+        void uncheckedIoExceptionOfTheProtocolBecomesAFailedResult() {
+            testProtocol.manual("broken", template -> {
+                throw new UncheckedIOException(new IOException("reset"));
+            });
+
+            RegisterManualResult result = client().registerManual(manual("broken"));
+
+            assertThat(result.errors()).singleElement().asString().contains("reset");
+        }
+
+        @Test
+        void programmingErrorOfTheProtocolPropagatesFromRegisterManual() {
+            IllegalStateException bug = new IllegalStateException("bug");
+            testProtocol.manual("broken", template -> {
+                throw bug;
+            });
+            UtcpClientImpl client = client();
+
+            assertThatThrownBy(() -> client.registerManual(manual("broken"))).isSameAs(bug);
+        }
+
+        @Test
+        void programmingErrorOfTheProtocolBecomesAFailedResultOfRegisterManuals() {
+            testProtocol.manual("broken", template -> {
+                throw new IllegalStateException("bug");
+            });
+
+            List<RegisterManualResult> results = client().registerManuals(List.of(manual("broken")));
+
+            assertThat(results).singleElement().satisfies(r -> assertThat(r.errors()).singleElement().asString()
+                    .contains("bug"));
         }
 
         @Test
@@ -501,6 +532,92 @@ class UtcpClientImplTest {
             assertThat(createdFactoryProtocols.get(0).closeCount).hasValue(1);
             assertThat(createdFactoryProtocols.get(1).closeCount).hasValue(0);
             assertThat(testProtocol.closeCount).hasValue(0);
+        }
+
+        @Test
+        void registerManualAfterCloseIsRejectedWithoutCreatingAProtocol() {
+            UtcpClientImpl client = client();
+            client.close();
+
+            assertThatThrownBy(() -> client.registerManual(TestCallTemplate.of("pooled", "factory", null)))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("closed");
+            assertThat(createdFactoryProtocols).isEmpty();
+        }
+
+        @Test
+        void registerManualsAfterCloseIsRejected() {
+            UtcpClientImpl client = client();
+            client.close();
+
+            assertThatThrownBy(() -> client.registerManuals(List.of(manual("a")))).isInstanceOf(
+                    IllegalStateException.class);
+        }
+
+        @Test
+        void callToolAfterCloseIsRejectedWithoutRecreatingTheProtocol() {
+            UtcpClientImpl client = client();
+            client.registerManual(TestCallTemplate.of("pooled", "factory", null));
+            client.close();
+
+            assertThatThrownBy(() -> client.callTool("pooled.t", Map.of())).isInstanceOf(
+                    IllegalStateException.class);
+            assertThat(createdFactoryProtocols).hasSize(1);
+        }
+
+        @Test
+        void callToolStreamingAfterCloseIsRejected() {
+            UtcpClientImpl client = client();
+            client.registerManual(TestCallTemplate.of("pooled", "factory", null));
+            client.close();
+
+            assertThatThrownBy(() -> client.callToolStreaming("pooled.t", Map.of())).isInstanceOf(
+                    IllegalStateException.class);
+        }
+
+        @Test
+        void protocolCreatedWhileTheClientClosesIsClosedAndTheCallRejected() throws Exception {
+            CountDownLatch factoryStarted = new CountDownLatch(1);
+            CountDownLatch releaseFactory = new CountDownLatch(1);
+            FakeProtocol slow = new FakeProtocol().manual("slow");
+            UtcpRegistry r = TestCallTemplate.registry("slow");
+            r.registerCommunicationProtocolFactory("slow", () -> {
+                factoryStarted.countDown();
+                awaitQuietly(releaseFactory);
+                return slow;
+            }, false);
+            UtcpClientImpl client = UtcpClientImpl.create(ROOT, UtcpClientConfig.defaults(), r);
+
+            try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                Future<RegisterManualResult> registration = executor.submit(() -> client.registerManual(
+                        TestCallTemplate.of("slow", "slow", null)));
+                awaitQuietly(factoryStarted);
+                client.close();
+                releaseFactory.countDown();
+
+                assertThatThrownBy(registration::get).hasCauseInstanceOf(IllegalStateException.class);
+            }
+            assertThat(slow.closeCount).hasValue(1);
+        }
+
+        @Test
+        void concurrentFirstUseCreatesOneProtocolPerClientAndClosesTheSurplus() throws Exception {
+            CountDownLatch bothCreating = new CountDownLatch(2);
+            List<FakeProtocol> created = Collections.synchronizedList(new ArrayList<>());
+            UtcpRegistry r = TestCallTemplate.registry("racy");
+            r.registerCommunicationProtocolFactory("racy", () -> {
+                FakeProtocol protocol = add(created, new FakeProtocol().manual("a").manual("b"));
+                bothCreating.countDown();
+                awaitQuietly(bothCreating);
+                return protocol;
+            }, false);
+            UtcpClientImpl client = UtcpClientImpl.create(ROOT, UtcpClientConfig.defaults(), r);
+
+            List<RegisterManualResult> results = client.registerManuals(List.of(TestCallTemplate.of("a", "racy",
+                    null), TestCallTemplate.of("b", "racy", null)));
+
+            assertThat(results).allSatisfy(result -> assertThat(result.success()).isTrue());
+            assertThat(created).hasSize(2);
+            assertThat(created).extracting(p -> p.closeCount.get()).containsExactlyInAnyOrder(0, 1);
         }
 
         @Test

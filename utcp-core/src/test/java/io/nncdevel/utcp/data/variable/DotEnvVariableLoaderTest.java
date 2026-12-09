@@ -128,7 +128,15 @@ class DotEnvVariableLoaderTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "\n", "\r", "\r\n", "a", "a\n", "\na", "a\nb", "a\r\nb", "a\rb", "a\r\r\nb",
             "a\n\nb", "a\r\n\r\nb", "a\r", "\r\r", "ä\r\nö"})
-    void linesSplitAtLineFeedsLikeTheReplacedPattern(String content) {
+    void linesSplitAtEveryLineFeedAndDropACarriageReturnBeforeIt(String content) {
+        // String.split with "\r?\n" states the expected result independently of the scanner.
         assertThat(DotEnvVariableLoader.lines(content)).containsExactly(content.split("\r?\n", -1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"A=\"x\nB=1", "A='x\nB=1", "A=\"x\\\"", "A=\""})
+    void unterminatedQuotedValueIsAnErrorNamingTheKeyButNotTheValue(String content) {
+        assertThatThrownBy(() -> DotEnvVariableLoader.parse(content)).isInstanceOf(UtcpException.class)
+                .hasMessageContaining("'A'").hasMessageContaining("line 1").hasMessageNotContaining("x");
     }
 }

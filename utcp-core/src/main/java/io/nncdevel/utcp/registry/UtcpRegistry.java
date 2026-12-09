@@ -5,6 +5,7 @@ import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.data.UtcpClientConfig;
 import io.nncdevel.utcp.data.UtcpManual;
+import io.nncdevel.utcp.data.UtcpVersion;
 import io.nncdevel.utcp.data.auth.Auth;
 import io.nncdevel.utcp.data.variable.VariableLoader;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
@@ -17,6 +18,7 @@ import io.nncdevel.utcp.spi.HttpClientFactory;
 import io.nncdevel.utcp.spi.ToolPostProcessor;
 import io.nncdevel.utcp.spi.ToolSearchStrategy;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -479,15 +481,16 @@ public final class UtcpRegistry {
      * @return a new modifiable map
      */
     public Map<String, Object> callTemplateBaseMap(CallTemplate callTemplate) {
-        Map<String, Object> map = new java.util.LinkedHashMap<>();
+        Map<String, Object> map = new LinkedHashMap<>();
         map.put("name", callTemplate.name());
         map.put("call_template_type", callTemplate.callTemplateType());
         Auth auth = callTemplate.auth();
         if (auth != null) {
             map.put("auth", authToMap(auth));
         }
-        if (callTemplate.allowedCommunicationProtocols() != null) {
-            map.put("allowed_communication_protocols", callTemplate.allowedCommunicationProtocols());
+        List<String> allowed = callTemplate.allowedCommunicationProtocols();
+        if (allowed != null) {
+            map.put("allowed_communication_protocols", allowed);
         }
         return map;
     }
@@ -499,57 +502,169 @@ public final class UtcpRegistry {
      * @return the tool
      */
     public Tool toolFromMap(Map<String, ?> map) {
-        return ModelSerializers.toolFromMap(MapReader.of(map, this));
+        return toolFromMap(MapReader.of(map, this));
     }
 
     /**
-     * Converts a tool to a JSON object.
+     * Converts a tool to a JSON object; {@code average_response_size} is omitted when unknown.
      *
      * @param tool the tool
-     * @return the JSON object
+     * @return a new modifiable JSON object
      */
     public Map<String, Object> toolToMap(Tool tool) {
-        return ModelSerializers.toolToMap(tool, this);
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("name", tool.name());
+        map.put("description", tool.description());
+        map.put("inputs", tool.inputs().toMap());
+        map.put("outputs", tool.outputs().toMap());
+        map.put("tags", tool.tags());
+        if (tool.averageResponseSize() != null) {
+            map.put("average_response_size", tool.averageResponseSize());
+        }
+        map.put("tool_call_template", callTemplateToMap(tool.toolCallTemplate()));
+        return map;
     }
 
     /**
-     * Converts a JSON object to a manual.
+     * Converts a JSON object to a manual. The versions default to the supported specification version and
+     * {@value UtcpManual#DEFAULT_MANUAL_VERSION}.
      *
      * @param map the JSON object
      * @return the manual
+     * @throws UtcpSerializerValidationException if {@code tools} is missing or a tool is invalid
      */
     public UtcpManual manualFromMap(Map<String, ?> map) {
-        return ModelSerializers.manualFromMap(MapReader.of(map, this));
+        MapReader reader = MapReader.of(map, this);
+        if (reader.optList("tools") == null) {
+            throw reader.error("tools", "is required");
+        }
+        List<Tool> tools = new ArrayList<>();
+        for (MapReader tool : reader.objectList("tools")) {
+            tools.add(toolFromMap(tool));
+        }
+        return new UtcpManual(reader.optString("utcp_version", UtcpVersion.SPEC_VERSION),
+                reader.optString("manual_version", UtcpManual.DEFAULT_MANUAL_VERSION), tools);
+    }
+
+    /**
+     * Converts a JSON object that a server sent in answer to a discovery request to a manual. Tools without a
+     * {@code tool_call_template} (absent or {@code null}) are called with {@code defaultToolCallTemplate}, as the
+     * WebSocket, TCP, and UDP protocols let a server leave it out.
+     *
+     * @param map the JSON object
+     * @param defaultToolCallTemplate the call template of tools that declare none, usually the manual call template
+     * @return the manual
+     * @throws UtcpSerializerValidationException if {@code tools} is missing or a tool is invalid
+     */
+    public UtcpManual manualFromMap(Map<String, ?> map, CallTemplate defaultToolCallTemplate) {
+        if (!(map.get("tools") instanceof List<?> tools)) {
+            return manualFromMap(map);
+        }
+        Map<String, Object> defaultTemplateMap = callTemplateToMap(defaultToolCallTemplate);
+        List<@Nullable Object> completed = new ArrayList<>(tools.size());
+        for (Object tool : tools) {
+            completed.add(withToolCallTemplate(tool, defaultTemplateMap));
+        }
+        Map<String, @Nullable Object> copy = new LinkedHashMap<>(map);
+        copy.put("tools", completed);
+        return manualFromMap(copy);
     }
 
     /**
      * Converts a manual to a JSON object.
      *
      * @param manual the manual
-     * @return the JSON object
+     * @return a new modifiable JSON object
      */
     public Map<String, Object> manualToMap(UtcpManual manual) {
-        return ModelSerializers.manualToMap(manual, this);
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("utcp_version", manual.utcpVersion());
+        map.put("manual_version", manual.manualVersion());
+        List<Object> tools = new ArrayList<>();
+        manual.tools().forEach(t -> tools.add(toolToMap(t)));
+        map.put("tools", tools);
+        return map;
     }
 
     /**
-     * Converts a JSON object to a client configuration.
+     * Converts a JSON object to a client configuration. Absent fields keep the defaults of
+     * {@link UtcpClientConfig#builder()}; repository, search strategy and post-processor objects are kept as maps.
      *
      * @param map the JSON object
      * @return the configuration
+     * @throws UtcpSerializerValidationException if a field has the wrong type or a variable loader or manual call
+     *     template is invalid
      */
     public UtcpClientConfig configFromMap(Map<String, ?> map) {
-        return ModelSerializers.configFromMap(MapReader.of(map, this));
+        MapReader reader = MapReader.of(map, this);
+        UtcpClientConfig.Builder builder = UtcpClientConfig.builder();
+        Map<String, String> variables = reader.optStringMap("variables");
+        if (variables != null) {
+            builder.variables(variables);
+        }
+        for (MapReader loader : reader.objectList("load_variables_from")) {
+            builder.loadVariablesFrom(variableLoaderFromMap(loader.raw(), loader.path()));
+        }
+        Map<String, Object> repository = reader.optMap("tool_repository");
+        if (repository != null) {
+            builder.toolRepository(repository);
+        }
+        Map<String, Object> strategy = reader.optMap("tool_search_strategy");
+        if (strategy != null) {
+            builder.toolSearchStrategy(strategy);
+        }
+        for (MapReader processor : reader.objectList("post_processing")) {
+            builder.postProcessor(new LinkedHashMap<>(processor.raw()));
+        }
+        for (MapReader template : reader.objectList("manual_call_templates")) {
+            builder.manualCallTemplate(callTemplateFromMap(template.raw(), template.path()));
+        }
+        return builder.build();
     }
 
     /**
-     * Converts a client configuration to a JSON object.
+     * Converts a client configuration to a JSON object with every field present.
      *
      * @param config the configuration
-     * @return the JSON object
+     * @return a new modifiable JSON object
      */
     public Map<String, Object> configToMap(UtcpClientConfig config) {
-        return ModelSerializers.configToMap(config, this);
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("variables", config.variables());
+        List<Object> loaders = new ArrayList<>();
+        for (VariableLoader loader : config.loadVariablesFrom()) {
+            loaders.add(variableLoaderToMap(loader));
+        }
+        map.put("load_variables_from", loaders);
+        map.put("tool_repository", config.toolRepository());
+        map.put("tool_search_strategy", config.toolSearchStrategy());
+        map.put("post_processing", config.postProcessing());
+        List<Object> templates = new ArrayList<>();
+        for (CallTemplate template : config.manualCallTemplates()) {
+            templates.add(callTemplateToMap(template));
+        }
+        map.put("manual_call_templates", templates);
+        return map;
+    }
+
+    /**
+     * Converts a tool object; {@code description} defaults to the empty string, {@code tags} to an empty list and
+     * {@code inputs}/{@code outputs} to the empty schema.
+     */
+    private static Tool toolFromMap(MapReader map) {
+        return new Tool(map.requireString("name"), map.optString("description", ""), map.jsonSchema("inputs"),
+                map.jsonSchema("outputs"), map.stringList("tags"), map.optInt("average_response_size"),
+                map.requireCallTemplate("tool_call_template"));
+    }
+
+    private static @Nullable Object withToolCallTemplate(@Nullable Object tool, Map<String, Object> templateMap) {
+        if (!(tool instanceof Map<?, ?> toolMap) || toolMap.get("tool_call_template") != null) {
+            return tool;
+        }
+        Map<String, @Nullable Object> copy = new LinkedHashMap<>();
+        toolMap.forEach((k, v) -> copy.put(String.valueOf(k), v));
+        copy.put("tool_call_template", templateMap);
+        return copy;
     }
 
     private static <V> void put(Map<String, V> target, String kind, String type, V value, boolean replace) {
@@ -593,7 +708,7 @@ public final class UtcpRegistry {
                     + "'");
         }
         Set<String> explicitNullFields = serializer.serializer().explicitNullFields();
-        Map<String, Object> map = new java.util.LinkedHashMap<>();
+        Map<String, Object> map = new LinkedHashMap<>();
         map.put(typeKey, type);
         serializer.toMap(value, this).forEach((k, v) -> {
             if (v != null || explicitNullFields.contains(k)) {

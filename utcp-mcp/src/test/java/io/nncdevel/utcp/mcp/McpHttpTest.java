@@ -1,12 +1,14 @@
 package io.nncdevel.utcp.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.nncdevel.utcp.Utcp;
 import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.data.UtcpClientConfig;
+import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.io.IOException;
 import java.net.http.HttpClient;
@@ -62,6 +64,18 @@ class McpHttpTest {
         assertThat(client.callTool("remote.api.whoami", Map.of())).isEqualTo("Bearer token-1");
         assertThat(server.tokensIssued()).isEqualTo(1);
         assertThat(server.authorizations()).containsOnly("Bearer token-1");
+    }
+
+    @Test
+    void callTool_tokenRequestFailsAfterTheSessionWasOpened_throwsUtcpExceptionNamingTheServer() {
+        register(manual("remote", Map.of("url", server.url("/mcp")), oauth2(server.url("/token-uncached"),
+                "client-a")));
+        server.dropTokenRequests();
+
+        assertThatThrownBy(() -> client.callTool("remote.api.whoami", Map.of()))
+                .isInstanceOf(UtcpException.class)
+                .hasMessage("Could not get an OAuth2 token for MCP server 'api'")
+                .hasRootCauseInstanceOf(IOException.class);
     }
 
     @Test

@@ -37,10 +37,10 @@ public record UtcpClientConfig(Map<String, String> variables, List<VariableLoade
     public UtcpClientConfig {
         variables = Map.copyOf(variables);
         loadVariablesFrom = List.copyOf(loadVariablesFrom);
-        toolRepository = DataValues.deepCopyMap(toolRepository);
-        toolSearchStrategy = DataValues.deepCopyMap(toolSearchStrategy);
+        toolRepository = UnmodifiableDeepCopies.deepCopyMap(toolRepository);
+        toolSearchStrategy = UnmodifiableDeepCopies.deepCopyMap(toolSearchStrategy);
         List<Map<String, Object>> processors = new ArrayList<>();
-        postProcessing.forEach(p -> processors.add(DataValues.deepCopyMap(p)));
+        postProcessing.forEach(p -> processors.add(UnmodifiableDeepCopies.deepCopyMap(p)));
         postProcessing = List.copyOf(processors);
         manualCallTemplates = List.copyOf(manualCallTemplates);
     }

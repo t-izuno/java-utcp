@@ -18,6 +18,9 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class OpenApiConverterTest {
 
@@ -95,6 +98,78 @@ class OpenApiConverterTest {
                     """);
 
             assertThat(manual.tools()).extracting(Tool::name).containsExactly("get_users_user_id_posts_json", "post");
+        }
+
+        @ParameterizedTest
+        @CsvSource({
+                "/, get",
+                "/a, get_a",
+                "/a/, get_a",
+                "//a//, get_a",
+                "/_a_, get_a",
+                "/a__b, get_a_b",
+                "/{id}, get_id",
+                "/caf\u00e9, get_caf"
+        })
+        void generatedNameHasNoUnderscoreAtEitherEndOfThePathPart(String path, String expected) {
+            UtcpManual manual = convert("""
+                    openapi: 3.0.3
+                    paths:
+                      '%s':
+                        get: {}
+                    """.formatted(path));
+
+            assertThat(manual.tools()).extracting(Tool::name).containsExactly(expected);
+        }
+
+        @Test
+        void duplicateOperationIdsFailTheConversionNamingBothOperations() {
+            Map<String, Object> document = yaml("""
+                    openapi: 3.0.3
+                    paths:
+                      /a:
+                        get: {operationId: same}
+                      /b:
+                        post: {operationId: same}
+                    """);
+
+            assertThatThrownBy(() -> OpenApiConverter.builder(document, REGISTRY).build().convert())
+                    .isInstanceOf(UtcpSerializerValidationException.class)
+                    .hasMessageContaining("'GET /a'").hasMessageContaining("'POST /b'")
+                    .hasMessageContaining("'same'");
+        }
+
+        @Test
+        void generatedNamesThatCollideFailTheConversionNamingBothOperations() {
+            Map<String, Object> document = yaml("""
+                    openapi: 3.0.3
+                    paths:
+                      /a-b:
+                        get: {}
+                      /a/b:
+                        get: {}
+                    """);
+
+            assertThatThrownBy(() -> OpenApiConverter.builder(document, REGISTRY).build().convert())
+                    .isInstanceOf(UtcpSerializerValidationException.class)
+                    .hasMessageContaining("'GET /a-b'").hasMessageContaining("'GET /a/b'")
+                    .hasMessageContaining("'get_a_b'");
+        }
+
+        @Test
+        void operationIdEqualToAGeneratedNameFailsTheConversion() {
+            Map<String, Object> document = yaml("""
+                    openapi: 3.0.3
+                    paths:
+                      /a:
+                        get: {}
+                      /b:
+                        get: {operationId: get_a}
+                    """);
+
+            assertThatThrownBy(() -> OpenApiConverter.builder(document, REGISTRY).build().convert())
+                    .isInstanceOf(UtcpSerializerValidationException.class)
+                    .hasMessageContaining("'GET /a'").hasMessageContaining("'GET /b'");
         }
 
         @Test
@@ -293,6 +368,38 @@ class OpenApiConverterTest {
                     """);
 
             assertThat(tool(manual, "a").outputs().toMap()).isEqualTo(Map.of("type", "object"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"200", "299"})
+        void explicitSuccessCodeGivesTheOutputs(String code) {
+            UtcpManual manual = convert("""
+                    openapi: 3.0.3
+                    paths:
+                      /a:
+                        get:
+                          operationId: a
+                          responses:
+                            '%s': {description: ok, content: {application/json: {schema: {type: string}}}}
+                    """.formatted(code));
+
+            assertThat(tool(manual, "a").outputs().toMap()).isEqualTo(Map.of("type", "string"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"199", "300", "20", "2000", "2\u0661\u0662", "2x0", "20x"})
+        void keyThatIsNotTwoFollowedByTwoAsciiDigitsGivesNoOutputs(String code) {
+            UtcpManual manual = convert("""
+                    openapi: 3.0.3
+                    paths:
+                      /a:
+                        get:
+                          operationId: a
+                          responses:
+                            '%s': {description: ok, content: {application/json: {schema: {type: string}}}}
+                    """.formatted(code));
+
+            assertThat(tool(manual, "a").outputs().toMap()).isEmpty();
         }
 
         @Test

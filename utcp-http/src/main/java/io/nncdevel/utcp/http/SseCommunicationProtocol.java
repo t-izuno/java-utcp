@@ -5,10 +5,7 @@ import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.exception.UtcpException;
-import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.registry.UtcpRegistry;
-import io.nncdevel.utcp.security.OAuth2TokenClient;
-import io.nncdevel.utcp.security.SecureHttpClient;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
 import java.io.IOException;
 import java.io.InputStream;
@@ -49,13 +46,9 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
 
     private static final String CONTEXT = "SSE tool invocation";
 
-    private final SecureHttpClient client;
-
-    private final RequestFactory requests;
+    private final HttpProtocolSupport support;
 
     private final ManualDiscovery discovery;
-
-    private final JsonCodec codec;
 
     /**
      * Creates the protocol with the HTTP client factory and the JSON codec of a registry.
@@ -65,10 +58,8 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
      */
     public SseCommunicationProtocol(UtcpRegistry registry) {
         Objects.requireNonNull(registry, "registry");
-        this.codec = registry.jsonCodec();
-        this.client = SecureHttpClient.create(registry.httpClientFactory());
-        this.requests = new RequestFactory(codec, new OAuth2TokenClient(client, codec));
-        this.discovery = new ManualDiscovery(client, requests, codec, registry);
+        this.support = new HttpProtocolSupport(registry);
+        this.discovery = new ManualDiscovery(support, registry);
     }
 
     /**
@@ -138,8 +129,9 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
         boolean hasBody = bodyField != null && toolArgs.get(bodyField) != null;
         String method = method(hasBody);
         try {
-            return new SseEventStream(lastEventId -> connect(template, method, toolArgs, lastEventId, toolName), codec,
-                    template.eventType(), template.reconnect() && !hasBody, template.retryTimeout());
+            return new SseEventStream(lastEventId -> connect(template, method, toolArgs, lastEventId, toolName),
+                    support.codec(), template.eventType(), template.reconnect() && !hasBody, template.retryTimeout(),
+                    Thread::sleep);
         } catch (IOException e) {
             throw new UtcpException("Call of tool '" + toolName + "' failed: " + e.getMessage(), e);
         } catch (InterruptedException e) {
@@ -165,29 +157,27 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
             extra.put("Last-Event-ID", lastEventId);
         }
         RequestSpec spec = template.requestSpec(method, extra);
-        RequestFactory.PreparedRequest prepared = requests.prepare(spec, toolArgs, HANDSHAKE_TIMEOUT, CONTEXT);
-        HttpResponse<InputStream> response = client.send(prepared.request(), HttpResponse.BodyHandlers
-                .ofInputStream(), prepared.credentials(), CONTEXT);
+        HttpResponse<InputStream> response = support.send(spec, toolArgs, HANDSHAKE_TIMEOUT, CONTEXT);
         if (!HttpResponses.isSuccess(response.statusCode())) {
-            String body = HttpResponses.readErrorBody(response.body());
-            requests.tokenRejected(spec.auth(), response.statusCode());
-            throw new SseEventStream.HandshakeStatusException(HttpResponses.statusError("Call of tool '" + toolName
-                    + "'", response, body));
+            throw new SseEventStream.HandshakeStatusException(support.statusError(spec, "Call of tool '" + toolName
+                    + "'", response));
         }
         String mediaType = HttpResponses.mediaType(response);
         if (!mediaType.equals(EVENT_STREAM)) {
-            response.body().close();
-            throw new UtcpException("Call of tool '" + toolName + "' expected a text/event-stream response but got '"
-                    + mediaType + "'");
+            UtcpException error = new UtcpException("Call of tool '" + toolName
+                    + "' expected a text/event-stream response but got '" + mediaType + "'");
+            try {
+                response.body().close();
+            } catch (IOException e) {
+                // The refusal is what the caller needs to know; the failed close is kept as context.
+                error.addSuppressed(e);
+            }
+            throw error;
         }
         return response.body();
     }
 
     private static SseCallTemplate cast(CallTemplate template) {
-        if (template instanceof SseCallTemplate sse) {
-            return sse;
-        }
-        throw new IllegalArgumentException("The sse protocol needs an SseCallTemplate, not "
-                + template.getClass().getName());
+        return HttpProtocolSupport.cast(template, SseCallTemplate.class, SseCallTemplate.TYPE);
     }
 }

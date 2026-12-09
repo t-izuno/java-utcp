@@ -8,9 +8,9 @@ import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 /** Deep copies of JSON-like values into unmodifiable collections that keep {@code null} entries. */
-final class DataValues {
+final class UnmodifiableDeepCopies {
 
-    private DataValues() {
+    private UnmodifiableDeepCopies() {
     }
 
     /**

@@ -23,7 +23,7 @@ import org.jspecify.annotations.Nullable;
  */
 public final class DefaultHttpClientFactory implements HttpClientFactory {
 
-    /** The connect timeout used when none is configured: 10 seconds. */
+    /** The connect timeout of a factory whose builder sets none. */
     public static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(10);
 
     private final @Nullable ProxySelector proxySelector;

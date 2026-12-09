@@ -15,6 +15,12 @@ final class ServerUrlConverter {
 
     private static final String HTTPS = "https";
 
+    private static final int NEXT_LINE = 0x85;
+
+    private static final int LINE_SEPARATOR = 0x2028;
+
+    private static final int PARAGRAPH_SEPARATOR = 0x2029;
+
     private final @Nullable URI specUrl;
 
     /**
@@ -34,7 +40,7 @@ final class ServerUrlConverter {
      * @param serverLists the {@code servers} arrays from the most specific to the least specific level
      * @return the base URL without a trailing slash; relative when no specification URL is known
      */
-    String openApi3(List<?>... serverLists) {
+    String resolveOpenApi3BaseUrl(List<?>... serverLists) {
         for (List<?> servers : serverLists) {
             if (!servers.isEmpty()) {
                 Map<?, ?> server = NodeUtils.object(servers.get(0));
@@ -53,7 +59,7 @@ final class ServerUrlConverter {
      * @param document the OpenAPI 2.0 document
      * @return the base URL without a trailing slash
      */
-    String swagger2(Map<?, ?> document) {
+    String resolveSwagger2BaseUrl(Map<?, ?> document) {
         String basePath = NodeUtils.nonEmptyString(document.get("basePath"));
         String host = NodeUtils.nonEmptyString(document.get("host"));
         if (host == null && specUrl != null && specUrl.getRawAuthority() != null) {
@@ -75,7 +81,7 @@ final class ServerUrlConverter {
      * @throws UtcpSerializerValidationException when {@code url} is not a valid URI reference
      */
     static String resolveAgainst(String base, String url) {
-        if (TextUtils.hasScheme(url) || !TextUtils.hasScheme(base)) {
+        if (hasScheme(url) || !hasScheme(base)) {
             return url;
         }
         try {
@@ -127,11 +133,53 @@ final class ServerUrlConverter {
         return url.replace("%7B", "{").replace("%7D", "}");
     }
 
-    private static String withoutTrailingSlash(String url) {
+    /**
+     * Removes every trailing slash, so that a path template can be appended to the base URL.
+     *
+     * @param url the URL
+     * @return the URL without trailing slashes
+     */
+    static String withoutTrailingSlash(String url) {
         int end = url.length();
         while (end > 0 && url.charAt(end - 1) == '/') {
             end--;
         }
         return url.substring(0, end);
+    }
+
+    /**
+     * Tells whether a text starts with a URI scheme and a colon: an ASCII letter, then ASCII letters, digits,
+     * {@code +}, {@code .}, or {@code -}, then {@code :}. The text after the colon must hold no line terminator.
+     */
+    private static boolean hasScheme(String text) {
+        if (text.isEmpty() || !TextUtils.isAsciiLetter(text.charAt(0))) {
+            return false;
+        }
+        int i = 1;
+        while (i < text.length() && isSchemeCharacter(text.charAt(i))) {
+            i++;
+        }
+        if (i == text.length() || text.charAt(i) != ':') {
+            return false;
+        }
+        return hasNoLineTerminator(text, i + 1);
+    }
+
+    private static boolean isSchemeCharacter(char c) {
+        return TextUtils.isAsciiAlphanumeric(c) || c == '+' || c == '.' || c == '-';
+    }
+
+    private static boolean hasNoLineTerminator(String text, int from) {
+        for (int i = from; i < text.length(); i++) {
+            if (isLineTerminator(text.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Tells whether a character ends a line: LF, CR, NEL, LINE SEPARATOR, or PARAGRAPH SEPARATOR. */
+    private static boolean isLineTerminator(char c) {
+        return c == '\n' || c == '\r' || c == NEXT_LINE || c == LINE_SEPARATOR || c == PARAGRAPH_SEPARATOR;
     }
 }

@@ -1,5 +1,6 @@
 package io.nncdevel.utcp.data.auth;
 
+import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -32,7 +33,23 @@ public record ApiKeyAuth(String apiKey, String varName, Location location) imple
          * @return {@code header}, {@code query}, or {@code cookie}
          */
         public String value() {
-            return name().toLowerCase(java.util.Locale.ROOT);
+            return name().toLowerCase(Locale.ROOT);
+        }
+
+        /**
+         * Returns the location with a JSON value.
+         *
+         * @param value {@code header}, {@code query}, or {@code cookie}, in lower case
+         * @return the location whose {@link #value()} equals {@code value}
+         * @throws IllegalArgumentException if no location has the value
+         */
+        public static Location fromValue(String value) {
+            for (Location location : values()) {
+                if (location.value().equals(value)) {
+                    return location;
+                }
+            }
+            throw new IllegalArgumentException("Unknown API key location: " + value);
         }
     }
 

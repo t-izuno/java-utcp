@@ -8,7 +8,7 @@
  * <ul>
  * <li>every destination uses HTTPS/WSS, or plain HTTP/WS to a literal loopback address ({@link TrustBoundary});
  * <li>redirects are re-validated hop by hop and credentials are not forwarded across origins
- * ({@link SecureHttpClient});
+ * ({@link RedirectRules}, which {@link SecureHttpClient} applies);
  * <li>a manual or OpenAPI specification discovered from a non-loopback origin may not declare loopback URLs
  * ({@link TrustBoundary#requireNoLoopbackDeclarations});
  * <li>header names and values never carry CR or LF ({@link HeaderValidator});

@@ -4,12 +4,16 @@ import static io.nncdevel.utcp.openapi.Fixtures.convert;
 import static io.nncdevel.utcp.openapi.Fixtures.template;
 import static io.nncdevel.utcp.openapi.Fixtures.tool;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.nncdevel.utcp.data.UtcpManual;
+import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class InputConversionTest {
 
@@ -111,6 +115,39 @@ class InputConversionTest {
             assertThat(tool(manual, "getItem").inputs().toMap()).isEqualTo(Map.of("type", "object", "properties", Map
                     .of("id", Map.of("type", "string"), "limit", Map.of("type", "integer", "maximum", 10)),
                     "required", List.of("id", "limit")));
+        }
+
+        @ParameterizedTest
+        @CsvSource({"path, query", "query, header", "header, path"})
+        void parametersOfTheSameNameInDifferentLocationsFailTheConversion(String first, String second) {
+            assertThatThrownBy(() -> convert("""
+                    openapi: 3.0.3
+                    paths:
+                      /items/{id}:
+                        get:
+                          operationId: getItem
+                          parameters:
+                            - {name: id, in: %s, required: true, schema: {type: string}}
+                            - {name: id, in: %s, schema: {type: string}}
+                    """.formatted(first, second))).isInstanceOf(UtcpSerializerValidationException.class)
+                    .hasMessageContaining("'getItem'").hasMessageContaining("'id'")
+                    .hasMessageContaining(first).hasMessageContaining(second);
+        }
+
+        @Test
+        void cookieParameterMayShareItsNameWithAQueryParameter() {
+            UtcpManual manual = convert("""
+                    openapi: 3.0.3
+                    paths:
+                      /items:
+                        get:
+                          operationId: items
+                          parameters:
+                            - {name: page, in: cookie, schema: {type: string}}
+                            - {name: page, in: query, schema: {type: integer}}
+                    """);
+
+            assertThat(tool(manual, "items").inputs().properties()).containsOnlyKeys("page");
         }
 
         @Test
@@ -238,6 +275,23 @@ class InputConversionTest {
 
             assertThat(template(manual, "login")).containsEntry("content_type", "application/x-www-form-urlencoded")
                     .containsEntry("body_field", "body");
+        }
+
+        @Test
+        void jsonMediaTypeWithParametersIsPreferredOverOtherMediaTypes() {
+            UtcpManual manual = convert("""
+                    openapi: 3.0.3
+                    paths:
+                      /login:
+                        post:
+                          operationId: login
+                          requestBody:
+                            content:
+                              text/plain: {schema: {type: string}}
+                              'application/json ; charset=utf-8': {schema: {type: object}}
+                    """);
+
+            assertThat(template(manual, "login")).containsEntry("content_type", "application/json ; charset=utf-8");
         }
 
         @Test

@@ -22,7 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
  * JSON), {@code multi} (two text items), {@code image} (non-text content), {@code empty} (no content), {@code fail}
  * ({@code isError}), {@code process} (pid, working directory, and selected environment variables), {@code crash} (exits
  * the process), and {@code resource_shadowed}, whose name equals the tool name of the resource {@code shadowed}.
- * Resources: {@code config} and {@code shadowed}.
+ * Resources: {@code config}, {@code shadowed}, and {@code crash} (exits the process when read).
  */
 public final class StdioTestServer {
 
@@ -84,7 +84,7 @@ public final class StdioTestServer {
                         }),
                         tool("resource_shadowed", "A tool that shadows a resource", request -> text("tool wins")))
                 .resources(resource("config", "file:///config.txt", "The configuration", "debug=true"), resource(
-                        "shadowed", "file:///shadowed.txt", null, "resource"))
+                        "shadowed", "file:///shadowed.txt", null, "resource"), crashingResource())
                 .build();
         new CountDownLatch(1).await();
     }
@@ -95,6 +95,15 @@ public final class StdioTestServer {
                 .tool(McpSchema.Tool.builder(name, OBJECT_SCHEMA).description(description).build())
                 .callHandler((exchange, request) -> handler.apply(request))
                 .build();
+    }
+
+    private static McpServerFeatures.SyncResourceSpecification crashingResource() {
+        return new McpServerFeatures.SyncResourceSpecification(McpSchema.Resource.builder("file:///crash.txt", "crash")
+                .mimeType("text/plain")
+                .build(), (exchange, request) -> {
+                    Runtime.getRuntime().halt(1);
+                    throw new IllegalStateException("unreachable");
+                });
     }
 
     private static McpSchema.CallToolResult text(String text) {

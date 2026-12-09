@@ -19,7 +19,9 @@ import org.jspecify.annotations.Nullable;
  * The file is read on every lookup so that edits take effect without recreating the client. Supported syntax:
  * {@code KEY=value} lines, an optional {@code export} prefix, {@code #} comment lines, inline comments after unquoted
  * values, single-quoted literal values, and double-quoted values with {@code \n}, {@code \r}, {@code \t}, {@code \"}
- * and {@code \\} escapes, which may span several lines. Variable references inside values are not expanded.
+ * and {@code \\} escapes, which may span several lines. A quoted value that is never closed is an error rather than
+ * the rest of the file, so that a missing quote does not silently swallow the following variables. Variable references
+ * inside values are not expanded.
  *
  * @param envFilePath the path of the file; a relative path is resolved against the client's root directory
  */
@@ -65,6 +67,7 @@ public record DotEnvVariableLoader(String envFilePath) implements VariableLoader
      *
      * @param content the file content
      * @return the variables in file order; a later definition of the same key wins
+     * @throws UtcpException if a quoted value is not closed before the end of the content
      */
     public static Map<String, String> parse(String content) {
         Map<String, String> result = new LinkedHashMap<>();
@@ -107,9 +110,12 @@ public record DotEnvVariableLoader(String envFilePath) implements VariableLoader
             raw.append('\n').append(lines[line]);
             end = closingQuote(raw, quote);
         }
-        if (end >= 0) {
-            raw.setLength(end);
+        if (end < 0) {
+            // The key is named but the value is not: an unterminated value may hold a secret.
+            throw new UtcpException("The quoted value of '" + key + "' starting on line " + (start + 1)
+                    + " is not closed");
         }
+        raw.setLength(end);
         String body = raw.toString();
         if (quote == '"') {
             body = unescape(body);

@@ -46,7 +46,7 @@ final class McpConnector {
 
     private static final Logger LOG = LoggerFactory.getLogger(McpConnector.class);
 
-    private static final String AUTHORIZATION = "Authorization";
+    private static final String AUTHORIZATION = McpServerConfig.Http.AUTHORIZATION;
 
     private static final String BEARER = "Bearer ";
 

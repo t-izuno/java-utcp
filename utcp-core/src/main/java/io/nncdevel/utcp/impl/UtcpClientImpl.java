@@ -14,7 +14,9 @@ import io.nncdevel.utcp.spi.CommunicationProtocol;
 import io.nncdevel.utcp.spi.ConcurrentToolRepository;
 import io.nncdevel.utcp.spi.ToolPostProcessor;
 import io.nncdevel.utcp.spi.ToolSearchStrategy;
+import io.nncdevel.utcp.spi.ManualNames;
 import io.nncdevel.utcp.spi.VariableSubstitutor;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -29,6 +31,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -52,15 +55,19 @@ import org.slf4j.LoggerFactory;
  * {@code null} or empty, only the manual's own protocol. Other tools are dropped with a warning at registration and
  * rejected with {@link IllegalArgumentException} when called.</li>
  * <li>Protocols registered as shared instances are used as they are; protocols registered as factories are created on
- * first use for this client and closed by {@link #close()}.</li>
- * <li>An exception thrown by a protocol while fetching a manual is reported as a failed result, as the protocol
- * contract asks protocols to do themselves.</li>
+ * first use for this client and closed by {@link #close()}. After {@link #close()}, registering manuals, calling tools,
+ * and anything else that needs a protocol created from a factory throw {@link IllegalStateException} instead of
+ * creating protocols that nothing would close.</li>
+ * <li>A {@link UtcpException} or {@link UncheckedIOException} thrown by a protocol while fetching a manual is logged and
+ * reported as a failed result, as the protocol contract asks protocols to do themselves. Other runtime exceptions are
+ * programming errors and propagate.</li>
  * </ul>
  */
 public final class UtcpClientImpl implements UtcpClient {
 
     private static final Logger LOG = LoggerFactory.getLogger(UtcpClientImpl.class);
     private static final char TOOL_NAME_SEPARATOR = '.';
+    private static final String ARRAY_SUFFIX = "[]";
 
     private final Path rootDir;
     private final UtcpClientConfig config;
@@ -77,6 +84,9 @@ public final class UtcpClientImpl implements UtcpClient {
     @SharedMutableState(reason = "Names of manuals being registered by this client, a concurrent set so that concurrent "
             + "registrations of the same name are rejected.")
     private final Set<String> manualsInRegistration = ConcurrentHashMap.newKeySet();
+    @SharedMutableState(reason = "Set once by close(); protocol creation checks it so that a tool call racing with "
+            + "close() cannot leave an unclosed protocol behind.")
+    private final AtomicBoolean closed = new AtomicBoolean();
 
     private UtcpClientImpl(Path rootDir, UtcpClientConfig config, UtcpRegistry registry,
             VariableSubstitutor substitutor) {
@@ -176,42 +186,17 @@ public final class UtcpClientImpl implements UtcpClient {
     }
 
     private static RuntimeException addFailure(@Nullable RuntimeException first, Throwable next) {
-        RuntimeException asRuntime = new UtcpException("Manual registration failed", next);
+        RuntimeException asRuntime;
         if (next instanceof RuntimeException e) {
             asRuntime = e;
+        } else {
+            asRuntime = new UtcpException("Manual registration failed", next);
         }
         if (first == null) {
             return asRuntime;
         }
         first.addSuppressed(asRuntime);
         return first;
-    }
-
-    /**
-     * Normalizes a manual name by replacing every character that is not a Unicode letter, number or underscore with
-     * {@code _}. Other implementations use the same rule, so they derive the same variable namespace from a name.
-     *
-     * @param name the name
-     * @return the normalized name
-     */
-    static String normalizeManualName(String name) {
-        StringBuilder normalized = new StringBuilder(name.length());
-        name.codePoints().forEach(c -> normalized.appendCodePoint(nameCodePoint(c)));
-        return normalized.toString();
-    }
-
-    /** Keeps letters, numbers, and the underscore; any other code point becomes an underscore. */
-    private static int nameCodePoint(int c) {
-        if (Character.isLetter(c) || isNumber(c) || c == '_') {
-            return c;
-        }
-        return '_';
-    }
-
-    private static boolean isNumber(int c) {
-        int type = Character.getType(c);
-        return type == Character.DECIMAL_DIGIT_NUMBER || type == Character.LETTER_NUMBER
-                || type == Character.OTHER_NUMBER;
     }
 
     @Override
@@ -226,7 +211,8 @@ public final class UtcpClientImpl implements UtcpClient {
 
     @Override
     public RegisterManualResult registerManual(CallTemplate manualCallTemplate) {
-        String manualName = normalizeManualName(manualCallTemplate.name());
+        requireOpen();
+        String manualName = ManualNames.normalize(manualCallTemplate.name());
         if (!manualsInRegistration.add(manualName)) {
             throw new IllegalArgumentException("Manual '" + manualName + "' is already being registered");
         }
@@ -267,33 +253,45 @@ public final class UtcpClientImpl implements UtcpClient {
         return tools;
     }
 
+    /**
+     * Asks the protocol for the manual. Only the failures a protocol meets while fetching (transport, format, security)
+     * become a failed result; any other exception is a bug in the protocol and propagates rather than being reported
+     * as if the server had failed.
+     */
     private RegisterManualResult fetchManual(CommunicationProtocol protocol, CallTemplate template) {
         try {
             return protocol.registerManual(this, template);
-        } catch (RuntimeException e) {
+        } catch (UtcpException | UncheckedIOException e) {
             LOG.warn("Protocol '{}' failed to fetch manual '{}'", template.callTemplateType(), template.name(), e);
             return RegisterManualResult.failure(template, List.of(String.valueOf(e)));
         }
     }
 
     /**
-     * Registers the manuals concurrently. An exception from one registration is reported as a failed result for that
-     * manual so that the results of the others are not lost.
+     * Registers the manuals concurrently. An exception from one registration is logged and reported as a failed result
+     * for that manual so that the results of the others are not lost.
+     *
+     * @throws IllegalStateException if the client is closed
      */
     @Override
     public List<RegisterManualResult> registerManuals(List<? extends CallTemplate> manualCallTemplates) {
+        requireOpen();
         List<Outcome> outcomes = registerConcurrently(manualCallTemplates);
         List<RegisterManualResult> results = new ArrayList<>(outcomes.size());
         for (int i = 0; i < outcomes.size(); i++) {
-            Outcome outcome = outcomes.get(i);
-            RegisterManualResult result = outcome.result();
-            if (result == null) {
-                result = RegisterManualResult.failure(manualCallTemplates.get(i), List.of(String.valueOf(outcome
-                        .failure())));
-            }
-            results.add(result);
+            results.add(resultOf(outcomes.get(i), manualCallTemplates.get(i)));
         }
         return results;
+    }
+
+    private static RegisterManualResult resultOf(Outcome outcome, CallTemplate template) {
+        RegisterManualResult result = outcome.result();
+        if (result != null) {
+            return result;
+        }
+        Throwable failure = outcome.failure();
+        LOG.warn("Manual '{}' could not be registered", template.name(), failure);
+        return RegisterManualResult.failure(template, List.of(String.valueOf(failure)));
     }
 
     private List<Outcome> registerConcurrently(List<? extends CallTemplate> templates) {
@@ -324,7 +322,7 @@ public final class UtcpClientImpl implements UtcpClient {
 
     @Override
     public boolean deregisterManual(String manualName) {
-        String normalized = normalizeManualName(manualName);
+        String normalized = ManualNames.normalize(manualName);
         Optional<CallTemplate> template = repository.getManualCallTemplate(normalized);
         if (template.isEmpty()) {
             return false;
@@ -336,6 +334,7 @@ public final class UtcpClientImpl implements UtcpClient {
 
     @Override
     public @Nullable Object callTool(String toolName, Map<String, ?> toolArgs) {
+        requireOpen();
         PreparedCall call = prepare(toolName);
         Object result = call.protocol().callTool(this, toolName, toolArgs, call.toolCallTemplate());
         return postProcess(call, result);
@@ -343,6 +342,7 @@ public final class UtcpClientImpl implements UtcpClient {
 
     @Override
     public ToolStream callToolStreaming(String toolName, Map<String, ?> toolArgs) {
+        requireOpen();
         PreparedCall call = prepare(toolName);
         ToolStream stream = call.protocol().callToolStreaming(this, toolName, toolArgs, call.toolCallTemplate());
         if (postProcessors.isEmpty()) {
@@ -389,7 +389,7 @@ public final class UtcpClientImpl implements UtcpClient {
      */
     @Override
     public List<String> getRequiredVariablesForManualAndTools(CallTemplate manualCallTemplate) {
-        String manualName = normalizeManualName(manualCallTemplate.name());
+        String manualName = ManualNames.normalize(manualCallTemplate.name());
         Map<String, Object> map = new LinkedHashMap<>(registry.callTemplateToMap(manualCallTemplate));
         map.put("name", manualName);
         List<String> manualVariables = requiredVariables(map, manualName);
@@ -417,12 +417,18 @@ public final class UtcpClientImpl implements UtcpClient {
 
     /**
      * Closes the protocols this client created from factories. Shared protocol instances are not closed, because other
-     * clients use them. Every protocol is asked to close even when an earlier one fails.
+     * clients use them. Every protocol is asked to close even when an earlier one fails. Closing again does nothing.
      */
     @Override
     public void close() {
-        List<CommunicationProtocol> protocols = new ArrayList<>(ownedProtocols.values());
-        ownedProtocols.clear();
+        closed.set(true);
+        List<CommunicationProtocol> protocols = new ArrayList<>();
+        for (String type : List.copyOf(ownedProtocols.keySet())) {
+            CommunicationProtocol protocol = ownedProtocols.remove(type);
+            if (protocol != null) {
+                protocols.add(protocol);
+            }
+        }
         List<RuntimeException> failures = new ArrayList<>();
         for (CommunicationProtocol protocol : protocols) {
             try {
@@ -444,13 +450,11 @@ public final class UtcpClientImpl implements UtcpClient {
     /** Substitutes variables in a call template, leaving the literal fields its type declares untouched. */
     private CallTemplate substituteCallTemplate(Map<String, Object> map, String manualName) {
         List<String> literalPaths = literalFieldPaths(map);
-        Object substituted = substitutor.substitute(LiteralFields.remove(map, literalPaths), config, manualName);
+        Object substituted = substitutor.substitute(removeLiteralFields(map, literalPaths), config, manualName);
         if (!(substituted instanceof Map<?, ?> substitutedMap)) {
             throw new IllegalStateException("The variable substitutor returned " + substituted + " for a map");
         }
-        Map<String, Object> copy = new LinkedHashMap<>();
-        substitutedMap.forEach((k, v) -> copy.put(String.valueOf(k), v));
-        return registry.callTemplateFromMap(LiteralFields.restore(copy, map, literalPaths));
+        return registry.callTemplateFromMap(restoreLiteralFields(stringKeyedCopy(substitutedMap), map, literalPaths));
     }
 
     /** Returns the variables needed by the tools whose protocol the manual allows. */
@@ -466,7 +470,7 @@ public final class UtcpClientImpl implements UtcpClient {
 
     /** Lists the variables of a call template, without the literal fields its type declares. */
     private List<String> requiredVariables(Map<String, Object> map, String manualName) {
-        return substitutor.findRequiredVariables(LiteralFields.remove(map, literalFieldPaths(map)), manualName);
+        return substitutor.findRequiredVariables(removeLiteralFields(map, literalFieldPaths(map)), manualName);
     }
 
     private List<String> literalFieldPaths(Map<String, Object> callTemplateMap) {
@@ -484,7 +488,44 @@ public final class UtcpClientImpl implements UtcpClient {
         Supplier<? extends CommunicationProtocol> factory = registry.communicationProtocolFactory(type).orElseThrow(
                 () -> new IllegalArgumentException("No communication protocol is registered for '" + type
                         + "'; registered: " + registry.communicationProtocolTypes()));
-        return ownedProtocols.computeIfAbsent(type, t -> factory.get());
+        return ownedProtocol(type, factory);
+    }
+
+    /**
+     * Returns the protocol this client created from a factory, creating it on first use.
+     *
+     * <p>
+     * The factory runs outside the map: {@code computeIfAbsent} would run it under a bin lock of the map, and a factory
+     * that blocks (opening a connection, starting a process) would pin the virtual thread to its carrier. When two
+     * threads create the protocol at once, the one that loses the race closes its instance.
+     */
+    private CommunicationProtocol ownedProtocol(String type, Supplier<? extends CommunicationProtocol> factory) {
+        CommunicationProtocol existing = ownedProtocols.get(type);
+        if (existing != null) {
+            return existing;
+        }
+        requireOpen();
+        CommunicationProtocol created = factory.get();
+        CommunicationProtocol winner = ownedProtocols.putIfAbsent(type, created);
+        if (winner != null) {
+            created.close();
+            return winner;
+        }
+        if (closed.get() && ownedProtocols.remove(type, created)) {
+            created.close();
+            throw closedException();
+        }
+        return created;
+    }
+
+    private void requireOpen() {
+        if (closed.get()) {
+            throw closedException();
+        }
+    }
+
+    private static IllegalStateException closedException() {
+        return new IllegalStateException("The UTCP client is closed");
     }
 
     private static boolean isAllowed(CallTemplate manualCallTemplate, String toolType) {
@@ -509,6 +550,130 @@ public final class UtcpClientImpl implements UtcpClient {
             return toolName;
         }
         return toolName.substring(0, separator);
+    }
+
+    /**
+     * Returns a copy of a call template object without the literal fields at the given paths, so that the substitutor
+     * never sees them. Removing the fields, rather than asking the substitutor to skip them, keeps the
+     * {@link VariableSubstitutor} interface unchanged for existing implementations. Objects and arrays on the paths are
+     * copied; everything else is shared.
+     */
+    private static Map<String, Object> removeLiteralFields(Map<String, ?> map, List<String> paths) {
+        Map<String, Object> result = stringKeyedCopy(map);
+        for (String path : paths) {
+            result = asMap(removeAt(result, pathSegments(path), 0));
+        }
+        return result;
+    }
+
+    /**
+     * Returns a copy of {@code target} with the literal fields at the given paths taken from {@code original}. The
+     * target must have the shape of {@code removeLiteralFields(original, paths)}: the same arrays with the same lengths
+     * on every path.
+     *
+     * @throws IllegalStateException if an array on a path changed its length
+     */
+    private static Map<String, Object> restoreLiteralFields(Map<String, ?> target, Map<String, ?> original,
+            List<String> paths) {
+        Map<String, Object> result = stringKeyedCopy(target);
+        for (String path : paths) {
+            result = asMap(restoreAt(result, original, pathSegments(path), 0));
+        }
+        return result;
+    }
+
+    /** Splits a literal field path at every dot, keeping empty segments. */
+    private static String[] pathSegments(String path) {
+        List<String> segments = new ArrayList<>();
+        int start = 0;
+        int dot = path.indexOf('.');
+        while (dot >= 0) {
+            segments.add(path.substring(start, dot));
+            start = dot + 1;
+            dot = path.indexOf('.', start);
+        }
+        segments.add(path.substring(start));
+        return segments.toArray(String[]::new);
+    }
+
+    private static @Nullable Object removeAt(@Nullable Object node, String[] segments, int index) {
+        if (!(node instanceof Map<?, ?> map)) {
+            return node;
+        }
+        Map<String, Object> copy = stringKeyedCopy(map);
+        String key = key(segments[index]);
+        if (index == segments.length - 1) {
+            copy.remove(key);
+            return copy;
+        }
+        Object child = copy.get(key);
+        if (isArray(segments[index]) && child instanceof List<?> list) {
+            List<@Nullable Object> elements = new ArrayList<>(list.size());
+            list.forEach(element -> elements.add(removeAt(element, segments, index + 1)));
+            copy.put(key, elements);
+        } else if (!isArray(segments[index]) && child != null) {
+            copy.put(key, removeAt(child, segments, index + 1));
+        }
+        return copy;
+    }
+
+    private static @Nullable Object restoreAt(@Nullable Object target, @Nullable Object original, String[] segments,
+            int index) {
+        if (!(target instanceof Map<?, ?> targetMap) || !(original instanceof Map<?, ?> originalMap)) {
+            return target;
+        }
+        Map<String, Object> copy = stringKeyedCopy(targetMap);
+        String key = key(segments[index]);
+        if (index == segments.length - 1) {
+            if (originalMap.containsKey(key)) {
+                copy.put(key, originalMap.get(key));
+            }
+            return copy;
+        }
+        Object child = copy.get(key);
+        Object originalChild = originalMap.get(key);
+        if (isArray(segments[index]) && child instanceof List<?> list && originalChild instanceof List<?> originals) {
+            copy.put(key, restoreElements(key, list, originals, segments, index + 1));
+        } else if (!isArray(segments[index]) && child != null) {
+            copy.put(key, restoreAt(child, originalChild, segments, index + 1));
+        }
+        return copy;
+    }
+
+    private static List<@Nullable Object> restoreElements(String key, List<?> list, List<?> originals,
+            String[] segments, int index) {
+        if (list.size() != originals.size()) {
+            throw new IllegalStateException("The array '" + key + "' changed its length during substitution");
+        }
+        List<@Nullable Object> elements = new ArrayList<>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            elements.add(restoreAt(list.get(i), originals.get(i), segments, index));
+        }
+        return elements;
+    }
+
+    private static boolean isArray(String segment) {
+        return segment.endsWith(ARRAY_SUFFIX);
+    }
+
+    private static String key(String segment) {
+        if (isArray(segment)) {
+            return segment.substring(0, segment.length() - ARRAY_SUFFIX.length());
+        }
+        return segment;
+    }
+
+    private static Map<String, Object> stringKeyedCopy(Map<?, ?> map) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        map.forEach((k, v) -> copy.put(String.valueOf(k), v));
+        return copy;
+    }
+
+    private static Map<String, Object> asMap(@Nullable Object value) {
+        if (value instanceof Map<?, ?> map) {
+            return stringKeyedCopy(map);
+        }
+        throw new IllegalStateException("Expected an object but got " + value);
     }
 
     /**

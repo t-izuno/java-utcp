@@ -83,7 +83,7 @@ public final class DefaultVariableSubstitutor implements VariableSubstitutor {
         }
         StringBuilder out = new StringBuilder();
         int copied = 0;
-        for (VariableReferences.Reference reference : VariableReferences.find(text)) {
+        for (Reference reference : findReferences(text)) {
             out.append(text, copied, reference.start()).append(resolve(qualify(reference.name(), namespace), config));
             copied = reference.end();
         }
@@ -92,7 +92,7 @@ public final class DefaultVariableSubstitutor implements VariableSubstitutor {
 
     private void collect(@Nullable Object value, @Nullable String namespace, Set<String> found) {
         if (value instanceof String s && !isSchemaReference(s)) {
-            VariableReferences.find(s).forEach(reference -> found.add(qualify(reference.name(), namespace)));
+            findReferences(s).forEach(reference -> found.add(qualify(reference.name(), namespace)));
         } else if (value instanceof Map<?, ?> map) {
             map.values().forEach(v -> collect(v, namespace, found));
         } else if (value instanceof List<?> list) {
@@ -129,7 +129,7 @@ public final class DefaultVariableSubstitutor implements VariableSubstitutor {
         int index = text.indexOf(REF_KEYWORD);
         while (index >= 0) {
             int end = index + REF_KEYWORD.length();
-            if (end == text.length() || !VariableReferences.isNameCharacter(text.charAt(end))) {
+            if (end == text.length() || !isNameCharacter(text.charAt(end))) {
                 return true;
             }
             index = text.indexOf(REF_KEYWORD, index + 1);
@@ -142,5 +142,70 @@ public final class DefaultVariableSubstitutor implements VariableSubstitutor {
             return name;
         }
         return namespace.replace("_", "__") + "_" + name;
+    }
+
+    /**
+     * Lists the {@code ${NAME}} and {@code $NAME} references of a string from left to right. A {@code $} that starts no
+     * reference, including an unterminated {@code ${NAME}}, is ordinary text, and the search goes on at the next
+     * character. References do not overlap: the search resumes after the end of each one.
+     */
+    private static List<Reference> findReferences(String text) {
+        List<Reference> references = new ArrayList<>();
+        int dollar = text.indexOf('$');
+        while (dollar >= 0) {
+            Reference reference = referenceAt(text, dollar);
+            int next = dollar + 1;
+            if (reference != null) {
+                references.add(reference);
+                next = reference.end();
+            }
+            dollar = text.indexOf('$', next);
+        }
+        return references;
+    }
+
+    /** Returns the reference that starts with the {@code $} at {@code dollar}, or {@code null} when none does. */
+    private static @Nullable Reference referenceAt(String text, int dollar) {
+        int nameStart = dollar + 1;
+        if (nameStart < text.length() && text.charAt(nameStart) == '{') {
+            return bracedReferenceAt(text, dollar);
+        }
+        int nameEnd = nameEnd(text, nameStart);
+        if (nameEnd == nameStart) {
+            return null;
+        }
+        return new Reference(dollar, nameEnd, text.substring(nameStart, nameEnd));
+    }
+
+    private static @Nullable Reference bracedReferenceAt(String text, int dollar) {
+        int nameStart = dollar + 2;
+        int nameEnd = nameEnd(text, nameStart);
+        if (nameEnd == nameStart || nameEnd == text.length() || text.charAt(nameEnd) != '}') {
+            return null;
+        }
+        return new Reference(dollar, nameEnd + 1, text.substring(nameStart, nameEnd));
+    }
+
+    private static int nameEnd(String text, int start) {
+        int end = start;
+        while (end < text.length() && isNameCharacter(text.charAt(end))) {
+            end++;
+        }
+        return end;
+    }
+
+    /** Tests if a character may appear in a variable name: ASCII letters, ASCII digits, and the underscore. */
+    private static boolean isNameCharacter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    }
+
+    /**
+     * One reference.
+     *
+     * @param start the index of its {@code $}
+     * @param end the index after its last character
+     * @param name the variable name
+     */
+    private record Reference(int start, int end, String name) {
     }
 }

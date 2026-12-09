@@ -2,12 +2,10 @@ package io.nncdevel.utcp.http;
 
 import io.nncdevel.utcp.client.ToolStream;
 import io.nncdevel.utcp.exception.UtcpException;
-import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import io.nncdevel.utcp.json.JsonCodec;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.NoSuchElementException;
-import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -38,6 +36,8 @@ final class SseEventStream implements ToolStream {
 
     private final boolean reconnect;
 
+    private final Sleeper sleeper;
+
     private SseEventReader reader;
 
     private long retryDelayMs;
@@ -58,17 +58,19 @@ final class SseEventStream implements ToolStream {
      * @param eventType the only event type delivered, or {@code null} for all
      * @param reconnect whether a dropped stream is reopened
      * @param retryDelayMs the initial reconnection time in milliseconds
+     * @param sleeper waits before a reconnect
      * @throws IOException if the connection cannot be opened
      * @throws InterruptedException if the thread is interrupted
      * @throws UtcpException if the server refuses the request or does not send an event stream
      */
     SseEventStream(Connector connector, JsonCodec codec, @Nullable String eventType, boolean reconnect,
-            long retryDelayMs) throws IOException, InterruptedException {
-        this.connector = Objects.requireNonNull(connector, "connector");
-        this.codec = Objects.requireNonNull(codec, "codec");
+            long retryDelayMs, Sleeper sleeper) throws IOException, InterruptedException {
+        this.connector = connector;
+        this.codec = codec;
         this.eventType = eventType;
         this.reconnect = reconnect;
         this.retryDelayMs = retryDelayMs;
+        this.sleeper = sleeper;
         this.reader = new SseEventReader(connector.connect(null), null);
     }
 
@@ -95,7 +97,7 @@ final class SseEventStream implements ToolStream {
     public void close() {
         if (!finished) {
             finished = true;
-            closeQuietly(reader);
+            HttpResponses.closeQuietly(reader);
         }
     }
 
@@ -109,6 +111,10 @@ final class SseEventStream implements ToolStream {
             }
             reconnectAfter(e);
             return;
+        } catch (UtcpException e) {
+            // A malformed stream is not retried; release the connection before reporting it.
+            close();
+            throw e;
         }
         Long serverRetry = reader.retry();
         if (serverRetry != null) {
@@ -119,27 +125,28 @@ final class SseEventStream implements ToolStream {
             return;
         }
         if (eventType == null || eventType.equals(event.type())) {
-            pendingValue = parse(event.data());
+            pendingValue = HttpResponses.parseJsonOrText(codec, event.data());
             pending = true;
         }
     }
 
     private void reconnectAfter(IOException cause) {
         String lastEventId = reader.lastEventId();
-        closeQuietly(reader);
+        HttpResponses.closeQuietly(reader);
         if (!reconnect) {
             finished = true;
             throw new UtcpException("SSE connection lost: " + cause.getMessage(), cause);
         }
+        IOException lastFailure = cause;
         while (true) {
             reconnectAttempts++;
             if (reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
                 finished = true;
                 throw new UtcpException("SSE connection lost and " + MAX_RECONNECT_ATTEMPTS
-                        + " reconnects failed: " + cause.getMessage(), cause);
+                        + " reconnects failed: " + lastFailure.getMessage(), lastFailure);
             }
             try {
-                Thread.sleep(Math.min(retryDelayMs, MAX_RECONNECT_DELAY_MS));
+                sleeper.sleep(Math.min(retryDelayMs, MAX_RECONNECT_DELAY_MS));
                 reader = new SseEventReader(connector.connect(lastEventId), lastEventId);
                 return;
             } catch (InterruptedException e) {
@@ -148,26 +155,10 @@ final class SseEventStream implements ToolStream {
                 throw new UtcpException("SSE reconnect was interrupted", e);
             } catch (IOException e) {
                 // A failed reconnect counts as one attempt and is retried; the latest I/O error is reported.
-                cause = e;
+                lastFailure = e;
             } catch (HandshakeStatusException e) {
                 // A failed reconnect handshake counts as one attempt and is retried.
             }
-        }
-    }
-
-    private @Nullable Object parse(String data) {
-        try {
-            return codec.parseJson(data);
-        } catch (UtcpSerializerValidationException e) {
-            return data;
-        }
-    }
-
-    private static void closeQuietly(SseEventReader toClose) {
-        try {
-            toClose.close();
-        } catch (IOException e) {
-            // Closing aborts the connection; there is nothing left to report to the caller.
         }
     }
 
@@ -186,6 +177,19 @@ final class SseEventStream implements ToolStream {
          * @throws UtcpException if the server does not send an event stream or the request crosses the trust boundary
          */
         InputStream connect(@Nullable String lastEventId) throws IOException, InterruptedException;
+    }
+
+    /** Waits before a reconnect; the protocol passes {@link Thread#sleep(long)}. */
+    @FunctionalInterface
+    interface Sleeper {
+
+        /**
+         * Waits.
+         *
+         * @param millis how long to wait, in milliseconds
+         * @throws InterruptedException if the thread is interrupted
+         */
+        void sleep(long millis) throws InterruptedException;
     }
 
     /** Thrown by a {@link Connector} for an error status, which a reconnect may retry. */

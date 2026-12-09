@@ -2,6 +2,7 @@ package io.nncdevel.utcp.cli;
 
 import io.nncdevel.utcp.exception.UtcpException;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -10,6 +11,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.Nullable;
@@ -21,14 +24,20 @@ import org.jspecify.annotations.Nullable;
  * Standard output and standard error are read concurrently on virtual threads, so that a full pipe never blocks the
  * program. Standard input is closed at once, so that a program reading it sees the end of input instead of waiting. On
  * timeout or excess output the program and all its descendants are killed. An output file the program writes to is
- * checked against the size limit while it runs.
+ * checked against the size limit while it runs and once more after it ends.
+ *
+ * <p>
+ * A background process that outlives the program and keeps its output open is killed when the output stays open longer
+ * than a grace period. Once the program has exited, the operating system no longer lists such a process as its
+ * descendant, so the runner records the descendants each time it polls the running program; a process started less than
+ * one poll interval before the program exits, or one that detached into a new session, is not found.
  */
 final class ProcessRunner {
 
     /** How long to wait for the output readers after the process ended or was killed. */
     private static final Duration READER_GRACE = Duration.ofSeconds(5);
 
-    /** How often the size of an output file is checked while the process runs. */
+    /** How often the process is polled for its descendants and the size of its output file. */
     private static final Duration POLL_INTERVAL = Duration.ofMillis(50);
 
     private final Duration timeout;
@@ -53,7 +62,8 @@ final class ProcessRunner {
      * @param workingDir the working directory, or {@code null} for the working directory of this JVM
      * @param outputFile a file the program writes output to, held to the same size limit, or {@code null}
      * @return the exit code and the decoded output
-     * @throws UtcpException if the program cannot start, exceeds the time limit, or writes too much output
+     * @throws UtcpException if the working directory is not a directory, the program cannot start, exceeds the time
+     *     limit, writes too much output, or leaves a background process that keeps its output open
      */
     Result run(List<String> commandLine, Map<String, String> environment, @Nullable String workingDir,
             @Nullable Path outputFile) {
@@ -61,7 +71,7 @@ final class ProcessRunner {
         builder.environment().clear();
         builder.environment().putAll(environment);
         if (workingDir != null) {
-            builder.directory(new java.io.File(workingDir));
+            builder.directory(existingDirectory(workingDir));
         }
         Process process;
         try {
@@ -69,24 +79,22 @@ final class ProcessRunner {
         } catch (IOException e) {
             throw new UtcpException("Cannot start '" + commandLine.get(0) + "': " + e.getMessage(), e);
         }
+        ProcessTree tree = new ProcessTree(process);
         AtomicBoolean overflow = new AtomicBoolean();
-        Reader stdout = new Reader(process.getInputStream(), process, overflow);
-        Reader stderr = new Reader(process.getErrorStream(), process, overflow);
+        BoundedStreamCollector stdout = new BoundedStreamCollector(process.getInputStream(), tree, overflow);
+        BoundedStreamCollector stderr = new BoundedStreamCollector(process.getErrorStream(), tree, overflow);
         Thread stdoutThread = Thread.ofVirtual().name("utcp-cli-stdout").start(stdout);
         Thread stderrThread = Thread.ofVirtual().name("utcp-cli-stderr").start(stderr);
         try {
             process.getOutputStream().close();
-            waitFor(process, outputFile, overflow);
-            if (!stdoutThread.join(READER_GRACE) || !stderrThread.join(READER_GRACE)) {
-                throw new UtcpException("The command exited, but its output stays open; a background process it"
-                        + " started may still hold it");
-            }
+            waitFor(tree, outputFile, overflow);
+            awaitCollectors(tree, stdoutThread, stderrThread);
         } catch (InterruptedException e) {
-            kill(process);
+            tree.kill();
             Thread.currentThread().interrupt();
             throw new UtcpException("Interrupted while waiting for the command", e);
         } catch (IOException e) {
-            kill(process);
+            tree.kill();
             throw new UtcpException("Cannot close the standard input of the command", e);
         }
         if (overflow.get()) {
@@ -98,26 +106,61 @@ final class ProcessRunner {
         return new Result(process.exitValue(), stdout.text(), stderr.text());
     }
 
-    /** Waits for the process to end, killing it on timeout or when the output file grows beyond the limit. */
-    private void waitFor(Process process, @Nullable Path outputFile, AtomicBoolean overflow)
+    /**
+     * Checks the working directory before the start, because a missing directory makes the start fail with a message
+     * that names only the program.
+     */
+    private static File existingDirectory(String workingDir) {
+        Path directory = Path.of(workingDir);
+        if (!Files.isDirectory(directory)) {
+            throw new UtcpException("The working directory '" + workingDir + "' does not exist or is not a directory");
+        }
+        return directory.toFile();
+    }
+
+    /**
+     * Waits for the process to end, killing it on timeout or when the output file grows beyond the limit, and records
+     * its descendants on each poll.
+     */
+    private void waitFor(ProcessTree tree, @Nullable Path outputFile, AtomicBoolean overflow)
             throws InterruptedException {
+        Process process = tree.process();
         long deadline = System.nanoTime() + timeout.toNanos();
         while (true) {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) {
-                kill(process);
+                tree.kill();
                 throw new UtcpException("Command timed out after " + timeout.toMillis() + " ms");
             }
-            if (process.waitFor(Math.min(remaining, POLL_INTERVAL.toNanos()), TimeUnit.NANOSECONDS)) {
-                return;
-            }
-            if (outputFile != null && fileSize(outputFile) > maxOutputBytes) {
+            tree.recordDescendants();
+            boolean exited = process.waitFor(Math.min(remaining, POLL_INTERVAL.toNanos()), TimeUnit.NANOSECONDS);
+            boolean fileTooLarge = outputFile != null && fileSize(outputFile) > maxOutputBytes;
+            if (fileTooLarge) {
                 overflow.set(true);
-                kill(process);
+                tree.kill();
                 process.waitFor();
                 return;
             }
+            if (exited) {
+                return;
+            }
         }
+    }
+
+    /**
+     * Waits for both output streams to reach their end. A background process that inherited them keeps them open after
+     * the program exits; it is killed, so that its streams close.
+     */
+    private static void awaitCollectors(ProcessTree tree, Thread stdoutThread, Thread stderrThread)
+            throws InterruptedException {
+        if (stdoutThread.join(READER_GRACE) && stderrThread.join(READER_GRACE)) {
+            return;
+        }
+        tree.kill();
+        stdoutThread.interrupt();
+        stderrThread.interrupt();
+        throw new UtcpException("The command exited, but a background process it started kept its output open for "
+                + READER_GRACE.toSeconds() + " s; the processes it started were killed");
     }
 
     private static long fileSize(Path file) {
@@ -126,11 +169,6 @@ final class ProcessRunner {
         } catch (IOException e) {
             throw new UtcpException("Cannot read the size of " + file, e);
         }
-    }
-
-    private static void kill(Process process) {
-        process.descendants().forEach(ProcessHandle::destroyForcibly);
-        process.destroyForcibly();
     }
 
     /**
@@ -143,19 +181,43 @@ final class ProcessRunner {
     record Result(int exitCode, String stdout, String stderr) {
     }
 
-    /** Reads one stream into memory up to the limit, and kills the process when the limit is exceeded. */
-    private final class Reader implements Runnable {
+    /** A running process and the descendants seen while it ran, which are killed together. */
+    private static final class ProcessTree {
+        private final Process process;
+        private final Set<ProcessHandle> descendants = ConcurrentHashMap.newKeySet();
+
+        ProcessTree(Process process) {
+            this.process = process;
+        }
+
+        Process process() {
+            return process;
+        }
+
+        void recordDescendants() {
+            process.descendants().forEach(descendants::add);
+        }
+
+        void kill() {
+            recordDescendants();
+            descendants.forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+        }
+    }
+
+    /** Collects one stream into memory up to the limit, and kills the process tree when the limit is exceeded. */
+    private final class BoundedStreamCollector implements Runnable {
         private static final int BUFFER_SIZE = 8192;
 
         private final InputStream in;
-        private final Process process;
+        private final ProcessTree tree;
         private final AtomicBoolean overflow;
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         private volatile boolean failed;
 
-        Reader(InputStream in, Process process, AtomicBoolean overflow) {
+        BoundedStreamCollector(InputStream in, ProcessTree tree, AtomicBoolean overflow) {
             this.in = in;
-            this.process = process;
+            this.tree = tree;
             this.overflow = overflow;
         }
 
@@ -169,14 +231,14 @@ final class ProcessRunner {
             }
         }
 
-        /** Reads the stream to its end, or kills the process when the output exceeds the limit. */
+        /** Reads the stream to its end, or kills the process tree when the output exceeds the limit. */
         private void drain() throws IOException {
             byte[] chunk = new byte[BUFFER_SIZE];
             int read;
             while ((read = in.read(chunk)) >= 0) {
                 if (buffer.size() + read > maxOutputBytes) {
                     overflow.set(true);
-                    kill(process);
+                    tree.kill();
                     return;
                 }
                 buffer.write(chunk, 0, read);

@@ -1,28 +1,15 @@
 package io.nncdevel.utcp.openapi;
 
-import java.util.ArrayList;
-import java.util.List;
-
 /**
- * Scans text character by character. The project does not use regular expressions in main code, because tests and
- * coverage cannot show that an expression is right; each rule here is plain code whose branches tests reach.
+ * Character rules used by more than one class of this package. The project does not use regular expressions in main
+ * code, because tests and coverage cannot show that an expression is right; each rule here is plain code whose branches
+ * tests reach. A rule with a single caller lives in that caller.
  */
 final class TextUtils {
-
-    /** The most digits an array index may have, so that it always fits an {@code int}. */
-    static final int MAX_INDEX_DIGITS = 9;
 
     private static final int ZERO_WIDTH_NON_JOINER = 0x200C;
 
     private static final int ZERO_WIDTH_JOINER = 0x200D;
-
-    private static final int NEXT_LINE = 0x85;
-
-    private static final int LINE_SEPARATOR = 0x2028;
-
-    private static final int PARAGRAPH_SEPARATOR = 0x2029;
-
-    private static final int STATUS_CODE_LENGTH = 3;
 
     private TextUtils() {
         throw new AssertionError("No instances");
@@ -93,149 +80,32 @@ final class TextUtils {
     }
 
     /**
-     * Removes leading and trailing {@code _}.
-     *
-     * @param text the text
-     * @return the text without {@code _} at either end
-     */
-    static String trimUnderscores(String text) {
-        int start = 0;
-        int end = text.length();
-        while (start < end && text.charAt(start) == '_') {
-            start++;
-        }
-        while (end > start && text.charAt(end - 1) == '_') {
-            end--;
-        }
-        return text.substring(start, end);
-    }
-
-    /**
-     * Tells whether a text is an explicit success status code: {@code 2} followed by two ASCII digits.
-     *
-     * @param text the text
-     * @return {@code true} for {@code 200} to {@code 299}
-     */
-    static boolean isSuccessStatusCode(String text) {
-        return text.length() == STATUS_CODE_LENGTH && text.charAt(0) == '2' && isAsciiDigit(text.charAt(1))
-                && isAsciiDigit(text.charAt(2));
-    }
-
-    /**
-     * Tells whether a JSON Pointer token is an array index that fits an {@code int}: {@code 0}, or up to
-     * {@value #MAX_INDEX_DIGITS} ASCII digits without a leading zero.
-     *
-     * @param token the token
-     * @return {@code true} for an index
-     */
-    static boolean isArrayIndex(String token) {
-        if (token.isEmpty() || token.length() > MAX_INDEX_DIGITS) {
-            return false;
-        }
-        if (token.charAt(0) == '0') {
-            return token.length() == 1;
-        }
-        return isAsciiDigits(token, 0);
-    }
-
-    /**
-     * Tells whether a text starts with a URI scheme and a colon: an ASCII letter, then ASCII letters, digits,
-     * {@code +}, {@code .}, or {@code -}, then {@code :}. The text after the colon must hold no line terminator.
-     *
-     * @param text the text
-     * @return {@code true} when the text is an absolute URI on one line
-     */
-    static boolean hasScheme(String text) {
-        if (text.isEmpty() || !isAsciiLetter(text.charAt(0))) {
-            return false;
-        }
-        int i = 1;
-        while (i < text.length() && isSchemeCharacter(text.charAt(i))) {
-            i++;
-        }
-        if (i == text.length() || text.charAt(i) != ':') {
-            return false;
-        }
-        return hasNoLineTerminator(text, i + 1);
-    }
-
-    /**
-     * Splits a text at every separator. Empty parts are kept, including leading and trailing ones, so the result has
-     * one more element than the text has separators.
-     *
-     * @param text the text
-     * @param separator the separator
-     * @return the parts, at least one
-     */
-    static List<String> splitAll(String text, char separator) {
-        List<String> parts = new ArrayList<>();
-        int start = 0;
-        int next = text.indexOf(separator);
-        while (next >= 0) {
-            parts.add(text.substring(start, next));
-            start = next + 1;
-            next = text.indexOf(separator, start);
-        }
-        parts.add(text.substring(start));
-        return parts;
-    }
-
-    /**
-     * Returns the text before the first separator.
-     *
-     * @param text the text
-     * @param separator the separator
-     * @return the text before the separator, or the whole text when it has none
-     */
-    static String beforeFirst(String text, char separator) {
-        int index = text.indexOf(separator);
-        if (index < 0) {
-            return text;
-        }
-        return text.substring(0, index);
-    }
-
-    /**
-     * Tells whether a character ends a line: LF, CR, NEL, LINE SEPARATOR, or PARAGRAPH SEPARATOR.
+     * Tells whether a character is an ASCII letter or digit.
      *
      * @param c the character
-     * @return {@code true} for a line terminator
+     * @return {@code true} for {@code A}-{@code Z}, {@code a}-{@code z}, and {@code 0}-{@code 9}
      */
-    static boolean isLineTerminator(char c) {
-        return c == '\n' || c == '\r' || c == NEXT_LINE || c == LINE_SEPARATOR || c == PARAGRAPH_SEPARATOR;
-    }
-
-    private static boolean hasNoLineTerminator(String text, int from) {
-        for (int i = from; i < text.length(); i++) {
-            if (isLineTerminator(text.charAt(i))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean isSchemeCharacter(char c) {
-        return isAsciiAlphanumeric(c) || c == '+' || c == '.' || c == '-';
-    }
-
-    private static boolean isAsciiDigits(String text, int from) {
-        for (int i = from; i < text.length(); i++) {
-            if (!isAsciiDigit(text.charAt(i))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean isAsciiAlphanumeric(char c) {
+    static boolean isAsciiAlphanumeric(char c) {
         return isAsciiLetter(c) || isAsciiDigit(c);
     }
 
-    private static boolean isAsciiLetter(char c) {
+    /**
+     * Tells whether a character is an ASCII letter.
+     *
+     * @param c the character
+     * @return {@code true} for {@code A}-{@code Z} and {@code a}-{@code z}
+     */
+    static boolean isAsciiLetter(char c) {
         return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
     }
 
-    private static boolean isAsciiDigit(char c) {
+    /**
+     * Tells whether a character is an ASCII digit. {@link Character#isDigit(char)} also accepts other scripts' digits.
+     *
+     * @param c the character
+     * @return {@code true} for {@code 0}-{@code 9}
+     */
+    static boolean isAsciiDigit(char c) {
         return c >= '0' && c <= '9';
     }
 }

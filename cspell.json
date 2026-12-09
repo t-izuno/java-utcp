@@ -17,7 +17,8 @@
     "config/eclipse-formatter.xml",
     "cspell.json",
     "**/src/test/resources/interop/source/**",
-    "**/src/test/resources/interop/expected/**"
+    "**/src/test/resources/interop/expected/**",
+    "**/src/test/**"
   ],
   "patterns": [
     {
@@ -84,6 +85,8 @@
     "sonarsource",
     "spotbugs",
     "streamable",
+    "subshell",
+    "subshells",
     "substitutor",
     "SYSTEMDRIVE",
     "SYSTEMROOT",

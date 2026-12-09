@@ -12,11 +12,21 @@ import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.openapi.OpenApiConverter;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * The {@code file} protocol: reads a manual from the file of a {@link FileCallTemplate}, and returns a file's text when
@@ -116,8 +126,8 @@ public final class FileCommunicationProtocol implements CommunicationProtocol {
     @Override
     public Object callTool(UtcpClient caller, String toolName, Map<String, ?> toolArgs,
             CallTemplate toolCallTemplate) {
-        return RootConfinedFiles.read(caller.rootDir(), fileTemplate(toolCallTemplate).filePath(), maxFileSize)
-                .text();
+        String filePath = fileTemplate(toolCallTemplate).filePath();
+        return readText(confinedRealPath(caller.rootDir(), filePath), filePath);
     }
 
     /**
@@ -139,8 +149,9 @@ public final class FileCommunicationProtocol implements CommunicationProtocol {
     }
 
     private UtcpManual toManual(Path rootDir, FileCallTemplate template) {
-        RootConfinedFiles.Content content = RootConfinedFiles.read(rootDir, template.filePath(), maxFileSize);
-        Map<String, Object> document = parse(content);
+        Path real = confinedRealPath(rootDir, template.filePath());
+        Function<String, Map<String, Object>> parser = manualParser(real);
+        Map<String, Object> document = parser.apply(readText(real, template.filePath()));
         if (!OpenApiConverter.isOpenApiDocument(document)) {
             return registry.manualFromMap(document);
         }
@@ -150,18 +161,82 @@ public final class FileCommunicationProtocol implements CommunicationProtocol {
                 .authTools()).build().convert();
     }
 
-    private Map<String, Object> parse(RootConfinedFiles.Content content) {
+    /** Chooses the parser by the extension of the real file name, before the file is read. */
+    private Function<String, Map<String, Object>> manualParser(Path real) {
         JsonCodec codec = registry.jsonCodec();
-        String name = Objects.toString(content.path().getFileName(), "").toLowerCase(Locale.ROOT);
+        String name = Objects.toString(real.getFileName(), "").toLowerCase(Locale.ROOT);
         if (name.endsWith(".json")) {
-            return codec.parseJsonObject(content.text());
+            return codec::parseJsonObject;
         }
         if (name.endsWith(".yaml") || name.endsWith(".yml")) {
-            return codec.parseYamlObject(content.text());
+            return codec::parseYamlObject;
         }
         // The security guide asks to validate file extensions; only the formats a manual can have are read.
         throw new UtcpSerializerValidationException("The manual file must have the extension .json, .yaml or .yml: "
-                + content.path().getFileName());
+                + real.getFileName());
+    }
+
+    /**
+     * Returns the real path of a regular file inside the root directory, following the path validation rules of the
+     * security guide ({@code docs/security.md}, "Text Protocol Security"): the path is made absolute, symbolic links
+     * are resolved first, the real path must lie inside the root, and any resolution error refuses the file.
+     *
+     * @throws UtcpSecurityException if the real path is outside the real path of the root directory
+     * @throws UtcpException if the path is invalid, or the file does not exist or is not a regular file
+     */
+    private static Path confinedRealPath(Path rootDir, String filePath) {
+        Path root = realPath(rootDir, "The root directory");
+        Path requested;
+        try {
+            requested = root.resolve(filePath);
+        } catch (InvalidPathException e) {
+            throw new UtcpException("Invalid file path '" + filePath + "': " + e.getMessage(), e);
+        }
+        // toRealPath resolves '..' and every symbolic link, so the check below sees where the file really is.
+        Path real = realPath(requested, "The file '" + filePath + "'");
+        if (!real.startsWith(root)) {
+            throw new UtcpSecurityException("The file '" + filePath + "' is outside the root directory " + root);
+        }
+        // Checked before opening: opening a named pipe would block until another process writes to it.
+        if (!Files.isRegularFile(real, LinkOption.NOFOLLOW_LINKS)) {
+            throw new UtcpException("The file '" + filePath + "' is not a regular file");
+        }
+        return real;
+    }
+
+    private static Path realPath(Path path, String what) {
+        try {
+            return path.toRealPath();
+        } catch (NoSuchFileException e) {
+            throw new UtcpException(what + " does not exist", e);
+        } catch (IOException e) {
+            throw new UtcpException(what + " cannot be resolved: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Reads a file as strict UTF-8, refusing it when it is larger than the size limit.
+     *
+     * @throws UtcpException if the file is too large, is not valid UTF-8, or cannot be read
+     */
+    private String readText(Path real, String filePath) {
+        byte[] bytes;
+        // NOFOLLOW_LINKS refuses a link swapped in for the checked file after the check. Reading at most one byte past
+        // the limit bounds memory even when the file grows after its size could have been checked.
+        try (InputStream in = Files.newInputStream(real, LinkOption.NOFOLLOW_LINKS)) {
+            bytes = in.readNBytes(maxFileSize + 1);
+        } catch (IOException e) {
+            throw new UtcpException("The file '" + filePath + "' cannot be read: " + e.getMessage(), e);
+        }
+        if (bytes.length > maxFileSize) {
+            throw new UtcpException("The file '" + filePath + "' is larger than " + maxFileSize + " bytes");
+        }
+        try {
+            // A fresh decoder reports malformed input instead of replacing it, so corrupt files fail visibly.
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        } catch (CharacterCodingException e) {
+            throw new UtcpException("The file '" + filePath + "' is not valid UTF-8", e);
+        }
     }
 
     private static FileCallTemplate fileTemplate(CallTemplate callTemplate) {

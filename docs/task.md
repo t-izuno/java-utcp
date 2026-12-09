@@ -86,8 +86,8 @@ related:
 | TASK-046 | ✅ | OpenWeatherMap の OpenAPI 定義と、変換して天気を取るサンプルを作成する | TASK-023,TASK-025,TASK-029,TASK-044 |
 | TASK-047 | ✅ | OpenWeatherMap を呼ぶコマンドと、cli プロトコルで呼び出すサンプルを作成する | TASK-033,TASK-044 |
 | TASK-048 | ✅ | OpenWeatherMap を呼ぶ stdio の MCP サーバーと、mcp プロトコルのサンプルを作成する | TASK-036,TASK-044 |
-| TASK-049 | 🚧 | utcp-examples の README に無料 API キーの取得方法とサンプルの実行方法を書く | TASK-045,TASK-046,TASK-047,TASK-048 |
-| TASK-050 | ⏳ | ルートの README に導入方法、モジュール一覧、検証方法、サンプルへの案内を書く | TASK-049 |
+| TASK-049 | 🧪 | utcp-examples の README に無料 API キーの取得方法とサンプルの実行方法を書く | TASK-045,TASK-046,TASK-047,TASK-048 |
+| TASK-050 | 🧪 | ルートの README に導入方法、モジュール一覧、検証方法、サンプルへの案内を書く | TASK-049 |
 
 ## タスク詳細（補足が必要な場合のみ）
 

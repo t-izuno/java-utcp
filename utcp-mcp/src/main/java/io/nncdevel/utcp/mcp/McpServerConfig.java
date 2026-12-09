@@ -1,5 +1,8 @@
 package io.nncdevel.utcp.mcp;
 
+import io.nncdevel.utcp.security.TrustBoundary;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,13 +54,14 @@ public sealed interface McpServerConfig {
         }
 
         /**
-         * Returns the entry without its environment values, which often hold credentials.
+         * Returns the entry without its argument and environment values, which often hold credentials.
          *
-         * @return a description without environment values
+         * @return a description with the number of arguments and the names of the environment variables
          */
         @Override
         public String toString() {
-            return "Stdio[command=" + command + ", args=" + args + ", cwd=" + cwd + ", env=" + env.keySet() + "]";
+            return "Stdio[command=" + command + ", args=" + args.size() + " not shown, cwd=" + cwd + ", env="
+                    + env.keySet() + "]";
         }
     }
 
@@ -70,6 +74,9 @@ public sealed interface McpServerConfig {
      * @since 0.1.0
      */
     record Http(String url, Map<String, String> headers, @Nullable String authToken) implements McpServerConfig {
+
+        /** The header that carries credentials, matched without regard to case. */
+        static final String AUTHORIZATION = "Authorization";
 
         /**
          * Validates and copies the components.
@@ -90,13 +97,23 @@ public sealed interface McpServerConfig {
          * @return {@code true} when {@code auth_token} or an {@code Authorization} header is set
          */
         public boolean hasOwnCredentials() {
-            return authToken != null || headers.keySet().stream().anyMatch("Authorization"::equalsIgnoreCase);
+            return authToken != null || hasAuthorizationHeader();
         }
 
         /**
-         * Returns the entry without its token, for messages.
+         * Tells whether {@code headers} sets the {@code Authorization} header.
          *
-         * @return a description without header values or the token
+         * @return {@code true} when a header name equals {@code Authorization} ignoring case
+         */
+        boolean hasAuthorizationHeader() {
+            return headers.keySet().stream().anyMatch(AUTHORIZATION::equalsIgnoreCase);
+        }
+
+        /**
+         * Returns the entry without its credentials, for messages.
+         *
+         * @return a description with the origin of the URL only (some APIs put keys into the path or query), the header
+         * names without values, and the token masked
          */
         @Override
         public String toString() {
@@ -104,7 +121,16 @@ public sealed interface McpServerConfig {
             if (authToken != null) {
                 token = "***";
             }
-            return "Http[url=" + url + ", headers=" + headers.keySet() + ", authToken=" + token + "]";
+            return "Http[url=" + redactedUrl(url) + ", headers=" + headers.keySet() + ", authToken=" + token + "]";
+        }
+
+        private static String redactedUrl(String url) {
+            try {
+                return TrustBoundary.redact(new URI(url));
+            } catch (URISyntaxException e) {
+                // An unparsable URL is not shown at all: its parts cannot be told apart, so any of it may be a key.
+                return "...";
+            }
         }
     }
 }

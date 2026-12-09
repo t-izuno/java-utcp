@@ -149,7 +149,7 @@ public record McpCallTemplate(String name, Map<String, McpServerConfig> mcpServe
             McpServerConfig.Http http = new McpServerConfig.Http(url, Objects.requireNonNullElse(headers, Map.of()),
                     server.optString("auth_token"));
             if (http.authToken() != null
-                    && http.headers().keySet().stream().anyMatch("Authorization"::equalsIgnoreCase)) {
+                    && http.hasAuthorizationHeader()) {
                 throw server.error("auth_token", "must not be combined with an Authorization header");
             }
             return http;

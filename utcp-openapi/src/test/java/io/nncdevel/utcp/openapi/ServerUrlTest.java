@@ -10,6 +10,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ServerUrlTest {
 
@@ -117,6 +119,29 @@ class ServerUrlTest {
                     """, "https://example.com/openapi.json"), "listPets").get("url").toString();
 
             assertThat(url).isEqualTo("https://example.com/pets");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"https://api.example.com", "HTTPS://api.example.com", "a+b.c-d://api.example.com"})
+        void serverWithASchemeIsKeptAsItIs(String server) {
+            String url = template(convert("""
+                    openapi: 3.0.3
+                    servers: [{url: '%s'}]
+                    paths: {/pets: {get: {operationId: listPets}}}
+                    """.formatted(server), "https://example.com/docs/openapi.yaml"), "listPets").get("url").toString();
+
+            assertThat(url).isEqualTo(server + "/pets");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"\\n", "\\r", "\\N", "\\L", "\\P"})
+        void absoluteServerUrlWithALineTerminatorIsRejected(String yamlEscape) {
+            assertThatThrownBy(() -> convert("""
+                    openapi: 3.0.3
+                    servers: [{url: "https://api.example.com/a%sb"}]
+                    paths: {/pets: {get: {operationId: listPets}}}
+                    """.formatted(yamlEscape), "https://example.com/openapi.json"))
+                    .isInstanceOf(UtcpSerializerValidationException.class);
         }
 
         @Test

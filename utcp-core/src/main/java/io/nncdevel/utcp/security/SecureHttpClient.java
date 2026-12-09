@@ -5,20 +5,15 @@ import io.nncdevel.utcp.security.TrustBoundary.Transport;
 import io.nncdevel.utcp.spi.HttpClientFactory;
 import java.io.IOException;
 import java.net.URI;
-import java.net.URISyntaxException;
-import java.net.URLDecoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandler;
 import java.net.http.HttpResponse.BodySubscribers;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
-import java.util.StringJoiner;
 
 /**
  * Sends HTTP requests under the trust boundary of the UTCP specification, following redirects one hop at a time.
@@ -28,52 +23,31 @@ import java.util.StringJoiner;
  * {@code 301}, {@code 302}, {@code 303}, {@code 307}, and {@code 308} itself, up to a limit, and for every hop:
  *
  * <ul>
- * <li>validates the target with {@link TrustBoundary#requireAllowedUrl(URI, Transport, String)};
- * <li>refuses to move from a non-loopback origin into loopback ({@code docs/protocols/http.md}: "A redirect is never
- * followed from a non-loopback origin into loopback");
- * <li>once the origin (scheme, host, port) has changed, removes credentials for the rest of the chain: every header
- * outside {@code Accept}, {@code Accept-Language}, {@code User-Agent}, {@code Cache-Control}, and {@code Pragma} (so
- * {@code Authorization}, {@code Proxy-Authorization}, {@code Cookie}, and API key headers are gone), the headers and
- * query parameters named by {@link CredentialLocations}, and the request body;
+ * <li>checks the target with {@link RedirectRules#requireAllowedTarget}: the destination rule, and never from a
+ * non-loopback origin into loopback;
+ * <li>once the origin (scheme, host, port) has changed, removes credentials for the rest of the chain: the headers that
+ * {@link RedirectRules#isKeptAcrossOrigins} rejects (so {@code Authorization}, {@code Proxy-Authorization},
+ * {@code Cookie}, and API key headers are gone), the query parameters named by {@link CredentialLocations}, and the
+ * request body;
  * <li>switches to {@code GET} without a body on {@code 303}, and on {@code 301} or {@code 302} after a {@code POST};
  * {@code 307} and {@code 308} keep the method, and keep the body only within the same origin.
  * </ul>
  *
  * <p>
- * Headers are removed by an allowlist rather than by recognizing credential names, because a credential header can have
- * any name. The response returned by {@link #send} is the final one; its {@link HttpResponse#uri()} is the final URL,
- * which decides the local-development exemption of {@link TrustBoundary#requireNoLoopbackDeclarations}.
+ * The response returned by {@link #send} is the final one; its {@link HttpResponse#uri()} is the final URL, which
+ * decides the local-development exemption of {@link TrustBoundary#requireNoLoopbackDeclarations}.
  *
  * <p>
  * Instances are thread-safe when the underlying client is.
  */
 public final class SecureHttpClient {
 
-    /** The redirect limit used by {@link #SecureHttpClient(HttpClient)}. */
-    public static final int DEFAULT_MAX_REDIRECTS = 10;
-
-    private static final Set<String> CROSS_ORIGIN_HEADERS = Set.of("accept", "accept-language", "user-agent",
-            "cache-control", "pragma");
-
-    private static final int MOVED_PERMANENTLY = 301;
-
-    private static final int FOUND = 302;
-
-    private static final int SEE_OTHER = 303;
-
-    private static final int TEMPORARY_REDIRECT = 307;
-
-    private static final int PERMANENT_REDIRECT = 308;
-
-    private static final Set<Integer> REDIRECT_STATUSES = Set.of(MOVED_PERMANENTLY, FOUND, SEE_OTHER,
-            TEMPORARY_REDIRECT, PERMANENT_REDIRECT);
-
     private final HttpClient client;
 
     private final int maxRedirects;
 
     /**
-     * Creates a client from the user's network settings, with {@link #DEFAULT_MAX_REDIRECTS}.
+     * Creates a client from the user's network settings, with {@link RedirectRules#MAX_REDIRECTS}.
      *
      * <p>
      * The builder from {@code factory} keeps its proxy selector, authenticator, and connect timeout; only automatic
@@ -87,13 +61,13 @@ public final class SecureHttpClient {
     }
 
     /**
-     * Creates a client with {@link #DEFAULT_MAX_REDIRECTS}.
+     * Creates a client with {@link RedirectRules#MAX_REDIRECTS}.
      *
      * @param client the client; must not follow redirects itself
      * @throws IllegalArgumentException if the client follows redirects
      */
     public SecureHttpClient(HttpClient client) {
-        this(client, DEFAULT_MAX_REDIRECTS);
+        this(client, RedirectRules.MAX_REDIRECTS);
     }
 
     /**
@@ -147,16 +121,11 @@ public final class SecureHttpClient {
                 throw new UtcpSecurityException("Too many redirects for " + context + " (limit " + maxRedirects
                         + ")");
             }
-            URI target = resolveLocation(current, location(response.headers()), context);
-            TrustBoundary.requireAllowedUrl(target, Transport.HTTP, "redirect target of " + context);
-            if (!TrustBoundary.isLoopback(current) && TrustBoundary.isLoopback(target)) {
-                throw new UtcpSecurityException("Redirect for " + context + " from the non-loopback origin "
-                        + TrustBoundary.redact(current) + " is never followed into loopback: "
-                        + TrustBoundary.redact(target));
-            }
+            URI target = RedirectRules.requireAllowedTarget(current, RedirectRules.resolveLocation(current,
+                    location(response.headers()), context), Transport.HTTP, context);
             crossedOrigin = crossedOrigin || !Origin.isSameOrigin(current, target);
             if (crossedOrigin) {
-                target = removeQueryParameters(target, credentials.queryParameterNames());
+                target = RedirectRules.withoutCredentialQuery(target, credentials);
             }
             hop = nextRequest(hop, response.statusCode(), target, crossedOrigin, credentials);
             current = target;
@@ -205,26 +174,17 @@ public final class SecureHttpClient {
     }
 
     private static boolean isRedirectToFollow(int status, HttpHeaders headers) {
-        return REDIRECT_STATUSES.contains(status) && headers.firstValue("Location").isPresent();
+        return RedirectRules.isRedirectStatus(status) && headers.firstValue("Location").isPresent();
     }
 
     private static String location(HttpHeaders headers) {
         return headers.firstValue("Location").orElseThrow();
     }
 
-    private static URI resolveLocation(URI current, String location, String context) {
-        try {
-            return current.resolve(new URI(location.strip()));
-        } catch (URISyntaxException e) {
-            throw new UtcpSecurityException("Invalid redirect location for " + context + ": " + e.getReason());
-        }
-    }
-
     private static HttpRequest nextRequest(HttpRequest previous, int status, URI target, boolean crossedOrigin,
             CredentialLocations credentials) {
         String method = previous.method();
-        boolean toGet = (status == SEE_OTHER && !method.equals("HEAD"))
-                || ((status == MOVED_PERMANENTLY || status == FOUND) && method.equals("POST"));
+        boolean toGet = RedirectRules.switchesToGet(status, method);
         boolean dropBody = toGet || crossedOrigin;
         HttpRequest.Builder builder = HttpRequest.newBuilder(previous,
                 (name, value) -> keepHeader(name, crossedOrigin, dropBody, credentials)).uri(target);
@@ -240,40 +200,9 @@ public final class SecureHttpClient {
 
     private static boolean keepHeader(String name, boolean crossedOrigin, boolean dropBody,
             CredentialLocations credentials) {
-        String lower = name.toLowerCase(Locale.ROOT);
         if (crossedOrigin) {
-            return CROSS_ORIGIN_HEADERS.contains(lower) && !credentials.isCredentialHeader(lower);
+            return RedirectRules.isKeptAcrossOrigins(name, credentials);
         }
-        return !(dropBody && lower.startsWith("content-"));
-    }
-
-    private static URI removeQueryParameters(URI uri, Set<String> names) {
-        String query = uri.getRawQuery();
-        if (query == null || names.isEmpty()) {
-            return uri;
-        }
-        StringJoiner kept = new StringJoiner("&");
-        for (String pair : TrustBoundary.split(query, '&')) {
-            if (!isCredentialParameter(TrustBoundary.before(pair, '='), names)) {
-                kept.add(pair);
-            }
-        }
-        StringBuilder sb = new StringBuilder();
-        sb.append(uri.getScheme()).append("://").append(uri.getRawAuthority());
-        if (uri.getRawPath() != null) {
-            sb.append(uri.getRawPath());
-        }
-        if (kept.length() > 0) {
-            sb.append('?').append(kept);
-        }
-        if (uri.getRawFragment() != null) {
-            sb.append('#').append(uri.getRawFragment());
-        }
-        return URI.create(sb.toString());
-    }
-
-    private static boolean isCredentialParameter(String rawName, Set<String> names) {
-        // A java.net.URI only holds well-formed percent escapes, so decoding its raw query cannot fail.
-        return names.contains(URLDecoder.decode(rawName, StandardCharsets.UTF_8));
+        return !(dropBody && name.toLowerCase(Locale.ROOT).startsWith("content-"));
     }
 }
