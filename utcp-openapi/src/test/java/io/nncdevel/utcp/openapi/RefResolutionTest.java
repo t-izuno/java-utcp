@@ -394,8 +394,10 @@ class RefResolutionTest {
         Map<String, Object> paths = new LinkedHashMap<>();
         for (int i = 0; i < length; i++) {
             Object next = Map.of("$ref", "#/x/S" + (i + 1));
-            schemas.put("S" + i, Map.of("type", "object", "properties", Map.of("next", i == length - 1 ? Map.of(
-                    "type", "string") : next)));
+            schemas.put("S" + i, Map.of("type", "object", "properties", Map.of("next", i == length - 1
+                    ? Map.of(
+                            "type", "string")
+                    : next)));
         }
         for (int n = 0; n < length; n++) {
             int i = tailFirst ? length - 1 - n : n;

@@ -1,8 +1,8 @@
 package io.nncdevel.utcp.examples.cli;
 
+import io.nncdevel.utcp.data.UtcpVersion;
 import io.nncdevel.utcp.examples.owm.OpenWeatherApiException;
 import io.nncdevel.utcp.examples.owm.OpenWeatherClient;
-import io.nncdevel.utcp.data.UtcpVersion;
 import io.nncdevel.utcp.examples.support.SampleSetup;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.json.JacksonJsonCodec;
@@ -25,7 +25,9 @@ import java.util.Objects;
  * Usage: {@code OpenWeatherCommand <subcommand> <arguments...>}
  * <ul>
  * <li>{@code manual}: writes the UTCP manual that describes the subcommands below as {@code cli} tools.</li>
- * <li>{@code direct_geocoding <q> <limit>}</li>
+ * <li>{@code direct_geocoding 
+ * 
+<q> <limit>}</li>
  * <li>{@code reverse_geocoding <lat> <lon> <limit>}</li>
  * <li>{@code current_weather <lat> <lon> <units>}</li>
  * <li>{@code forecast <lat> <lon> <units> <cnt>}</li>
@@ -33,7 +35,8 @@ import java.util.Objects;
  * The API key and the base URL are read from the environment variables {@value OpenWeatherClient#API_KEY_ENV} and
  * {@value OpenWeatherClient#BASE_URL_ENV}, never from the arguments, so they do not appear in the process list. The
  * exit status is 0 on success, 1 when OpenWeatherMap answers with an error, cannot be reached, or redirects outside the
- * trust boundary, and 2 for a usage error, a missing setting, or a base URL outside the trust boundary; errors are written to standard error, which the {@code cli} protocol returns as the tool result.
+ * trust boundary, and 2 for a usage error, a missing setting, or a base URL outside the trust boundary; errors are
+ * written to standard error, which the {@code cli} protocol returns as the tool result.
  *
  * <p>
  * The command is a Java program rather than a shell script around {@code curl}, so it needs nothing beyond the JDK that

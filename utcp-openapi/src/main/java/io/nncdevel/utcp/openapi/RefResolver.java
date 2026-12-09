@@ -31,9 +31,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>
  * Resolution follows a reference into its target recursively, so the converter also refuses a reference that starts a
- * chain of more than {@value #MAX_REFERENCE_DEPTH} nested references (A's target refers to B, B's to C, and so on).
- * The length of a chain is remembered with each cached target, so the limit holds however the document's operations
- * are ordered, and not only for references followed in one recursion.
+ * chain of more than {@value #MAX_REFERENCE_DEPTH} nested references (A's target refers to B, B's to C, and so on). The
+ * length of a chain is remembered with each cached target, so the limit holds however the document's operations are
+ * ordered, and not only for references followed in one recursion.
  *
  * <p>
  * Instances keep state for one conversion and are not thread-safe.
