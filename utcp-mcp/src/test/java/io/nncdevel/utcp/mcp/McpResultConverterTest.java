@@ -10,6 +10,8 @@ import io.nncdevel.utcp.json.JacksonJsonCodec;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Converts MCP results into plain values. */
@@ -43,6 +45,30 @@ class McpResultConverterTest {
     void toolResult_jsonArrayText_isParsed() {
         assertThat(converter.toolResult(text("[true, null]"), "m.s.t")).isEqualTo(java.util.Arrays.asList(true,
                 null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{unclosed", "[unclosed", "  "})
+    void toolResult_textThatCannotBeJson_isReturnedUnchanged(String text) {
+        assertThat(converter.toolResult(text(text), "m.s.t")).isEqualTo(text);
+    }
+
+    @Test
+    void toolResult_textContentWithoutText_isNull() {
+        McpSchema.CallToolResult result = McpSchema.CallToolResult.builder()
+                .addContent(new McpSchema.TextContent((String) null))
+                .build();
+
+        assertThat(converter.toolResult(result, "m.s.t")).isNull();
+    }
+
+    @Test
+    void toolResult_errorWithoutContent_reportsNoDetails() {
+        McpSchema.CallToolResult result = new McpSchema.CallToolResult(null, true, null, null);
+
+        assertThatThrownBy(() -> converter.toolResult(result, "m.s.t"))
+                .isInstanceOf(UtcpException.class)
+                .hasMessage("MCP tool 'm.s.t' failed: no details");
     }
 
     @Test

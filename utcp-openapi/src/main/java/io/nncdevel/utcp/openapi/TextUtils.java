@@ -8,7 +8,6 @@ package io.nncdevel.utcp.openapi;
 final class TextUtils {
 
     private TextUtils() {
-        throw new AssertionError("No instances");
     }
 
     /**

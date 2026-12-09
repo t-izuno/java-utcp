@@ -10,7 +10,6 @@ import org.jspecify.annotations.Nullable;
 final class NullableCopies {
 
     private NullableCopies() {
-        throw new AssertionError("not instantiable");
     }
 
     /**

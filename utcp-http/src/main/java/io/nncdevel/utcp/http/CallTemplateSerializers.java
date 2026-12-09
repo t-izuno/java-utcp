@@ -117,6 +117,5 @@ final class CallTemplateSerializers {
     }
 
     private CallTemplateSerializers() {
-        throw new AssertionError("not instantiable");
     }
 }

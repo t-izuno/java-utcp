@@ -187,10 +187,8 @@ final class McpSessions implements AutoCloseable {
     }
 
     private void discard(Target target, Session session) {
-        Slot slot = slots.get(new SessionKey(target.manualName(), target.serverName()));
-        if (slot != null) {
-            clearIfCurrent(slot, session);
-        }
+        clearIfCurrent(Objects.requireNonNull(slots.get(new SessionKey(target.manualName(), target.serverName())),
+                "open() created the slot, and slots are never removed"), session);
         McpConnector.close(target.serverName(), session.client());
         OAuth2Auth auth = session.connection().auth();
         if (auth != null) {

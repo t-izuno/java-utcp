@@ -13,7 +13,6 @@ import org.jspecify.annotations.Nullable;
 final class NodeUtils {
 
     private NodeUtils() {
-        throw new AssertionError("No instances");
     }
 
     /**

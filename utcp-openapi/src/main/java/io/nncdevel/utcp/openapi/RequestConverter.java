@@ -62,7 +62,6 @@ final class RequestConverter {
     }
 
     private RequestConverter() {
-        throw new AssertionError("No instances");
     }
 
     /**

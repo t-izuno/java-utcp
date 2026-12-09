@@ -1,13 +1,16 @@
 package io.nncdevel.utcp.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.nncdevel.utcp.Utcp;
 import io.nncdevel.utcp.client.UtcpClient;
+import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.data.UtcpClientConfig;
+import io.nncdevel.utcp.data.auth.Auth;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.io.IOException;
@@ -17,7 +20,11 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -194,6 +201,173 @@ class McpHttpTest {
 
             assertThat(result.success()).as(String.valueOf(result.errors())).isTrue();
             assertThat(builders.get()).isGreaterThan(beforeRegistration);
+        }
+    }
+
+    @Test
+    void callTool_serverAnswersWithAJsonRpcError_throwsWithTheCodeAndKeepsTheSession() {
+        register(manual("remote", Map.of("url", server.url("/mcp-faulty")), null));
+
+        assertThatThrownBy(() -> client.callTool("remote.api.rejected", Map.of()))
+                .isInstanceOf(UtcpException.class)
+                .hasMessage(
+                        "MCP server 'api' rejected the call of 'remote.api.rejected' (error -32602): Bad arguments");
+        assertThat(client.callTool("remote.api.whoami", Map.of())).isEqualTo("none");
+        assertThat(server.initializations()).isEqualTo(1);
+    }
+
+    @Test
+    void callTool_serverAnswersWithAJsonRpcErrorWithoutCode_throwsWithoutACode() {
+        register(manual("remote", Map.of("url", server.url("/mcp-faulty")), null));
+
+        assertThatThrownBy(() -> client.callTool("remote.api.uncoded", Map.of()))
+                .isInstanceOf(UtcpException.class)
+                .hasMessage("MCP server 'api' rejected the call of 'remote.api.uncoded': No code");
+    }
+
+    @Test
+    void callTool_sessionWithOAuth2Breaks_dropsTheTokenSoTheNextSessionFetchesANewOne() {
+        register(manual("remote", Map.of("url", server.url("/mcp-faulty")), oauth2(server.url("/token"),
+                "client-a")));
+
+        assertThatThrownBy(() -> client.callTool("remote.api.dropped", Map.of()))
+                .isInstanceOf(UtcpException.class)
+                .hasMessage("The session of MCP server 'api' failed; it was closed and will be reopened by the next"
+                        + " call");
+        assertThat(client.callTool("remote.api.whoami", Map.of())).isEqualTo("Bearer token-2");
+        assertThat(server.tokensIssued()).isEqualTo(2);
+    }
+
+    @Test
+    void callTool_twoCallsWhoseSessionBreaks_bothFailAndTheNextCallOpensANewSession() throws Exception {
+        register(manual("remote", Map.of("url", server.url("/mcp-faulty")), null));
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<Object> first = executor.submit(() -> client.callTool("remote.api.dropped_together", Map.of()));
+            Future<Object> second = executor.submit(() -> client.callTool("remote.api.dropped_together", Map.of()));
+
+            assertThatThrownBy(first::get).hasCauseInstanceOf(UtcpException.class);
+            assertThatThrownBy(second::get).hasCauseInstanceOf(UtcpException.class);
+        }
+        assertThat(client.callTool("remote.api.whoami", Map.of())).isEqualTo("none");
+        assertThat(server.initializations()).isEqualTo(2);
+    }
+
+    @Test
+    void callTool_tokenEndpointRejectsAfterTheSessionWasOpened_throwsTheTokenClientsError() {
+        register(manual("remote", Map.of("url", server.url("/mcp")), oauth2(server.url("/token-uncached"),
+                "client-a")));
+        server.rejectTokenRequests();
+
+        assertThatThrownBy(() -> client.callTool("remote.api.whoami", Map.of()))
+                .isInstanceOf(UtcpException.class)
+                .hasMessageContaining("failed with status 500");
+    }
+
+    @Test
+    void registerManual_resourcesAsToolsWithServerWithoutResources_registersOnlyTheTools() {
+        Map<String, Object> manual = manual("remote", Map.of("url", server.url("/mcp")), null);
+        manual.put("register_resources_as_tools", true);
+
+        RegisterManualResult result = register(manual);
+
+        assertThat(result.success()).as(String.valueOf(result.errors())).isTrue();
+        assertThat(result.manual().tools()).extracting(Tool::name).containsExactly("remote.api.whoami");
+    }
+
+    @Test
+    void callTool_nameWithoutTheManualPrefix_callsTheRegisteredTool() {
+        try (McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(), REGISTRY
+                .jsonCodec())) {
+            McpCallTemplate template = (McpCallTemplate) REGISTRY.callTemplateFromMap(manual("remote", Map.of("url",
+                    server.url("/mcp")), null));
+            protocol.registerManual(client, template);
+
+            assertThat(protocol.callTool(client, "api.whoami", Map.of(), template)).isEqualTo("none");
+        }
+    }
+
+    @Test
+    void callTool_withACallTemplateOfAnotherProtocol_isRejected() {
+        try (McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(), REGISTRY
+                .jsonCodec())) {
+            CallTemplate other = new OtherTemplate();
+
+            assertThatThrownBy(() -> protocol.callTool(client, "t.x", Map.of(), other))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageStartingWith("The mcp protocol needs an McpCallTemplate, got ");
+        }
+    }
+
+    @Test
+    void registerManual_whenInterruptedDuringTheTokenRequest_failsAndKeepsTheInterrupt() {
+        try (McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(), REGISTRY
+                .jsonCodec())) {
+            McpCallTemplate template = (McpCallTemplate) REGISTRY.callTemplateFromMap(manual("remote", Map.of("url",
+                    server.url("/mcp")), oauth2(server.url("/token"), "client-a")));
+            Thread.currentThread().interrupt();
+
+            RegisterManualResult result = protocol.registerManual(client, template);
+
+            assertThat(Thread.interrupted()).isTrue();
+            assertThat(result.errors()).singleElement().asString()
+                    .contains("Interrupted while requesting an OAuth2 token");
+        }
+    }
+
+    @Test
+    void registerManual_secureWebSocketUrl_isRefusedAsUnsupported() {
+        RegisterManualResult result = register(manual("remote", Map.of("url", "wss://mcp.example.com/mcp"), null));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors()).singleElement().asString().contains("uses a WebSocket URL");
+    }
+
+    @Test
+    void registerManual_factoryWithoutConnectTimeout_listsTheTools() {
+        UtcpRegistry registry = UtcpRegistry.builder()
+                .plugins(McpHttpTest.class.getClassLoader())
+                .httpClientFactory(HttpClient::newBuilder)
+                .build();
+        try (UtcpClient own = Utcp.createClient(rootDir, UtcpClientConfig.defaults(), registry)) {
+            RegisterManualResult result = own.registerManual(registry.callTemplateFromMap(manual("remote", Map.of(
+                    "url", server.url("/mcp")), null)));
+
+            assertThat(result.success()).as(String.valueOf(result.errors())).isTrue();
+        }
+    }
+
+    @Test
+    void close_afterTheServerStopped_completesWithoutThrowing() {
+        McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(), REGISTRY
+                .jsonCodec());
+        protocol.registerManual(client, (McpCallTemplate) REGISTRY.callTemplateFromMap(manual("remote", Map.of("url",
+                server.url("/mcp")), null)));
+        server.close();
+
+        assertThatCode(protocol::close).doesNotThrowAnyException();
+    }
+
+    /** A call template of another protocol. */
+    private record OtherTemplate() implements CallTemplate {
+
+        @Override
+        public String name() {
+            return "t";
+        }
+
+        @Override
+        public String callTemplateType() {
+            return "other";
+        }
+
+        @Override
+        public @Nullable Auth auth() {
+            return null;
+        }
+
+        @Override
+        public @Nullable List<String> allowedCommunicationProtocols() {
+            return null;
         }
     }
 

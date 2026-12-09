@@ -57,7 +57,6 @@ final class HttpResponses {
     private static final int MAX_ERROR_BODY_BYTES = 1024;
 
     private HttpResponses() {
-        throw new AssertionError("not instantiable");
     }
 
     /**

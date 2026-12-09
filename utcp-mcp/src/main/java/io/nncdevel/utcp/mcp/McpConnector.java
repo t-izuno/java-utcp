@@ -99,14 +99,15 @@ final class McpConnector {
      *
      * @param serverName the server name, for messages
      * @param server the server entry, with variables already substituted
-     * @param auth the OAuth2 credentials to send as the bearer token, or {@code null}; used only for HTTP servers
+     * @param auth the OAuth2 credentials to send as the bearer token, or {@code null}; the protocol passes them only
+     *     for an HTTP server without credentials of its own, the same choice that keys its sessions
      * @param rootDir the directory that relative working directories are resolved against
      * @return the initialized session and the action that refreshes its bearer token
      * @throws io.nncdevel.utcp.exception.UtcpSecurityException if the server URL or the token URL is not allowed
      * @throws RuntimeException if the server cannot be started, reached, or initialized
      */
     Connected connect(String serverName, McpServerConfig server, @Nullable OAuth2Auth auth, Path rootDir) {
-        BearerToken bearer = bearerToken(server, auth);
+        BearerToken bearer = bearerToken(auth);
         McpClientTransport transport = switch (server) {
             case McpServerConfig.Stdio stdio -> stdioTransport(serverName, stdio, rootDir);
             case McpServerConfig.Http http -> httpTransport(serverName, http, bearer);
@@ -151,9 +152,9 @@ final class McpConnector {
         }
     }
 
-    /** Returns the bearer token to send to an HTTP server without credentials of its own, or {@code null}. */
-    private @Nullable BearerToken bearerToken(McpServerConfig server, @Nullable OAuth2Auth auth) {
-        if (auth == null || !(server instanceof McpServerConfig.Http http) || http.hasOwnCredentials()) {
+    /** Returns the bearer token of the credentials, or {@code null} without credentials. */
+    private @Nullable BearerToken bearerToken(@Nullable OAuth2Auth auth) {
+        if (auth == null) {
             return null;
         }
         return new BearerToken(auth);

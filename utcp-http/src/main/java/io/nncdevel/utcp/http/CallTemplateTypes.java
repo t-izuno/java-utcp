@@ -6,7 +6,6 @@ import io.nncdevel.utcp.data.CallTemplate;
 final class CallTemplateTypes {
 
     private CallTemplateTypes() {
-        throw new AssertionError("not instantiable");
     }
 
     /**

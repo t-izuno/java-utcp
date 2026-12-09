@@ -9,9 +9,13 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -24,7 +28,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * header; {@code /redirect} answers 302 to {@code /target}, which records hits; {@code /token} issues {@code token-1},
  * {@code token-2}, ...; {@code /token-redirect} answers 302 to {@code /token}; {@code /token-bad} issues a token with a
  * space in it; {@code /token-uncached} issues tokens that expire at once, so every call fetches one, until
- * {@link #dropTokenRequests()} makes it close the connection without an answer.
+ * {@link #dropTokenRequests()} makes it close the connection without an answer, or {@link #rejectTokenRequests()} makes
+ * it answer {@code 500}. {@code /mcp-faulty} serves MCP like {@code /mcp} and also lists {@code rejected}, which
+ * answers with a JSON-RPC error with a code, {@code uncoded}, which answers with one without a code, and
+ * {@code dropped}, which closes the connection without an answer, and {@code dropped_together}, which does the same
+ * once two of its calls are waiting. Requests are served concurrently.
  */
 final class HttpTestServer implements AutoCloseable {
 
@@ -36,6 +44,15 @@ final class HttpTestServer implements AutoCloseable {
 
     private static final int METHOD_NOT_ALLOWED = 405;
 
+    private static final int SERVER_ERROR = 500;
+
+    private static final String FAULTY_PATH = "/mcp-faulty";
+
+    /** The tools only {@code /mcp-faulty} lists, and their descriptions. */
+    private static final Map<String, String> FAULTY_TOOLS = Map.of("rejected", "Answers with a JSON-RPC error",
+            "uncoded", "Answers with a JSON-RPC error without a code", "dropped", "Closes the connection",
+            "dropped_together", "Closes the connection once two calls wait");
+
     private final JsonCodec codec = JacksonJsonCodec.create();
 
     private final HttpServer server;
@@ -44,9 +61,15 @@ final class HttpTestServer implements AutoCloseable {
 
     private final AtomicInteger targetHits = new AtomicInteger();
 
+    private final AtomicInteger initializations = new AtomicInteger();
+
     private final List<String> authorizations = new CopyOnWriteArrayList<>();
 
     private final AtomicBoolean droppingTokenRequests = new AtomicBoolean();
+
+    private final AtomicBoolean rejectingTokenRequests = new AtomicBoolean();
+
+    private final CountDownLatch droppedTogether = new CountDownLatch(2);
 
     /**
      * Starts the server on an ephemeral loopback port.
@@ -56,6 +79,7 @@ final class HttpTestServer implements AutoCloseable {
     HttpTestServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/mcp", this::mcp);
+        server.createContext(FAULTY_PATH, this::mcp);
         server.createContext("/redirect", exchange -> redirect(exchange, "/target"));
         server.createContext("/target", exchange -> {
             targetHits.incrementAndGet();
@@ -66,6 +90,7 @@ final class HttpTestServer implements AutoCloseable {
         server.createContext("/token-redirect", exchange -> redirect(exchange, "/token"));
         server.createContext("/token-bad", exchange -> respond(exchange, OK, "{\"access_token\": \"bad token\"}"));
         server.createContext("/token-uncached", this::uncachedToken);
+        server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.start();
     }
 
@@ -84,6 +109,11 @@ final class HttpTestServer implements AutoCloseable {
         return tokensIssued.get();
     }
 
+    /** Returns the number of MCP sessions initialized. */
+    int initializations() {
+        return initializations.get();
+    }
+
     /** Returns the number of requests that reached {@code /target}. */
     int targetHits() {
         return targetHits.get();
@@ -97,6 +127,11 @@ final class HttpTestServer implements AutoCloseable {
     /** Makes {@code /token-uncached} close every later connection without an answer, which fails the request. */
     void dropTokenRequests() {
         droppingTokenRequests.set(true);
+    }
+
+    /** Makes {@code /token-uncached} answer every later request with {@code 500}. */
+    void rejectTokenRequests() {
+        rejectingTokenRequests.set(true);
     }
 
     @Override
@@ -124,15 +159,20 @@ final class HttpTestServer implements AutoCloseable {
             respond(exchange, ACCEPTED, "");
             return;
         }
+        String toolName = String.valueOf(((Map<?, ?>) message.getOrDefault("params", Map.of())).get("name"));
+        if ("tools/call".equals(message.get("method")) && FAULTY_TOOLS.containsKey(toolName)) {
+            faultyCall(exchange, id, toolName);
+            return;
+        }
         Object result = switch (String.valueOf(message.get("method"))) {
             case "initialize" -> {
+                initializations.incrementAndGet();
                 Map<?, ?> params = (Map<?, ?>) message.get("params");
                 exchange.getResponseHeaders().add("Mcp-Session-Id", "session-1");
                 yield Map.of("protocolVersion", params.get("protocolVersion"), "capabilities", Map.of("tools", Map
                         .of()), "serverInfo", Map.of("name", "http-test-server", "version", "1.0.0"));
             }
-            case "tools/list" -> Map.of("tools", List.of(Map.of("name", "whoami", "description",
-                    "Returns the Authorization header", "inputSchema", Map.of("type", "object"))));
+            case "tools/list" -> Map.of("tools", tools(exchange.getHttpContext().getPath()));
             case "tools/call" -> Map.of("content", List.of(Map.of("type", "text", "text", authorization == null
                     ? "none"
                     : authorization)));
@@ -145,9 +185,52 @@ final class HttpTestServer implements AutoCloseable {
         respond(exchange, OK, codec.writeJson(response));
     }
 
+    private static List<Map<String, Object>> tools(String path) {
+        List<Map<String, Object>> tools = new ArrayList<>();
+        tools.add(tool("whoami", "Returns the Authorization header"));
+        if (FAULTY_PATH.equals(path)) {
+            FAULTY_TOOLS.forEach((name, description) -> tools.add(tool(name, description)));
+        }
+        return tools;
+    }
+
+    private static Map<String, Object> tool(String name, String description) {
+        return Map.of("name", name, "description", description, "inputSchema", Map.of("type", "object"));
+    }
+
+    private void faultyCall(HttpExchange exchange, Object id, String toolName) throws IOException {
+        Map<String, Object> error = switch (toolName) {
+            case "rejected" -> Map.of("code", -32602, "message", "Bad arguments");
+            case "uncoded" -> Map.of("message", "No code");
+            default -> null;
+        };
+        if ("dropped_together".equals(toolName)) {
+            awaitTheOtherDroppedCall();
+        }
+        if (error == null) {
+            exchange.close();
+            return;
+        }
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        respond(exchange, OK, codec.writeJson(Map.of("jsonrpc", "2.0", "id", id, "error", error)));
+    }
+
+    private void awaitTheOtherDroppedCall() {
+        droppedTogether.countDown();
+        try {
+            droppedTogether.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private void uncachedToken(HttpExchange exchange) throws IOException {
         if (droppingTokenRequests.get()) {
             exchange.close();
+            return;
+        }
+        if (rejectingTokenRequests.get()) {
+            respond(exchange, SERVER_ERROR, "{\"error\": \"server_error\"}");
             return;
         }
         respond(exchange, OK,

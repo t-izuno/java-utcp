@@ -26,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.jspecify.annotations.Nullable;
@@ -268,9 +269,16 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
         return toolName.substring(manualName.length() + 1);
     }
 
+    /**
+     * Lists the resources of a server that declares the resources capability. A server without capabilities has none:
+     * the SDK refuses to list tools for it, so it is not reached here unless a server answers a reopened session
+     * differently from the one its tools were listed on.
+     */
     private static List<McpSchema.Resource> resources(McpSyncClient client) {
-        McpSchema.ServerCapabilities capabilities = client.getServerCapabilities();
-        if (capabilities == null || capabilities.resources() == null) {
+        boolean declaresResources = Optional.ofNullable(client.getServerCapabilities())
+                .map(McpSchema.ServerCapabilities::resources)
+                .isPresent();
+        if (!declaresResources) {
             return List.of();
         }
         return client.listResources().resources();
@@ -346,10 +354,11 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
     }
 
     private static String errorCode(McpError error) {
-        McpSchema.JSONRPCResponse.JSONRPCError details = error.getJsonRpcError();
-        if (details == null || details.code() == null) {
+        // The SDK creates every McpError from a JSON-RPC error object, but a server may leave out its code.
+        Integer code = error.getJsonRpcError().code();
+        if (code == null) {
             return "";
         }
-        return " (error " + details.code() + ")";
+        return " (error " + code + ")";
     }
 }
