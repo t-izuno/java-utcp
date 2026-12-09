@@ -52,11 +52,25 @@ final class HttpResponses {
                 .append(" failed with status ")
                 .append(response.statusCode());
         if (body != null && !body.isBlank()) {
-            String excerpt = body.length() > MAX_BODY_EXCERPT ? body.substring(0, MAX_BODY_EXCERPT) + "..." : body;
             message.append(": ");
-            excerpt.codePoints().forEach(c -> message.appendCodePoint(Character.isISOControl(c) ? ' ' : c));
+            excerpt(body).codePoints().forEach(c -> message.appendCodePoint(printable(c)));
         }
         return new UtcpException(message.toString());
+    }
+
+    private static String excerpt(String body) {
+        if (body.length() <= MAX_BODY_EXCERPT) {
+            return body;
+        }
+        return body.substring(0, MAX_BODY_EXCERPT) + "...";
+    }
+
+    /** Replaces a control character with a space, so that the message stays on one line. */
+    private static int printable(int codePoint) {
+        if (Character.isISOControl(codePoint)) {
+            return ' ';
+        }
+        return codePoint;
     }
 
     /**

@@ -8,7 +8,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -21,8 +20,8 @@ import org.jspecify.annotations.Nullable;
  */
 final class ArgumentBindings {
 
-    /** Matches {@code UTCP_ARG_<name>_UTCP_END}; the name is the shortest match, so adjacent placeholders split. */
-    static final Pattern PLACEHOLDER = Pattern.compile("UTCP_ARG_([a-zA-Z0-9_]+?)_UTCP_END");
+    private static final String PLACEHOLDER_START = "UTCP_ARG_";
+    private static final String PLACEHOLDER_END = "_UTCP_END";
 
     private static final String PREFIX = "__UTCP_ARG_";
     private static final int NONCE_BYTES = 8;
@@ -54,6 +53,35 @@ final class ArgumentBindings {
         this.toolArgs = toolArgs;
         this.codec = Objects.requireNonNull(codec, "codec");
         this.nonce = nonce;
+    }
+
+    /**
+     * Reads the placeholder {@code UTCP_ARG_<name>_UTCP_END} that starts at an index. The name is one or more ASCII
+     * letters, ASCII digits, or underscores and ends at the first {@code _UTCP_END} after its first character, so that
+     * adjacent placeholders stay apart.
+     *
+     * @param command the command
+     * @param start the index
+     * @return the placeholder, or {@code null} when none starts at the index
+     */
+    static @Nullable Placeholder placeholderAt(String command, int start) {
+        if (!command.startsWith(PLACEHOLDER_START, start)) {
+            return null;
+        }
+        int nameStart = start + PLACEHOLDER_START.length();
+        int nameEnd = nameStart;
+        while (nameEnd < command.length() && isNameCharacter(command.charAt(nameEnd))) {
+            nameEnd++;
+            if (command.startsWith(PLACEHOLDER_END, nameEnd)) {
+                int end = nameEnd + PLACEHOLDER_END.length();
+                return new Placeholder(command.substring(start, end), command.substring(nameStart, nameEnd), end);
+            }
+        }
+        return null;
+    }
+
+    private static boolean isNameCharacter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
     }
 
     /**
@@ -128,5 +156,15 @@ final class ArgumentBindings {
         byte[] bytes = new byte[NONCE_BYTES];
         RANDOM.nextBytes(bytes);
         return HexFormat.of().formatHex(bytes);
+    }
+
+    /**
+     * A placeholder in a command.
+     *
+     * @param text the whole placeholder
+     * @param name the argument name
+     * @param end the index after the placeholder
+     */
+    record Placeholder(String text, String name, int end) {
     }
 }

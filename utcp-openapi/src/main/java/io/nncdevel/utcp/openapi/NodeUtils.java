@@ -23,7 +23,10 @@ final class NodeUtils {
      * @return the object, or an empty map when the node is not an object
      */
     static Map<?, ?> object(@Nullable Object node) {
-        return node instanceof Map<?, ?> map ? map : Map.of();
+        if (node instanceof Map<?, ?> map) {
+            return map;
+        }
+        return Map.of();
     }
 
     /**
@@ -33,7 +36,10 @@ final class NodeUtils {
      * @return the array, or an empty list when the node is not an array
      */
     static List<?> list(@Nullable Object node) {
-        return node instanceof List<?> list ? list : List.of();
+        if (node instanceof List<?> list) {
+            return list;
+        }
+        return List.of();
     }
 
     /**
@@ -43,7 +49,10 @@ final class NodeUtils {
      * @return the string, or {@code null} when the node is not a string
      */
     static @Nullable String string(@Nullable Object node) {
-        return node instanceof String s ? s : null;
+        if (node instanceof String s) {
+            return s;
+        }
+        return null;
     }
 
     /**
@@ -53,7 +62,10 @@ final class NodeUtils {
      * @return the string, or {@code null} when the node is not a string or is empty
      */
     static @Nullable String nonEmptyString(@Nullable Object node) {
-        return node instanceof String s && !s.isEmpty() ? s : null;
+        if (node instanceof String s && !s.isEmpty()) {
+            return s;
+        }
+        return null;
     }
 
     /**

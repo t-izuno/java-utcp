@@ -1,0 +1,71 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "Order Service",
+    "version": "1.4"
+  },
+  "host": "orders.example.com",
+  "basePath": "/api",
+  "schemes": ["https"],
+  "consumes": ["application/json"],
+  "securityDefinitions": {
+    "basic": {"type": "basic"},
+    "key": {"type": "apiKey", "in": "header", "name": "X-Order-Key"},
+    "oauthApp": {
+      "type": "oauth2",
+      "flow": "application",
+      "tokenUrl": "https://auth.orders.example.com/token",
+      "scopes": {"orders:read": "Read orders", "orders:write": "Write orders"}
+    }
+  },
+  "security": [{"key": []}],
+  "paths": {
+    "/orders/{orderId}": {
+      "get": {
+        "operationId": "getOrder",
+        "summary": "Get an order",
+        "tags": ["orders"],
+        "parameters": [
+          {"name": "orderId", "in": "path", "required": true, "type": "string"},
+          {"name": "expand", "in": "query", "type": "boolean"}
+        ],
+        "responses": {
+          "200": {"description": "The order", "schema": {"$ref": "#/definitions/Order"}}
+        }
+      }
+    },
+    "/orders": {
+      "post": {
+        "operationId": "createOrder",
+        "summary": "Create an order",
+        "security": [{"oauthApp": ["orders:write"]}],
+        "parameters": [
+          {"name": "order", "in": "body", "required": true, "schema": {"$ref": "#/definitions/Order"}},
+          {"name": "X-Request-Id", "in": "header", "type": "string"}
+        ],
+        "responses": {
+          "201": {"description": "Created", "schema": {"$ref": "#/definitions/Order"}}
+        }
+      }
+    },
+    "/admin/reindex": {
+      "post": {
+        "operationId": "reindex",
+        "description": "Rebuilds the search index.",
+        "security": [{"basic": []}],
+        "responses": {"202": {"description": "Accepted"}}
+      }
+    }
+  },
+  "definitions": {
+    "Order": {
+      "type": "object",
+      "required": ["item"],
+      "properties": {
+        "id": {"type": "string"},
+        "item": {"type": "string"},
+        "quantity": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

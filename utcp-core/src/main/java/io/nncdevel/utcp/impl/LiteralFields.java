@@ -32,7 +32,7 @@ final class LiteralFields {
     static Map<String, Object> remove(Map<String, ?> map, List<String> paths) {
         Map<String, Object> result = copy(map);
         for (String path : paths) {
-            result = asMap(remove(result, path.split("\\.", -1), 0));
+            result = asMap(remove(result, segments(path), 0));
         }
         return result;
     }
@@ -50,9 +50,28 @@ final class LiteralFields {
     static Map<String, Object> restore(Map<String, ?> target, Map<String, ?> original, List<String> paths) {
         Map<String, Object> result = copy(target);
         for (String path : paths) {
-            result = asMap(restore(result, original, path.split("\\.", -1), 0));
+            result = asMap(restore(result, original, segments(path), 0));
         }
         return result;
+    }
+
+    /**
+     * Splits a path at every dot. Empty segments are kept, so the result has one more element than the path has dots.
+     *
+     * @param path the path
+     * @return the segments
+     */
+    static String[] segments(String path) {
+        List<String> segments = new ArrayList<>();
+        int start = 0;
+        int dot = path.indexOf('.');
+        while (dot >= 0) {
+            segments.add(path.substring(start, dot));
+            start = dot + 1;
+            dot = path.indexOf('.', start);
+        }
+        segments.add(path.substring(start));
+        return segments.toArray(String[]::new);
     }
 
     private static @Nullable Object remove(@Nullable Object node, String[] segments, int index) {
@@ -92,18 +111,23 @@ final class LiteralFields {
         Object child = copy.get(key);
         Object originalChild = originalMap.get(key);
         if (isArray(segments[index]) && child instanceof List<?> list && originalChild instanceof List<?> originals) {
-            if (list.size() != originals.size()) {
-                throw new IllegalStateException("The array '" + key + "' changed its length during substitution");
-            }
-            List<@Nullable Object> elements = new ArrayList<>(list.size());
-            for (int i = 0; i < list.size(); i++) {
-                elements.add(restore(list.get(i), originals.get(i), segments, index + 1));
-            }
-            copy.put(key, elements);
+            copy.put(key, restoreElements(key, list, originals, segments, index + 1));
         } else if (!isArray(segments[index]) && child != null) {
             copy.put(key, restore(child, originalChild, segments, index + 1));
         }
         return copy;
+    }
+
+    private static List<@Nullable Object> restoreElements(String key, List<?> list, List<?> originals,
+            String[] segments, int index) {
+        if (list.size() != originals.size()) {
+            throw new IllegalStateException("The array '" + key + "' changed its length during substitution");
+        }
+        List<@Nullable Object> elements = new ArrayList<>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            elements.add(restore(list.get(i), originals.get(i), segments, index));
+        }
+        return elements;
     }
 
     private static boolean isArray(String segment) {
@@ -111,7 +135,10 @@ final class LiteralFields {
     }
 
     private static String key(String segment) {
-        return isArray(segment) ? segment.substring(0, segment.length() - ARRAY_SUFFIX.length()) : segment;
+        if (isArray(segment)) {
+            return segment.substring(0, segment.length() - ARRAY_SUFFIX.length());
+        }
+        return segment;
     }
 
     private static Map<String, Object> copy(Map<?, ?> map) {

@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -63,22 +64,27 @@ final class RefResolver {
      */
     @Nullable
     Object resolve(@Nullable Object node) {
+        if (node instanceof Map<?, ?> map && map.get(REF) instanceof String ref && ref.startsWith("#")) {
+            return resolveReference(ref, map);
+        }
         if (node instanceof Map<?, ?> map) {
-            return map.get(REF) instanceof String ref && ref.startsWith("#")
-                    ? resolveReference(ref, map)
-                    : resolveEntries(map);
+            return resolveEntries(map);
         }
         if (node instanceof List<?> list) {
-            List<Object> result = new ArrayList<>(list.size());
-            for (Object element : list) {
-                Object resolved = resolve(element);
-                if (resolved != null) {
-                    result.add(resolved);
-                }
-            }
-            return result;
+            return resolveElements(list);
         }
         return node;
+    }
+
+    private List<Object> resolveElements(List<?> list) {
+        List<Object> result = new ArrayList<>(list.size());
+        for (Object element : list) {
+            Object resolved = resolve(element);
+            if (resolved != null) {
+                result.add(resolved);
+            }
+        }
+        return result;
     }
 
     private Map<String, Object> resolveEntries(Map<?, ?> map) {
@@ -123,7 +129,7 @@ final class RefResolver {
         } finally {
             inProgress.pop();
         }
-        Object target = resolved == null ? Map.of() : resolved;
+        Object target = Objects.requireNonNullElse(resolved, Map.of());
         // A result that contains a cycle cut depends on where resolution started, so it must not be reused elsewhere.
         if (cycleCuts == cutsBefore) {
             resolvedByRef.put(ref, target);
@@ -133,16 +139,17 @@ final class RefResolver {
 
     private Object lookup(String ref) {
         String pointer = ref.substring(1);
+        if (pointer.isEmpty()) {
+            return document;
+        }
+        if (!pointer.startsWith("/")) {
+            throw unresolvable(ref);
+        }
         Object node = document;
-        if (!pointer.isEmpty()) {
-            if (!pointer.startsWith("/")) {
+        for (String token : TextUtils.splitAll(pointer.substring(1), '/')) {
+            node = child(node, decodeToken(token));
+            if (node == null) {
                 throw unresolvable(ref);
-            }
-            for (String token : pointer.substring(1).split("/", -1)) {
-                node = child(node, decodeToken(token));
-                if (node == null) {
-                    throw unresolvable(ref);
-                }
             }
         }
         return node;
@@ -152,9 +159,11 @@ final class RefResolver {
         if (node instanceof Map<?, ?> map) {
             return map.get(token);
         }
-        if (node instanceof List<?> list && token.matches("0|[1-9][0-9]{0,8}")) {
+        if (node instanceof List<?> list && TextUtils.isArrayIndex(token)) {
             int index = Integer.parseInt(token);
-            return index < list.size() ? list.get(index) : null;
+            if (index < list.size()) {
+                return list.get(index);
+            }
         }
         return null;
     }

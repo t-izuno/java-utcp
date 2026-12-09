@@ -3,7 +3,6 @@ package io.nncdevel.utcp.cli;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
-import java.util.regex.Matcher;
 
 /**
  * Builds Bash scripts.
@@ -44,11 +43,11 @@ final class BashDialect implements ShellDialect {
         Deque<Frame> frames = new ArrayDeque<>();
         frames.push(new Frame(Closer.NONE));
         StringBuilder out = new StringBuilder(command.length());
-        Matcher placeholder = ArgumentBindings.PLACEHOLDER.matcher(command);
         int i = 0;
         while (i < command.length()) {
-            if (placeholder.region(i, command.length()).lookingAt()) {
-                out.append(reference(frames.element().quote, bindings.bind(placeholder.group(1))));
+            ArgumentBindings.Placeholder placeholder = ArgumentBindings.placeholderAt(command, i);
+            if (placeholder != null) {
+                out.append(reference(frames.element().quote, bindings.bind(placeholder.name())));
                 i = placeholder.end();
             } else {
                 i = advance(command, i, frames, out);
@@ -172,8 +171,7 @@ final class BashDialect implements ShellDialect {
             case ')' -> closeParen(frames);
             case '#' -> {
                 if (startsWord(command, i)) {
-                    int end = command.indexOf('\n', i);
-                    return copy(command, i, (end < 0 ? command.length() : end) - i, out);
+                    return copyLineComment(command, i, out);
                 }
             }
             default -> {
@@ -181,6 +179,15 @@ final class BashDialect implements ShellDialect {
             }
         }
         return copy(command, i, 1, out);
+    }
+
+    /** Copies a comment up to the end of its line, or to the end of the command on the last line. */
+    private static int copyLineComment(String command, int i, StringBuilder out) {
+        int end = command.indexOf('\n', i);
+        if (end < 0) {
+            return copy(command, i, command.length() - i, out);
+        }
+        return copy(command, i, end - i, out);
     }
 
     private static void closeParen(Deque<Frame> frames) {

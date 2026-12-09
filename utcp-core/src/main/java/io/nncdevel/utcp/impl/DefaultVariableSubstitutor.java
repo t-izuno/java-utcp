@@ -12,8 +12,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -21,8 +19,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>
  * Maps and lists are walked recursively and copied; map keys and non-string values are left as they are. A string that
- * contains {@code $ref} is a JSON Schema or OpenAPI reference and is left untouched as a whole. Substituted values are
- * not scanned again, so a value containing {@code $} cannot pull in further variables.
+ * contains {@code $ref} not followed by a name character is a JSON Schema or OpenAPI reference and is left untouched as
+ * a whole; a variable such as {@code $refresh_token} is substituted. Substituted values are not scanned again, so a
+ * value containing {@code $} cannot pull in further variables.
  *
  * <p>
  * With a namespace (the manual name), a reference {@code VAR} is looked up under {@code namespace.replace("_", "__") +
@@ -34,7 +33,6 @@ import org.jspecify.annotations.Nullable;
  */
 public final class DefaultVariableSubstitutor implements VariableSubstitutor {
 
-    private static final Pattern VARIABLE = Pattern.compile("\\$\\{([a-zA-Z0-9_]+)\\}|\\$([a-zA-Z0-9_]+)");
     private static final String REF_KEYWORD = "$ref";
 
     private final Function<String, @Nullable String> environment;
@@ -80,27 +78,21 @@ public final class DefaultVariableSubstitutor implements VariableSubstitutor {
     }
 
     private String substituteString(String text, UtcpClientConfig config, @Nullable String namespace) {
-        if (text.contains(REF_KEYWORD)) {
+        if (isSchemaReference(text)) {
             return text;
         }
-        Matcher matcher = VARIABLE.matcher(text);
         StringBuilder out = new StringBuilder();
-        while (matcher.find()) {
-            String key = qualify(name(matcher), namespace);
-            matcher.appendReplacement(out, Matcher.quoteReplacement(resolve(key, config)));
+        int copied = 0;
+        for (VariableReferences.Reference reference : VariableReferences.find(text)) {
+            out.append(text, copied, reference.start()).append(resolve(qualify(reference.name(), namespace), config));
+            copied = reference.end();
         }
-        matcher.appendTail(out);
-        return out.toString();
+        return out.append(text, copied, text.length()).toString();
     }
 
     private void collect(@Nullable Object value, @Nullable String namespace, Set<String> found) {
-        if (value instanceof String s) {
-            if (!s.contains(REF_KEYWORD)) {
-                Matcher matcher = VARIABLE.matcher(s);
-                while (matcher.find()) {
-                    found.add(qualify(name(matcher), namespace));
-                }
-            }
+        if (value instanceof String s && !isSchemaReference(s)) {
+            VariableReferences.find(s).forEach(reference -> found.add(qualify(reference.name(), namespace)));
         } else if (value instanceof Map<?, ?> map) {
             map.values().forEach(v -> collect(v, namespace, found));
         } else if (value instanceof List<?> list) {
@@ -126,12 +118,29 @@ public final class DefaultVariableSubstitutor implements VariableSubstitutor {
         throw new UtcpVariableNotFoundException(key);
     }
 
-    private static String name(Matcher matcher) {
-        String braced = matcher.group(1);
-        return braced != null ? braced : Objects.requireNonNull(matcher.group(2));
+    /**
+     * Tells whether a string holds the JSON Schema keyword {@code $ref}: the text {@code $ref} not followed by a name
+     * character, so that a variable such as {@code $refresh_token} does not count.
+     *
+     * @param text the string
+     * @return {@code true} if the string holds the keyword
+     */
+    static boolean isSchemaReference(String text) {
+        int index = text.indexOf(REF_KEYWORD);
+        while (index >= 0) {
+            int end = index + REF_KEYWORD.length();
+            if (end == text.length() || !VariableReferences.isNameCharacter(text.charAt(end))) {
+                return true;
+            }
+            index = text.indexOf(REF_KEYWORD, index + 1);
+        }
+        return false;
     }
 
     private static String qualify(String name, @Nullable String namespace) {
-        return namespace == null ? name : namespace.replace("_", "__") + "_" + name;
+        if (namespace == null) {
+            return name;
+        }
+        return namespace.replace("_", "__") + "_" + name;
     }
 }

@@ -30,9 +30,9 @@ import org.jspecify.annotations.Nullable;
  * <p>
  * The trust boundary applies to the whole exchange: the request goes through {@link SecureHttpClient}, and the manual
  * is refused when it was discovered from a non-loopback origin but declares a loopback URL ({@code docs/security.md},
- * "No redirection at loopback"). The decision uses the final URL after redirects, and covers every {@code url} and
- * {@code *_url} field of each tool call template, which includes tool URLs, converted OpenAPI server URLs, and OAuth2
- * {@code token_url}s.
+ * "No redirection at loopback"). The decision uses the final URL after redirects, and covers the endpoints of every
+ * tool call template as reported by {@link TrustBoundary#declaredEndpoints}: tool URLs, converted OpenAPI server URLs,
+ * OAuth2 {@code token_url}s, and the destinations of other call template types.
  */
 final class ManualDiscovery {
 
@@ -92,15 +92,11 @@ final class ManualDiscovery {
         HttpResponse<String> response = client.send(prepared.request(), HttpResponse.BodyHandlers.ofString(
                 StandardCharsets.UTF_8), prepared.credentials(), CONTEXT);
         if (!HttpResponses.isSuccess(response.statusCode())) {
-            if (response.statusCode() == HttpResponses.UNAUTHORIZED) {
-                requests.tokenRejected(spec.auth());
-            }
+            requests.tokenRejected(spec.auth(), response.statusCode());
             throw HttpResponses.statusError(CONTEXT, response, response.body());
         }
         URI finalUrl = response.uri();
-        Map<String, Object> document = isYaml(response, finalUrl)
-                ? codec.parseYamlObject(response.body())
-                : codec.parseJsonObject(response.body());
+        Map<String, Object> document = parseDocument(response, finalUrl);
         UtcpManual manual;
         if (openApi && OpenApiConverter.isOpenApiDocument(document)) {
             manual = OpenApiConverter.builder(document, registry).specUrl(finalUrl.toString()).callTemplateName(template
@@ -113,39 +109,26 @@ final class ManualDiscovery {
         return manual;
     }
 
+    private Map<String, Object> parseDocument(HttpResponse<String> response, URI finalUrl) {
+        if (isYaml(response, finalUrl)) {
+            return codec.parseYamlObject(response.body());
+        }
+        return codec.parseJsonObject(response.body());
+    }
+
     private static boolean isYaml(HttpResponse<?> response, URI finalUrl) {
         if (HttpResponses.mediaType(response).contains("yaml")) {
             return true;
         }
-        String path = finalUrl.getPath() == null ? "" : finalUrl.getPath().toLowerCase(Locale.ROOT);
+        String path = Objects.requireNonNullElse(finalUrl.getPath(), "").toLowerCase(Locale.ROOT);
         return path.endsWith(".yaml") || path.endsWith(".yml");
     }
 
     private List<String> declaredUrls(UtcpManual manual) {
         List<String> urls = new ArrayList<>();
         for (Tool tool : manual.tools()) {
-            collectUrls(registry.callTemplateToMap(tool.toolCallTemplate()), urls);
+            urls.addAll(TrustBoundary.declaredEndpoints(registry.callTemplateToMap(tool.toolCallTemplate())));
         }
         return urls;
-    }
-
-    /**
-     * Collects the string values of {@code url} and {@code *_url} keys at any depth. Call templates of other modules
-     * (for example WebSocket, or the server entries of MCP) are covered too, because the rule applies to every URL a
-     * remotely discovered manual makes the client connect to.
-     */
-    private static void collectUrls(@Nullable Object value, List<String> urls) {
-        if (value instanceof Map<?, ?> map) {
-            map.forEach((key, child) -> {
-                String name = String.valueOf(key);
-                if (child instanceof String text && (name.equals("url") || name.endsWith("_url"))) {
-                    urls.add(text);
-                } else {
-                    collectUrls(child, urls);
-                }
-            });
-        } else if (value instanceof List<?> list) {
-            list.forEach(element -> collectUrls(element, urls));
-        }
     }
 }

@@ -8,6 +8,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -73,10 +74,7 @@ final class SecuritySchemeConverter {
      */
     @Nullable
     Auth authFor(Map<?, ?> operation, String baseUrl) {
-        List<?> requirements = operation.containsKey("security")
-                ? NodeUtils.list(operation.get("security"))
-                : defaultRequirements;
-        for (Object requirement : requirements) {
+        for (Object requirement : requirements(operation)) {
             Map<?, ?> schemesOfRequirement = NodeUtils.object(requirement);
             if (schemesOfRequirement.size() != 1) {
                 continue;
@@ -85,10 +83,25 @@ final class SecuritySchemeConverter {
             String name = String.valueOf(entry.getKey());
             Auth auth = toAuth(name, NodeUtils.object(schemes.get(name)), NodeUtils.strings(entry.getValue()), baseUrl);
             if (auth != null) {
-                return authTools != null && compatible(auth, authTools) ? authTools : auth;
+                return preferSupplied(auth);
             }
         }
         return null;
+    }
+
+    private List<?> requirements(Map<?, ?> operation) {
+        if (operation.containsKey("security")) {
+            return NodeUtils.list(operation.get("security"));
+        }
+        return defaultRequirements;
+    }
+
+    /** Returns {@code authTools} when it matches the generated authentication, else the generated one. */
+    private Auth preferSupplied(Auth generated) {
+        if (authTools != null && compatible(generated, authTools)) {
+            return authTools;
+        }
+        return generated;
     }
 
     private @Nullable Auth toAuth(String name, Map<?, ?> scheme, List<String> requiredScopes, String baseUrl) {
@@ -96,12 +109,20 @@ final class SecuritySchemeConverter {
         if (kind == null) {
             return null;
         }
-        String suffix = schemeCountByKind.getOrDefault(kind, 0) > 1 ? "_" + variableSuffix(name) : "";
+        String suffix = suffix(kind, name);
         return switch (kind) {
             case API_KEY -> apiKey(scheme, suffix);
             case BASIC -> new BasicAuth(variable("USERNAME", suffix), variable("PASSWORD", suffix));
             case OAUTH2 -> oauth2(scheme, requiredScopes, suffix, baseUrl);
         };
+    }
+
+    /** Returns the variable suffix that tells apart several schemes of the same kind, or an empty string. */
+    private String suffix(Kind kind, String name) {
+        if (schemeCountByKind.getOrDefault(kind, 0) > 1) {
+            return "_" + variableSuffix(name);
+        }
+        return "";
     }
 
     private static ApiKeyAuth apiKey(Map<?, ?> scheme, String suffix) {
@@ -111,15 +132,20 @@ final class SecuritySchemeConverter {
         }
         String in = NodeUtils.string(scheme.get("in"));
         String name = NodeUtils.nonEmptyString(scheme.get("name"));
-        return new ApiKeyAuth(variable("API_KEY", suffix), name == null ? ApiKeyAuth.DEFAULT_VAR_NAME : name,
-                ApiKeyAuth.Location.valueOf(in == null ? "HEADER" : in.toUpperCase(Locale.ROOT)));
+        return new ApiKeyAuth(variable("API_KEY", suffix), Objects.requireNonNullElse(name,
+                ApiKeyAuth.DEFAULT_VAR_NAME),
+                ApiKeyAuth.Location.valueOf(Objects.requireNonNullElse(in, "HEADER")
+                        .toUpperCase(Locale.ROOT)));
     }
 
     private static OAuth2Auth oauth2(Map<?, ?> scheme, List<String> requiredScopes, String suffix, String baseUrl) {
         Map<?, ?> flow = clientCredentialsFlow(scheme);
         String tokenUrl = String.valueOf(flow.get("tokenUrl"));
         // The operation's required scopes are requested rather than every scope the flow defines (least privilege).
-        String scope = requiredScopes.isEmpty() ? null : String.join(" ", requiredScopes);
+        String scope = null;
+        if (!requiredScopes.isEmpty()) {
+            scope = String.join(" ", requiredScopes);
+        }
         return new OAuth2Auth(ServerUrlConverter.resolveAgainst(baseUrl, tokenUrl), variable("CLIENT_ID", suffix),
                 variable("CLIENT_SECRET", suffix), scope);
     }
@@ -131,16 +157,36 @@ final class SecuritySchemeConverter {
         }
         // The type values are case-sensitive in both OpenAPI 2.0 and 3.x.
         return switch (type) {
-            case "apiKey" -> isSupportedLocation(scheme.get("in")) ? Kind.API_KEY : null;
+            case "apiKey" -> apiKeyKind(scheme);
             case "basic" -> Kind.BASIC;
-            case "http" -> isHttpScheme(scheme, "basic")
-                    ? Kind.BASIC
-                    : isHttpScheme(scheme, "bearer") ? Kind.API_KEY : null;
-            case "oauth2" -> NodeUtils.nonEmptyString(clientCredentialsFlow(scheme).get("tokenUrl")) != null
-                    ? Kind.OAUTH2
-                    : null;
+            case "http" -> httpKind(scheme);
+            case "oauth2" -> oauth2Kind(scheme);
             default -> null;
         };
+    }
+
+    private static @Nullable Kind apiKeyKind(Map<?, ?> scheme) {
+        if (isSupportedLocation(scheme.get("in"))) {
+            return Kind.API_KEY;
+        }
+        return null;
+    }
+
+    private static @Nullable Kind httpKind(Map<?, ?> scheme) {
+        if (isHttpScheme(scheme, "basic")) {
+            return Kind.BASIC;
+        }
+        if (isHttpScheme(scheme, "bearer")) {
+            return Kind.API_KEY;
+        }
+        return null;
+    }
+
+    private static @Nullable Kind oauth2Kind(Map<?, ?> scheme) {
+        if (NodeUtils.nonEmptyString(clientCredentialsFlow(scheme).get("tokenUrl")) != null) {
+            return Kind.OAUTH2;
+        }
+        return null;
     }
 
     private static boolean isSupportedLocation(@Nullable Object in) {
@@ -156,7 +202,10 @@ final class SecuritySchemeConverter {
         if (scheme.containsKey("flows")) {
             return NodeUtils.object(NodeUtils.object(scheme.get("flows")).get("clientCredentials"));
         }
-        return "application".equals(scheme.get("flow")) ? scheme : Map.of();
+        if ("application".equals(scheme.get("flow"))) {
+            return scheme;
+        }
+        return Map.of();
     }
 
     private static boolean compatible(Auth generated, Auth supplied) {
@@ -165,9 +214,10 @@ final class SecuritySchemeConverter {
                 return false;
             }
             // Header names are case-insensitive (RFC 9110); query parameter and cookie names are not.
-            return expected.location() == ApiKeyAuth.Location.HEADER
-                    ? expected.varName().equalsIgnoreCase(actual.varName())
-                    : expected.varName().equals(actual.varName());
+            if (expected.location() == ApiKeyAuth.Location.HEADER) {
+                return expected.varName().equalsIgnoreCase(actual.varName());
+            }
+            return expected.varName().equals(actual.varName());
         }
         return generated.authType().equals(supplied.authType());
     }
@@ -177,6 +227,6 @@ final class SecuritySchemeConverter {
     }
 
     private static String variableSuffix(String schemeName) {
-        return schemeName.replaceAll("[^A-Za-z0-9]+", "_").toUpperCase(Locale.ROOT);
+        return TextUtils.replaceNonAlphanumericRuns(schemeName).toUpperCase(Locale.ROOT);
     }
 }

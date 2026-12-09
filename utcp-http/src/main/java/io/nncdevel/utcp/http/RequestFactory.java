@@ -27,8 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -37,8 +36,6 @@ import org.jspecify.annotations.Nullable;
  * are safe for concurrent use.
  */
 final class RequestFactory {
-
-    private static final Pattern PATH_PLACEHOLDER = Pattern.compile("\\{([^{}]+)\\}");
 
     private static final String CONTENT_TYPE = "Content-Type";
 
@@ -88,20 +85,20 @@ final class RequestFactory {
         String url = substitutePath(spec.urlTemplate(), remaining);
 
         String bodyField = spec.bodyField();
-        Object body = bodyField == null ? null : remaining.remove(bodyField);
+        Object body = null;
+        if (bodyField != null) {
+            body = remaining.remove(bodyField);
+        }
 
         Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Map<String, String> staticHeaders = spec.headers();
         if (staticHeaders != null) {
             headers.putAll(staticHeaders);
         }
-        List<String> headerFields = spec.headerFields();
-        if (headerFields != null) {
-            for (String field : headerFields) {
-                Object value = remaining.remove(field);
-                if (value != null) {
-                    headers.put(field, toText(value));
-                }
+        for (String field : Objects.requireNonNullElse(spec.headerFields(), List.<String>of())) {
+            Object value = remaining.remove(field);
+            if (value != null) {
+                headers.put(field, toText(value));
             }
         }
 
@@ -131,13 +128,14 @@ final class RequestFactory {
     }
 
     /**
-     * Drops the cached token of an OAuth2 configuration after the server rejected it, so the next call fetches a new
-     * one.
+     * Drops the cached token of an OAuth2 configuration when the server rejected it with 401, so the next call fetches
+     * a new one.
      *
-     * @param auth the authentication of the rejected request, or {@code null}
+     * @param auth the authentication of the request, or {@code null}
+     * @param statusCode the status code of the response
      */
-    void tokenRejected(@Nullable Auth auth) {
-        if (auth instanceof OAuth2Auth oauth2) {
+    void tokenRejected(@Nullable Auth auth, int statusCode) {
+        if (statusCode == HttpResponses.UNAUTHORIZED && auth instanceof OAuth2Auth oauth2) {
             tokens.invalidate(oauth2);
         }
     }
@@ -163,28 +161,62 @@ final class RequestFactory {
     }
 
     private String substitutePath(String template, Map<String, @Nullable Object> remaining) {
-        Matcher matcher = PATH_PLACEHOLDER.matcher(template);
-        StringBuilder sb = new StringBuilder();
-        while (matcher.find()) {
-            String name = matcher.group(1);
+        return replacePathPlaceholders(template, name -> {
             Object value = remaining.remove(name);
             if (value == null) {
                 throw new UtcpException("Missing required path parameter: " + name);
             }
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(encode(toText(value))));
+            return encode(toText(value));
+        });
+    }
+
+    /**
+     * Replaces every placeholder <code>{name}</code> of a path template, left to right. A name is at least one
+     * character and contains no brace; a brace that does not open such a placeholder is kept as text.
+     *
+     * @param template the path template
+     * @param replacement maps a placeholder name to its replacement text
+     * @return the template with every placeholder replaced
+     */
+    static String replacePathPlaceholders(String template, UnaryOperator<String> replacement) {
+        StringBuilder sb = new StringBuilder(template.length());
+        int copied = 0;
+        int open = template.indexOf('{');
+        while (open >= 0) {
+            int close = placeholderEnd(template, open);
+            if (close < 0) {
+                open = template.indexOf('{', open + 1);
+                continue;
+            }
+            sb.append(template, copied, open).append(replacement.apply(template.substring(open + 1, close)));
+            copied = close + 1;
+            open = template.indexOf('{', copied);
         }
-        matcher.appendTail(sb);
-        return sb.toString();
+        return sb.append(template, copied, template.length()).toString();
+    }
+
+    /** Returns the index of the brace that closes a placeholder opened at {@code open}, or -1 when there is none. */
+    private static int placeholderEnd(String template, int open) {
+        int i = open + 1;
+        while (i < template.length() && template.charAt(i) != '{' && template.charAt(i) != '}') {
+            i++;
+        }
+        if (i == open + 1 || i == template.length() || template.charAt(i) == '{') {
+            return -1;
+        }
+        return i;
     }
 
     private void addQueryParameter(List<String> query, String name, @Nullable Object value) {
         if (value instanceof List<?> list) {
-            for (Object element : list) {
-                if (element != null) {
-                    query.add(encode(name) + "=" + encode(toText(element)));
-                }
-            }
-        } else if (value != null) {
+            list.forEach(element -> addQueryValue(query, name, element));
+        } else {
+            addQueryValue(query, name, value);
+        }
+    }
+
+    private void addQueryValue(List<String> query, String name, @Nullable Object value) {
+        if (value != null) {
             query.add(encode(name) + "=" + encode(toText(value)));
         }
     }
@@ -213,21 +245,29 @@ final class RequestFactory {
         }
     }
 
+    private String encodeForm(Map<?, ?> fields) {
+        StringJoiner form = new StringJoiner("&");
+        for (Map.Entry<?, ?> field : fields.entrySet()) {
+            Object value = field.getValue();
+            if (value != null) {
+                form.add(formEncode(String.valueOf(field.getKey())) + "=" + formEncode(toText(value)));
+            }
+        }
+        return form.toString();
+    }
+
     private String encodeBody(Object body, String contentType) {
         String mediaType = mediaType(contentType);
         if (isJson(mediaType)) {
             return codec.writeJson(body);
         }
         if (mediaType.equals(FORM_MEDIA_TYPE) && body instanceof Map<?, ?> fields) {
-            StringJoiner form = new StringJoiner("&");
-            fields.forEach((name, value) -> {
-                if (value != null) {
-                    form.add(formEncode(String.valueOf(name)) + "=" + formEncode(toText(value)));
-                }
-            });
-            return form.toString();
+            return encodeForm(fields);
         }
-        return body instanceof String text ? text : codec.writeJson(body);
+        if (body instanceof String text) {
+            return text;
+        }
+        return codec.writeJson(body);
     }
 
     /**
@@ -238,7 +278,11 @@ final class RequestFactory {
      */
     static String mediaType(String contentType) {
         int semicolon = contentType.indexOf(';');
-        return (semicolon < 0 ? contentType : contentType.substring(0, semicolon)).strip().toLowerCase(Locale.ROOT);
+        String type = contentType;
+        if (semicolon >= 0) {
+            type = contentType.substring(0, semicolon);
+        }
+        return type.strip().toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -256,10 +300,21 @@ final class RequestFactory {
             return url;
         }
         int hash = url.indexOf('#');
-        String base = hash < 0 ? url : url.substring(0, hash);
-        String fragment = hash < 0 ? "" : url.substring(hash);
-        String separator = base.indexOf('?') < 0 ? "?" : base.endsWith("?") || base.endsWith("&") ? "" : "&";
-        return base + separator + String.join("&", query) + fragment;
+        if (hash >= 0) {
+            return appendQuery(url.substring(0, hash), query) + url.substring(hash);
+        }
+        return url + querySeparator(url) + String.join("&", query);
+    }
+
+    /** Returns what goes between a URL without fragment and the parameters appended to its query. */
+    private static String querySeparator(String base) {
+        if (base.indexOf('?') < 0) {
+            return "?";
+        }
+        if (base.endsWith("?") || base.endsWith("&")) {
+            return "";
+        }
+        return "&";
     }
 
     /** Percent-encodes every character except the unreserved ones, so that a space becomes {@code %20}. */

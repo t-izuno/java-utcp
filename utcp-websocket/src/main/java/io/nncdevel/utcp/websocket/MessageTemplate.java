@@ -5,8 +5,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -23,7 +21,9 @@ import org.jspecify.annotations.Nullable;
  */
 final class MessageTemplate {
 
-    private static final Pattern PLACEHOLDER = Pattern.compile("UTCP_ARG_(.+?)_UTCP_ARG");
+    private static final String PREFIX = "UTCP_ARG_";
+
+    private static final String SUFFIX = "_UTCP_ARG";
 
     private final JsonCodec codec;
 
@@ -78,17 +78,63 @@ final class MessageTemplate {
     }
 
     private String substitute(String text, Map<String, ?> args, boolean jsonStringContext) {
-        Matcher matcher = PLACEHOLDER.matcher(text);
         StringBuilder sb = new StringBuilder(text.length());
-        while (matcher.find()) {
-            String name = matcher.group(1);
-            String replacement = args.containsKey(name)
-                    ? argumentText(args.get(name), jsonStringContext)
-                    : matcher.group();
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+        int copied = 0;
+        int start = text.indexOf(PREFIX);
+        while (start >= 0) {
+            int end = placeholderEnd(text, start);
+            if (end < 0) {
+                start = text.indexOf(PREFIX, start + 1);
+                continue;
+            }
+            String name = text.substring(start + PREFIX.length(), end - SUFFIX.length());
+            sb.append(text, copied, start).append(replacement(text.substring(start, end), name, args,
+                    jsonStringContext));
+            copied = end;
+            start = text.indexOf(PREFIX, end);
         }
-        matcher.appendTail(sb);
-        return sb.toString();
+        return sb.append(text, copied, text.length()).toString();
+    }
+
+    /**
+     * Returns the index just after the placeholder that starts at {@code start}: the name is the shortest non-empty
+     * text up to {@code _UTCP_ARG} and contains no line terminator.
+     *
+     * @param text the text
+     * @param start the index of {@code UTCP_ARG_} in the text
+     * @return the end index, or -1 when no placeholder starts there
+     */
+    static int placeholderEnd(String text, int start) {
+        int nameStart = start + PREFIX.length();
+        int suffix = text.indexOf(SUFFIX, nameStart + 1);
+        if (suffix < 0 || containsLineTerminator(text, nameStart, suffix)) {
+            return -1;
+        }
+        return suffix + SUFFIX.length();
+    }
+
+    private static boolean containsLineTerminator(String text, int from, int to) {
+        for (int i = from; i < to; i++) {
+            if (isLineTerminator(text.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Tells whether a character ends a line: LF, CR, NEL, LINE SEPARATOR, or PARAGRAPH SEPARATOR. */
+    private static boolean isLineTerminator(char ch) {
+        return ch == '\n' || ch == '\r' || ch == '\u0085' || ch == '\u2028' || ch == '\u2029';
+    }
+
+    /**
+     * Returns the text of the argument a placeholder names, or the placeholder itself when no argument has the name.
+     */
+    private String replacement(String placeholder, String name, Map<String, ?> args, boolean jsonStringContext) {
+        if (!args.containsKey(name)) {
+            return placeholder;
+        }
+        return argumentText(args.get(name), jsonStringContext);
     }
 
     private String argumentText(@Nullable Object value, boolean jsonStringContext) {

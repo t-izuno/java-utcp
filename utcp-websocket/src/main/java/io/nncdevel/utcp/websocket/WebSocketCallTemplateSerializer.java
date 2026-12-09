@@ -6,6 +6,7 @@ import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.websocket.WebSocketCallTemplate.ResponseFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,7 +34,7 @@ public final class WebSocketCallTemplateSerializer implements Serializer<WebSock
         Map<String, String> headers = map.optStringMap("headers");
         return new WebSocketCallTemplate(map.callTemplateName(), map.requireString("url"), message,
                 map.optString("protocol"), map.optBoolean("keep_alive", true), responseFormat(map), timeout,
-                headers == null ? Map.of() : headers, map.stringList("header_fields"), map.callTemplateAuth(),
+                Objects.requireNonNullElse(headers, Map.of()), map.stringList("header_fields"), map.callTemplateAuth(),
                 map.allowedCommunicationProtocols());
     }
 
@@ -45,7 +46,9 @@ public final class WebSocketCallTemplateSerializer implements Serializer<WebSock
         putIfPresent(map, "protocol", value.protocol());
         map.put("keep_alive", value.keepAlive());
         ResponseFormat format = value.responseFormat();
-        putIfPresent(map, "response_format", format == null ? null : format.value());
+        if (format != null) {
+            map.put("response_format", format.value());
+        }
         map.put("timeout", value.timeout());
         if (!value.headers().isEmpty()) {
             map.put("headers", value.headers());

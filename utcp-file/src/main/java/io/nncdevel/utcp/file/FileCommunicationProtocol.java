@@ -152,8 +152,7 @@ public final class FileCommunicationProtocol implements CommunicationProtocol {
 
     private Map<String, Object> parse(RootConfinedFiles.Content content) {
         JsonCodec codec = registry.jsonCodec();
-        Path fileName = content.path().getFileName();
-        String name = fileName == null ? "" : fileName.toString().toLowerCase(Locale.ROOT);
+        String name = Objects.toString(content.path().getFileName(), "").toLowerCase(Locale.ROOT);
         if (name.endsWith(".json")) {
             return codec.parseJsonObject(content.text());
         }

@@ -108,9 +108,9 @@ public record WebSocketCallTemplate(String name, String url, @Nullable Object me
         }
         headers = Collections.unmodifiableMap(new LinkedHashMap<>(headers));
         headerFields = List.copyOf(headerFields);
-        allowedCommunicationProtocols = allowedCommunicationProtocols == null
-                ? null
-                : List.copyOf(allowedCommunicationProtocols);
+        if (allowedCommunicationProtocols != null) {
+            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
+        }
     }
 
     @Override

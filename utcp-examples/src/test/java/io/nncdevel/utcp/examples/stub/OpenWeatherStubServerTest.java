@@ -144,6 +144,38 @@ class OpenWeatherStubServerTest {
     }
 
     @Test
+    void emptyPairsAtTheStartTheEndAndInTheMiddleAreSkipped() throws Exception {
+        get("/data/2.5/weather?&lat=35.68&&lon=139.69&appid=" + KEY + "&");
+
+        assertThat(server.requests().get(0).query()).containsOnlyKeys("lat", "lon", "appid");
+    }
+
+    @Test
+    void onlyTheFirstEqualsSignSeparatesNameAndValue() throws Exception {
+        get("/data/2.5/weather?x=a=b&empty=&=nameless&lat=35.68&lon=139.69&appid=" + KEY);
+
+        OpenWeatherStubServer.RecordedRequest request = server.requests().get(0);
+        assertThat(request.parameter("x")).contains("a=b");
+        assertThat(request.parameter("empty")).contains("");
+        assertThat(request.parameter("")).contains("nameless");
+    }
+
+    @Test
+    void aRequestWithoutQueryHasNoParameters() throws Exception {
+        get("/data/2.5/weather");
+        get("/data/2.5/weather?");
+
+        assertThat(server.requests()).allSatisfy(request -> assertThat(request.query()).isEmpty());
+    }
+
+    @Test
+    void anEncodedAmpersandStaysInsideTheValue() throws Exception {
+        get("/geo/1.0/direct?q=A%26B&appid=" + KEY);
+
+        assertThat(server.requests().get(0).parameter("q")).contains("A&B");
+    }
+
+    @Test
     void wrongApiKeyReturns401WithJsonBody() throws Exception {
         HttpResponse<String> response = get("/data/2.5/weather?lat=35.68&lon=139.69&appid=wrong");
 

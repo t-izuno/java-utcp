@@ -73,11 +73,15 @@ public record StreamableHttpCallTemplate(String name, String url, String httpMet
         if (timeout <= 0) {
             throw new IllegalArgumentException("timeout must be positive: " + timeout);
         }
-        headers = headers == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(headers));
-        headerFields = headerFields == null ? null : List.copyOf(headerFields);
-        allowedCommunicationProtocols = allowedCommunicationProtocols == null
-                ? null
-                : List.copyOf(allowedCommunicationProtocols);
+        if (headers != null) {
+            headers = Collections.unmodifiableMap(new LinkedHashMap<>(headers));
+        }
+        if (headerFields != null) {
+            headerFields = List.copyOf(headerFields);
+        }
+        if (allowedCommunicationProtocols != null) {
+            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
+        }
     }
 
     @Override

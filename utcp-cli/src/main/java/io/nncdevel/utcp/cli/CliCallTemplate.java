@@ -5,6 +5,7 @@ import io.nncdevel.utcp.data.auth.Auth;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -44,11 +45,15 @@ public record CliCallTemplate(String name, List<CommandStep> commands, @Nullable
         if (commands.isEmpty()) {
             throw new IllegalArgumentException("commands must not be empty");
         }
-        envVars = envVars == null ? null : Map.copyOf(envVars);
-        inheritEnvVars = inheritEnvVars == null ? null : List.copyOf(inheritEnvVars);
-        allowedCommunicationProtocols = allowedCommunicationProtocols == null
-                ? null
-                : List.copyOf(allowedCommunicationProtocols);
+        if (envVars != null) {
+            envVars = Map.copyOf(envVars);
+        }
+        if (inheritEnvVars != null) {
+            inheritEnvVars = List.copyOf(inheritEnvVars);
+        }
+        if (allowedCommunicationProtocols != null) {
+            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
+        }
     }
 
     /**
@@ -75,8 +80,9 @@ public record CliCallTemplate(String name, List<CommandStep> commands, @Nullable
     @Override
     public String toString() {
         // envVars may hold secrets after substitution, so only their names are shown.
+        Object envVarNames = Optional.ofNullable(envVars).map(Map::keySet).orElse(null);
         return "CliCallTemplate[name=" + name + ", commands=" + commands + ", envVars="
-                + (envVars == null ? null : envVars.keySet()) + ", inheritEnvVars=" + inheritEnvVars
+                + envVarNames + ", inheritEnvVars=" + inheritEnvVars
                 + ", workingDir=" + workingDir + ", allowedCommunicationProtocols=" + allowedCommunicationProtocols
                 + "]";
     }

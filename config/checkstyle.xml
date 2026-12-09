@@ -12,6 +12,20 @@
   <module name="JavadocPackage"/>
 
   <module name="TreeWalker">
+    <!-- Nesting limits from the coding standards (three levels is the hard cap; flatten with early returns) -->
+    <module name="NestedIfDepth">
+      <property name="max" value="2"/>
+    </module>
+    <module name="NestedForDepth">
+      <property name="max" value="1"/>
+    </module>
+    <module name="NestedTryDepth">
+      <property name="max" value="1"/>
+    </module>
+
+    <!-- The conditional operator is forbidden: each outcome gets its own line, so coverage shows which one ran -->
+    <module name="AvoidInlineConditionals"/>
+
     <!-- @SuppressWarnings is forbidden: fix the cause of the warning instead -->
     <module name="SuppressWarnings">
       <property name="format" value="^.*$"/>

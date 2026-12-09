@@ -302,19 +302,12 @@ final class TestWebSocketServer implements AutoCloseable {
         String receiveText() throws IOException {
             ByteArrayOutputStream message = new ByteArrayOutputStream();
             while (true) {
-                int first;
-                try {
-                    first = in.read();
-                } catch (SocketException e) {
-                    closedByPeer = true;
-                    return null;
-                }
+                int first = readFrameStart();
                 if (first < 0) {
                     closedByPeer = true;
                     return null;
                 }
                 int opcode = first & 0x0F;
-                boolean fin = (first & 0x80) != 0;
                 byte[] payload = readPayload();
                 if (opcode == OP_CLOSE) {
                     closedByPeer = true;
@@ -324,12 +317,22 @@ final class TestWebSocketServer implements AutoCloseable {
                     writeFrame(OP_PONG, payload, true);
                     continue;
                 }
-                if (opcode == OP_TEXT || opcode == OP_CONTINUATION) {
-                    message.writeBytes(payload);
-                    if (fin) {
-                        return message.toString(StandardCharsets.UTF_8);
-                    }
+                if (opcode != OP_TEXT && opcode != OP_CONTINUATION) {
+                    continue;
                 }
+                message.writeBytes(payload);
+                if ((first & 0x80) != 0) {
+                    return message.toString(StandardCharsets.UTF_8);
+                }
+            }
+        }
+
+        /** Reads the first byte of a frame, or {@code -1} when the connection is gone. */
+        private int readFrameStart() throws IOException {
+            try {
+                return in.read();
+            } catch (SocketException e) {
+                return -1;
             }
         }
 

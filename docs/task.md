@@ -76,17 +76,17 @@ related:
 | TASK-036 | ✅ | mcp のマニュアル単位 OAuth2（ベアラー付与、トークン検証）を実装する | TASK-035 |
 | TASK-037 | ✅ | websocket の URL 検証、接続、リダイレクト時の認証情報除去を実装する | TASK-021,TASK-026,TASK-027 |
 | TASK-038 | ✅ | websocket のメッセージテンプレート送信と応答形式の変換を実装する | TASK-037 |
-| TASK-039 | 🚧 | 4種のフレーミング方式に対応した tcp プロトコルを実装する | TASK-021 |
-| TASK-040 | 🚧 | 複数データグラムの応答を受け取る udp プロトコルを実装する | TASK-021 |
-| TASK-041 | ⏳ | プロトコルのモジュール間の依存規則と公開 API の規則を ArchUnit に追加する | TASK-024,TASK-025,TASK-031,TASK-033,TASK-036,TASK-038,TASK-039,TASK-040 |
-| TASK-042 | 🚧 | JSON 例の相互運用テストと、Python SDK の出力と比べる照合テストを作成する | TASK-024,TASK-025,TASK-029 |
-| TASK-043 | ⏳ | ローカル HTTP サーバーで登録から呼び出しまでを通す結合テストを作成する | TASK-030,TASK-031 |
+| TASK-039 | ✅ | 4種のフレーミング方式に対応した tcp プロトコルを実装する | TASK-021 |
+| TASK-040 | ✅ | 複数データグラムの応答を受け取る udp プロトコルを実装する | TASK-021 |
+| TASK-041 | ✅ | プロトコルのモジュール間の依存規則と公開 API の規則を ArchUnit に追加する | TASK-024,TASK-025,TASK-031,TASK-033,TASK-036,TASK-038,TASK-039,TASK-040 |
+| TASK-042 | ✅ | JSON 例の相互運用テストと、Python SDK の出力と比べる照合テストを作成する | TASK-024,TASK-025,TASK-029 |
+| TASK-043 | ✅ | ローカル HTTP サーバーで登録から呼び出しまでを通す結合テストを作成する | TASK-030,TASK-031 |
 | TASK-044 | ✅ | OpenWeatherMap の4つの API を模したテスト用スタブサーバーを作成する | TASK-013 |
-| TASK-045 | 🚧 | OpenWeatherMap の UTCP マニュアルと、file・text で読み込んで天気を取るサンプルを作成する | TASK-024,TASK-025,TASK-029,TASK-044 |
-| TASK-046 | 🚧 | OpenWeatherMap の OpenAPI 定義と、変換して天気を取るサンプルを作成する | TASK-023,TASK-025,TASK-029,TASK-044 |
-| TASK-047 | 🚧 | OpenWeatherMap を呼ぶコマンドと、cli プロトコルで呼び出すサンプルを作成する | TASK-033,TASK-044 |
-| TASK-048 | 🚧 | OpenWeatherMap を呼ぶ stdio の MCP サーバーと、mcp プロトコルのサンプルを作成する | TASK-036,TASK-044 |
-| TASK-049 | ⏳ | utcp-examples の README に無料 API キーの取得方法とサンプルの実行方法を書く | TASK-045,TASK-046,TASK-047,TASK-048 |
+| TASK-045 | ✅ | OpenWeatherMap の UTCP マニュアルと、file・text で読み込んで天気を取るサンプルを作成する | TASK-024,TASK-025,TASK-029,TASK-044 |
+| TASK-046 | ✅ | OpenWeatherMap の OpenAPI 定義と、変換して天気を取るサンプルを作成する | TASK-023,TASK-025,TASK-029,TASK-044 |
+| TASK-047 | ✅ | OpenWeatherMap を呼ぶコマンドと、cli プロトコルで呼び出すサンプルを作成する | TASK-033,TASK-044 |
+| TASK-048 | ✅ | OpenWeatherMap を呼ぶ stdio の MCP サーバーと、mcp プロトコルのサンプルを作成する | TASK-036,TASK-044 |
+| TASK-049 | 🚧 | utcp-examples の README に無料 API キーの取得方法とサンプルの実行方法を書く | TASK-045,TASK-046,TASK-047,TASK-048 |
 | TASK-050 | ⏳ | ルートの README に導入方法、モジュール一覧、検証方法、サンプルへの案内を書く | TASK-049 |
 
 ## タスク詳細（補足が必要な場合のみ）
@@ -167,7 +167,7 @@ related:
 
 ### TASK-041
 
-- 補足: プロトコルのモジュールがコアの `impl` と `client` に依存しないこと、プロトコルのモジュールどうしが依存しないこと（`utcp-openapi` を除く）、`utcp-examples` にどのモジュールも依存しないことを検査する
+- 補足: プロトコルのモジュールがコアの許可したパッケージ（`spi`、`data`、`exception`、`registry`、`client`、`json`、`security`、`annotation`）だけを使い、`impl` とルートの `Utcp` に依存しないこと、プロトコルのモジュールどうしが依存しないこと（`utcp-openapi` を除く）、`utcp-examples` にどのモジュールも依存しないことを検査する
 
 ### TASK-042
 

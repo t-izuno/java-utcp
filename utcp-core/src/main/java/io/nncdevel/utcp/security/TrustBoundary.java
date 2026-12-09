@@ -322,26 +322,38 @@ public final class TrustBoundary {
         collectUrls(callTemplateMap, endpoints);
         Object type = callTemplateMap.get("call_template_type");
         if (("tcp".equals(type) || "udp".equals(type)) && callTemplateMap.get("host") instanceof String host) {
-            String hostPart = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
-            Object port = callTemplateMap.get("port");
-            endpoints.add(type + "://" + hostPart + (port instanceof Number || port instanceof String ? ":" + port
-                    : ""));
+            endpoints.add(socketEndpoint(String.valueOf(type), host, callTemplateMap.get("port")));
         }
         return endpoints;
     }
 
+    private static String socketEndpoint(String type, String host, @org.jspecify.annotations.Nullable Object port) {
+        StringBuilder endpoint = new StringBuilder().append(type).append("://");
+        if (host.contains(":") && !host.startsWith("[")) {
+            endpoint.append('[').append(host).append(']');
+        } else {
+            endpoint.append(host);
+        }
+        if (port instanceof Number || port instanceof String) {
+            endpoint.append(':').append(port);
+        }
+        return endpoint.toString();
+    }
+
     private static void collectUrls(@org.jspecify.annotations.Nullable Object value, List<String> endpoints) {
         if (value instanceof Map<?, ?> map) {
-            map.forEach((key, child) -> {
-                String name = String.valueOf(key);
-                if (child instanceof String text && (name.equals("url") || name.endsWith("_url"))) {
-                    endpoints.add(text);
-                } else {
-                    collectUrls(child, endpoints);
-                }
-            });
+            map.forEach((key, child) -> collectUrl(String.valueOf(key), child, endpoints));
         } else if (value instanceof List<?> list) {
             list.forEach(element -> collectUrls(element, endpoints));
+        }
+    }
+
+    private static void collectUrl(String name, @org.jspecify.annotations.Nullable Object child,
+            List<String> endpoints) {
+        if (child instanceof String text && (name.equals("url") || name.endsWith("_url"))) {
+            endpoints.add(text);
+        } else {
+            collectUrls(child, endpoints);
         }
     }
 
@@ -388,12 +400,50 @@ public final class TrustBoundary {
 
     private static String hostOfAuthority(String authority) {
         String hostPort = authority.substring(authority.lastIndexOf('@') + 1);
-        if (hostPort.startsWith("[")) {
-            int close = hostPort.indexOf(']');
-            return close < 0 ? hostPort : hostPort.substring(0, close + 1);
+        if (!hostPort.startsWith("[")) {
+            return before(hostPort, ':');
         }
-        int colon = hostPort.indexOf(':');
-        return colon < 0 ? hostPort : hostPort.substring(0, colon);
+        int close = hostPort.indexOf(']');
+        if (close < 0) {
+            return hostPort;
+        }
+        return hostPort.substring(0, close + 1);
+    }
+
+    /**
+     * Returns the text before the first separator.
+     *
+     * @param text the text
+     * @param separator the separator
+     * @return the text up to the first separator, or the whole text when it has none
+     */
+    static String before(String text, char separator) {
+        int index = text.indexOf(separator);
+        if (index < 0) {
+            return text;
+        }
+        return text.substring(0, index);
+    }
+
+    /**
+     * Splits a text at every separator. Empty parts are kept, so the result has one more element than the text has
+     * separators.
+     *
+     * @param text the text
+     * @param separator the separator
+     * @return the parts
+     */
+    static List<String> split(String text, char separator) {
+        List<String> parts = new ArrayList<>();
+        int start = 0;
+        int index = text.indexOf(separator);
+        while (index >= 0) {
+            parts.add(text.substring(start, index));
+            start = index + 1;
+            index = text.indexOf(separator, start);
+        }
+        parts.add(text.substring(start));
+        return parts;
     }
 
     private static boolean isLoopbackIpv4(long address) {
@@ -401,8 +451,7 @@ public final class TrustBoundary {
     }
 
     private static boolean isLoopbackIpv6(String literal) {
-        int zone = literal.indexOf('%');
-        String address = zone < 0 ? literal : literal.substring(0, zone);
+        String address = before(literal, '%');
         if (address.isEmpty() || !address.chars()
                 .allMatch(c -> c < ASCII_LIMIT && (Character.digit(c, HEXADECIMAL) >= 0 || c == ':' || c == '.'))) {
             return false;
@@ -425,23 +474,25 @@ public final class TrustBoundary {
         if (text.isEmpty()) {
             return OptionalLong.empty();
         }
-        String[] parts = text.split("\\.", -1);
-        if (parts.length > MAX_IPV4_PARTS) {
+        List<String> parts = split(text, '.');
+        if (parts.size() > MAX_IPV4_PARTS) {
             return OptionalLong.empty();
         }
         long address = 0;
-        for (int i = 0; i < parts.length; i++) {
-            OptionalLong part = parseIpv4Part(parts[i]);
+        for (int i = 0; i < parts.size(); i++) {
+            OptionalLong part = parseIpv4Part(parts.get(i));
             if (part.isEmpty()) {
                 return OptionalLong.empty();
             }
             long value = part.getAsLong();
-            boolean last = i == parts.length - 1;
-            int bits = last ? BYTE_BITS * (MAX_IPV4_PARTS - i) : BYTE_BITS;
+            int bits = BYTE_BITS;
+            if (i == parts.size() - 1) {
+                bits = BYTE_BITS * (MAX_IPV4_PARTS - i);
+            }
             if (value >= 1L << bits) {
                 return OptionalLong.empty();
             }
-            address = last ? address << bits | value : address << BYTE_BITS | value;
+            address = address << bits | value;
         }
         return OptionalLong.of(address);
     }

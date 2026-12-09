@@ -1,0 +1,151 @@
+{
+  "utcp_version": "1.2.0",
+  "manual_version": "1.0.0",
+  "tools": [
+    {
+      "name": "getOrder",
+      "description": "Get an order",
+      "inputs": {
+        "properties": {
+          "orderId": {
+            "description": "",
+            "type": "string"
+          },
+          "expand": {
+            "description": "",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "orderId"
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1.0
+          }
+        },
+        "required": [
+          "item"
+        ]
+      },
+      "tags": [
+        "orders"
+      ],
+      "tool_call_template": {
+        "name": "Order_Service",
+        "call_template_type": "http",
+        "auth": {
+          "auth_type": "api_key",
+          "api_key": "${API_KEY_0}",
+          "var_name": "X-Order-Key",
+          "location": "header"
+        },
+        "http_method": "GET",
+        "url": "/orders/{orderId}",
+        "content_type": "application/json"
+      }
+    },
+    {
+      "name": "createOrder",
+      "description": "Create an order",
+      "inputs": {
+        "properties": {
+          "body": {
+            "description": "Request body",
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "item": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1.0
+              }
+            },
+            "required": [
+              "item"
+            ]
+          },
+          "X-Request-Id": {
+            "description": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1.0
+          }
+        },
+        "required": [
+          "item"
+        ]
+      },
+      "tags": [],
+      "tool_call_template": {
+        "name": "Order_Service",
+        "call_template_type": "http",
+        "auth": {
+          "auth_type": "oauth2",
+          "token_url": "https://auth.orders.example.com/token",
+          "client_id": "${CLIENT_ID_1}",
+          "client_secret": "${CLIENT_SECRET_1}",
+          "scope": "orders:read orders:write"
+        },
+        "http_method": "POST",
+        "url": "/orders",
+        "content_type": "application/json",
+        "body_field": "body",
+        "header_fields": [
+          "X-Request-Id"
+        ]
+      }
+    },
+    {
+      "name": "reindex",
+      "description": "Rebuilds the search index.",
+      "inputs": {
+        "properties": {}
+      },
+      "outputs": {},
+      "tags": [],
+      "tool_call_template": {
+        "name": "Order_Service",
+        "call_template_type": "http",
+        "auth": {
+          "auth_type": "basic",
+          "username": "${USERNAME_2}",
+          "password": "${PASSWORD_2}"
+        },
+        "http_method": "POST",
+        "url": "/admin/reindex",
+        "content_type": "application/json"
+      }
+    }
+  ]
+}

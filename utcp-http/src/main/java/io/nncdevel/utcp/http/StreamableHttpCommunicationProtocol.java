@@ -121,7 +121,7 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
             stream.forEachRemaining(values::add);
         }
         return switch (opened.kind()) {
-            case JSON -> values.isEmpty() ? null : values.getFirst();
+            case JSON -> firstOrNull(values);
             case NDJSON -> values;
             case BINARY -> join(values);
         };
@@ -154,9 +154,7 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
                     .ofInputStream(), prepared.credentials(), CONTEXT);
             if (!HttpResponses.isSuccess(response.statusCode())) {
                 String body = HttpResponses.readErrorBody(response.body());
-                if (response.statusCode() == HttpResponses.UNAUTHORIZED) {
-                    requests.tokenRejected(spec.auth());
-                }
+                requests.tokenRejected(spec.auth(), response.statusCode());
                 throw HttpResponses.statusError("Call of tool '" + toolName + "'", response, body);
             }
             String mediaType = HttpResponses.mediaType(response);
@@ -165,11 +163,7 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
                 return new Opened(Kind.NDJSON, ToolStream.of(new LineIterator(body), () -> closeQuietly(body)));
             }
             if (RequestFactory.isJson(mediaType)) {
-                String text;
-                try (body) {
-                    text = new String(body.readAllBytes(), StandardCharsets.UTF_8);
-                }
-                return new Opened(Kind.JSON, ToolStream.of(Collections.singletonList(parse(text))));
+                return new Opened(Kind.JSON, ToolStream.of(Collections.singletonList(parse(readText(body)))));
             }
             return new Opened(Kind.BINARY, ToolStream.of(new ChunkIterator(body, template.chunkSize()),
                     () -> closeQuietly(body)));
@@ -178,6 +172,19 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new UtcpException("Call of tool '" + toolName + "' was interrupted", e);
+        }
+    }
+
+    private static @Nullable Object firstOrNull(List<@Nullable Object> values) {
+        if (values.isEmpty()) {
+            return null;
+        }
+        return values.getFirst();
+    }
+
+    private static String readText(InputStream body) throws IOException {
+        try (body) {
+            return new String(body.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 

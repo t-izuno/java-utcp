@@ -392,6 +392,31 @@
             </execution>
           </executions>
         </plugin>
+        <!-- PMD: nesting rules that Checkstyle cannot express (collapsible if statements), main and test sources -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-pmd-plugin</artifactId>
+          <version>3.28.0</version>
+          <configuration>
+            <rulesets>
+              <ruleset>${maven.multiModuleProjectDirectory}/config/pmd-ruleset.xml</ruleset>
+            </rulesets>
+            <includeTests>true</includeTests>
+            <printFailingErrors>true</printFailingErrors>
+            <failOnViolation>true</failOnViolation>
+            <linkXRef>false</linkXRef>
+            <targetJdk>${maven.compiler.release}</targetJdk>
+          </configuration>
+          <executions>
+            <execution>
+              <id>pmd-check</id>
+              <phase>verify</phase>
+              <goals>
+                <goal>check</goal>
+              </goals>
+            </execution>
+          </executions>
+        </plugin>
         <!-- Javadoc generation with doclint: broken references, HTML errors, and missing tags fail the build -->
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>

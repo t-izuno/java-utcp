@@ -111,9 +111,7 @@ public final class HttpCommunicationProtocol implements CommunicationProtocol {
             HttpResponse<String> response = client.send(prepared.request(), HttpResponse.BodyHandlers.ofString(),
                     prepared.credentials(), CONTEXT);
             if (!HttpResponses.isSuccess(response.statusCode())) {
-                if (response.statusCode() == HttpResponses.UNAUTHORIZED) {
-                    requests.tokenRejected(spec.auth());
-                }
+                requests.tokenRejected(spec.auth(), response.statusCode());
                 throw HttpResponses.statusError("Call of tool '" + toolName + "'", response, response.body());
             }
             return parseBody(response);

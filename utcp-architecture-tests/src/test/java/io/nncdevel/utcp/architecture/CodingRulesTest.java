@@ -7,6 +7,7 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.EvaluationResult;
 import io.nncdevel.utcp.architecture.fixture.coding.LoggingFixtures;
+import io.nncdevel.utcp.architecture.fixture.coding.RegexFixtures;
 import io.nncdevel.utcp.architecture.fixture.coding.UtilsFixtures;
 import io.nncdevel.utcp.examples.fixture.ConsoleExample;
 import org.junit.jupiter.api.Test;
@@ -107,5 +108,31 @@ class CodingRulesTest {
                 LoggingFixtures.UsesJavaUtilLogging.class);
 
         assertThat(result.hasViolation()).isTrue();
+    }
+
+    @Test
+    void rejects_regex_package_string_regex_methods_method_references_and_scanner_patterns() {
+        EvaluationResult result = evaluate(CodingRules.NO_REGULAR_EXPRESSIONS, RegexFixtures.UsesPattern.class,
+                RegexFixtures.UsesStringMatches.class, RegexFixtures.UsesStringReplaceAll.class,
+                RegexFixtures.UsesStringSplit.class, RegexFixtures.UsesMethodReference.class,
+                RegexFixtures.UsesScannerDelimiter.class);
+
+        assertThat(result.getFailureReport().getDetails())
+                .anySatisfy(d -> assertThat(d).contains("UsesPattern").contains("java.util.regex.Pattern"))
+                .anySatisfy(d -> assertThat(d).contains("UsesStringMatches").contains("String.matches"))
+                .anySatisfy(d -> assertThat(d).contains("UsesStringReplaceAll").contains("String.replaceAll"))
+                .anySatisfy(d -> assertThat(d).contains("UsesStringReplaceAll").contains("String.replaceFirst"))
+                .anySatisfy(d -> assertThat(d).contains("UsesStringSplit").contains("String.split(java.lang.String)"))
+                .anySatisfy(
+                        d -> assertThat(d).contains("UsesStringSplit").contains("String.split(java.lang.String, int)"))
+                .anySatisfy(d -> assertThat(d).contains("UsesMethodReference").contains("String.matches"))
+                .anySatisfy(d -> assertThat(d).contains("UsesScannerDelimiter").contains("Scanner.useDelimiter"));
+    }
+
+    @Test
+    void accepts_map_and_list_replace_all_string_join_and_replace() {
+        EvaluationResult result = evaluate(CodingRules.NO_REGULAR_EXPRESSIONS, RegexFixtures.NoRegex.class);
+
+        assertThat(result.hasViolation()).isFalse();
     }
 }

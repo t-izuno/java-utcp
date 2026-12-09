@@ -1,6 +1,7 @@
 package io.nncdevel.utcp.cli;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Builds and launches scripts for one shell. Implementations are stateless.
@@ -55,6 +56,6 @@ interface ShellDialect {
      */
     static boolean isAppended(List<CommandStep> steps, int index) {
         Boolean explicit = steps.get(index).appendToFinalOutput();
-        return explicit != null ? explicit : index == steps.size() - 1;
+        return Objects.requireNonNullElse(explicit, index == steps.size() - 1);
     }
 }

@@ -68,18 +68,20 @@ final class RawServer implements AutoCloseable {
 
     RawServer(Script script) throws IOException {
         socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
-        acceptor = Thread.ofVirtual().start(() -> {
-            int index = 0;
-            while (!socket.isClosed()) {
-                try (Socket client = socket.accept()) {
-                    Map<String, String> headers = readHead(client);
-                    requests.add(headers);
-                    script.respond(index++, headers, new Connection(client.getOutputStream()));
-                } catch (IOException e) {
-                    // Closed socket or a client that went away; the next accept decides.
-                }
+        acceptor = Thread.ofVirtual().start(() -> acceptAll(script));
+    }
+
+    private void acceptAll(Script script) {
+        int index = 0;
+        while (!socket.isClosed()) {
+            try (Socket client = socket.accept()) {
+                Map<String, String> headers = readHead(client);
+                requests.add(headers);
+                script.respond(index++, headers, new Connection(client.getOutputStream()));
+            } catch (IOException e) {
+                // Closed socket or a client that went away; the next accept decides.
             }
-        });
+        }
     }
 
     private static Map<String, String> readHead(Socket client) throws IOException {

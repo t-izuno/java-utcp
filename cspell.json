@@ -15,7 +15,9 @@
     "mvnw",
     "mvnw.cmd",
     "config/eclipse-formatter.xml",
-    "cspell.json"
+    "cspell.json",
+    "**/src/test/resources/interop/source/**",
+    "**/src/test/resources/interop/expected/**"
   ],
   "patterns": [
     {
@@ -72,6 +74,7 @@
     "nullaway",
     "openweather",
     "PATHEXT",
+    "petstore",
     "PROGRAMDATA",
     "PSMODULEPATH",
     "puppycrawl",

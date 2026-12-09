@@ -16,7 +16,9 @@ import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -221,9 +223,8 @@ final class WebSocketConnector {
             return uri;
         }
         StringJoiner kept = new StringJoiner("&");
-        for (String pair : query.split("&", -1)) {
-            int equals = pair.indexOf('=');
-            String rawName = equals < 0 ? pair : pair.substring(0, equals);
+        for (String pair : queryPairs(query)) {
+            String rawName = parameterName(pair);
             // A java.net.URI only holds well-formed percent escapes, so decoding its raw query cannot fail.
             if (!names.contains(URLDecoder.decode(rawName, StandardCharsets.UTF_8))) {
                 kept.add(pair);
@@ -238,5 +239,38 @@ final class WebSocketConnector {
             sb.append('?').append(kept);
         }
         return URI.create(sb.toString());
+    }
+
+    /**
+     * Splits a raw query at every {@code &}, keeping empty pairs, including leading and trailing ones.
+     *
+     * @param query the raw query
+     * @return the pairs in order; one empty pair for an empty query
+     */
+    static List<String> queryPairs(String query) {
+        List<String> pairs = new ArrayList<>();
+        int from = 0;
+        int amp = query.indexOf('&');
+        while (amp >= 0) {
+            pairs.add(query.substring(from, amp));
+            from = amp + 1;
+            amp = query.indexOf('&', from);
+        }
+        pairs.add(query.substring(from));
+        return pairs;
+    }
+
+    /**
+     * Returns the raw name of a query pair: the text before its first {@code =}, or the whole pair without one.
+     *
+     * @param pair the raw pair
+     * @return the raw name
+     */
+    static String parameterName(String pair) {
+        int equals = pair.indexOf('=');
+        if (equals < 0) {
+            return pair;
+        }
+        return pair.substring(0, equals);
     }
 }

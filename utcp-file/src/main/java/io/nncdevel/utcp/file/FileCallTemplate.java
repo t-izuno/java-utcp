@@ -8,6 +8,7 @@ import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -44,9 +45,9 @@ public record FileCallTemplate(String name, String filePath, @Nullable Auth auth
         if (filePath.isEmpty()) {
             throw new IllegalArgumentException("filePath must not be empty");
         }
-        allowedCommunicationProtocols = allowedCommunicationProtocols == null
-                ? null
-                : List.copyOf(allowedCommunicationProtocols);
+        if (allowedCommunicationProtocols != null) {
+            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
+        }
     }
 
     /**
@@ -101,8 +102,7 @@ public record FileCallTemplate(String name, String filePath, @Nullable Auth auth
         public Map<String, Object> toMap(FileCallTemplate value, UtcpRegistry registry) {
             Map<String, Object> map = registry.callTemplateBaseMap(value);
             map.put("file_path", value.filePath());
-            Auth authTools = value.authTools();
-            map.put("auth_tools", authTools == null ? null : registry.authToMap(authTools));
+            map.put("auth_tools", Optional.ofNullable(value.authTools()).map(registry::authToMap).orElse(null));
             return map;
         }
     }

@@ -8,6 +8,7 @@ import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -41,9 +42,9 @@ public record TextCallTemplate(String name, String content, @Nullable String bas
     public TextCallTemplate {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(content, "content");
-        allowedCommunicationProtocols = allowedCommunicationProtocols == null
-                ? null
-                : List.copyOf(allowedCommunicationProtocols);
+        if (allowedCommunicationProtocols != null) {
+            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
+        }
     }
 
     /**
@@ -107,8 +108,7 @@ public record TextCallTemplate(String name, String content, @Nullable String bas
             Map<String, Object> map = registry.callTemplateBaseMap(value);
             map.put("content", value.content());
             map.put("base_url", value.baseUrl());
-            Auth authTools = value.authTools();
-            map.put("auth_tools", authTools == null ? null : registry.authToMap(authTools));
+            map.put("auth_tools", Optional.ofNullable(value.authTools()).map(registry::authToMap).orElse(null));
             return map;
         }
     }

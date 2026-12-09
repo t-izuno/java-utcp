@@ -11,6 +11,8 @@ import java.nio.file.Path;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DotEnvVariableLoaderTest {
 
@@ -121,5 +123,12 @@ class DotEnvVariableLoaderTest {
         };
 
         assertThat(loader.resolveAgainst(Path.of("/root"))).isSameAs(loader);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\n", "\r", "\r\n", "a", "a\n", "\na", "a\nb", "a\r\nb", "a\rb", "a\r\r\nb",
+            "a\n\nb", "a\r\n\r\nb", "a\r", "\r\r", "ä\r\nö"})
+    void linesSplitAtLineFeedsLikeTheReplacedPattern(String content) {
+        assertThat(DotEnvVariableLoader.lines(content)).containsExactly(content.split("\r?\n", -1));
     }
 }

@@ -4,7 +4,9 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
+import com.tngtech.archunit.core.domain.AccessTarget.CodeUnitAccessTarget;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaCodeUnitAccess;
 import com.tngtech.archunit.core.domain.JavaConstructor;
 import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaMethod;
@@ -14,6 +16,9 @@ import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
 import com.tngtech.archunit.library.GeneralCodingRules;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 
 /**
  * General coding rules: logging goes through SLF4J, dates use {@code java.time}, and {@code *Helper} and {@code *Utils}
@@ -52,6 +57,20 @@ public final class CodingRules {
             .dependOnClassesThat()
             .resideInAPackage("org.joda.time..")
             .because("java.time is the one date-time model");
+
+    /**
+     * Forbids regular expressions in production code, because tests and coverage cannot show that a pattern is right.
+     * It rejects any dependency on {@code java.util.regex} and every call or method reference to a JDK method that
+     * takes a pattern as a string: {@code String#matches}, {@code #replaceAll}, {@code #replaceFirst}, {@code #split},
+     * and the {@code String} overloads of {@code Scanner#useDelimiter}, {@code #findInLine},
+     * {@code #findWithinHorizon}, {@code #hasNext}, {@code #next}, and {@code #skip}. Methods of the same name on other
+     * owners, such as {@code Map#replaceAll}, take no pattern and are allowed.
+     */
+    public static final ArchRule NO_REGULAR_EXPRESSIONS = noClasses().should()
+            .dependOnClassesThat()
+            .resideInAPackage("java.util.regex..")
+            .orShould(callRegexMethods())
+            .because("the correctness of a regular expression cannot be verified by tests or coverage");
 
     /**
      * Requires logger fields to be {@code private static final}: one logger per class, neither exposed nor reassigned.
@@ -111,6 +130,37 @@ public final class CodingRules {
             .allowEmptyShould(true);
 
     private CodingRules() {
+    }
+
+    private static final Set<String> STRING_REGEX_METHODS = Set.of("matches", "replaceAll", "replaceFirst", "split");
+
+    private static final Set<String> SCANNER_REGEX_METHODS = Set.of("useDelimiter", "findInLine", "findWithinHorizon",
+            "hasNext", "next", "skip");
+
+    private static ArchCondition<JavaClass> callRegexMethods() {
+        return new ArchCondition<>("call JDK methods that take a regular expression as a string") {
+            @Override
+            public void check(JavaClass item, ConditionEvents events) {
+                List<JavaCodeUnitAccess<?>> accesses = new ArrayList<>(item.getMethodCallsFromSelf());
+                accesses.addAll(item.getMethodReferencesFromSelf());
+                for (JavaCodeUnitAccess<?> access : accesses) {
+                    if (takesRegex(access.getTarget())) {
+                        events.add(SimpleConditionEvent.satisfied(access, access.getDescription()
+                                + " takes a regular expression. Fix: use String#replace, indexOf, or a character loop."));
+                    }
+                }
+            }
+        };
+    }
+
+    private static boolean takesRegex(CodeUnitAccessTarget target) {
+        String owner = target.getOwner().getName();
+        List<JavaClass> parameters = target.getRawParameterTypes();
+        if (owner.equals("java.lang.String")) {
+            return STRING_REGEX_METHODS.contains(target.getName());
+        }
+        return owner.equals("java.util.Scanner") && SCANNER_REGEX_METHODS.contains(target.getName())
+                && !parameters.isEmpty() && parameters.get(0).getName().equals("java.lang.String");
     }
 
     private static ArchCondition<JavaClass> haveACorrespondingClassInTheSamePackage() {

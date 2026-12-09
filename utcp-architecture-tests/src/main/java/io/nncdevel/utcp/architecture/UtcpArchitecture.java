@@ -92,6 +92,7 @@ public final class UtcpArchitecture {
         rules.put("NO_STANDARD_STREAMS", CodingRules.NO_STANDARD_STREAMS);
         rules.put("NO_JAVA_UTIL_LOGGING", CodingRules.NO_JAVA_UTIL_LOGGING);
         rules.put("NO_JODA_TIME", CodingRules.NO_JODA_TIME);
+        rules.put("NO_REGULAR_EXPRESSIONS", CodingRules.NO_REGULAR_EXPRESSIONS);
         rules.put("LOGGERS_ARE_PRIVATE_STATIC_FINAL", CodingRules.LOGGERS_ARE_PRIVATE_STATIC_FINAL);
         rules.put("HELPERS_HAVE_A_CORRESPONDING_CLASS", CodingRules.HELPERS_HAVE_A_CORRESPONDING_CLASS);
         rules.put("UTILS_ARE_FINAL", CodingRules.UTILS_ARE_FINAL);

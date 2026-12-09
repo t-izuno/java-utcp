@@ -30,7 +30,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,7 +60,6 @@ import org.slf4j.LoggerFactory;
 public final class UtcpClientImpl implements UtcpClient {
 
     private static final Logger LOG = LoggerFactory.getLogger(UtcpClientImpl.class);
-    private static final Pattern NON_NAME_CHARACTER = Pattern.compile("[^\\p{L}\\p{N}_]");
     private static final char TOOL_NAME_SEPARATOR = '.';
 
     private final Path rootDir;
@@ -161,12 +159,13 @@ public final class UtcpClientImpl implements UtcpClient {
     private void rollBack(List<Outcome> outcomes, RuntimeException failure) {
         for (Outcome outcome : outcomes) {
             RegisterManualResult result = outcome.result();
-            if (result != null && result.success()) {
-                try {
-                    deregisterManual(result.manualCallTemplate().name());
-                } catch (RuntimeException e) {
-                    failure.addSuppressed(e);
-                }
+            if (result == null || !result.success()) {
+                continue;
+            }
+            try {
+                deregisterManual(result.manualCallTemplate().name());
+            } catch (RuntimeException e) {
+                failure.addSuppressed(e);
             }
         }
         try {
@@ -177,10 +176,10 @@ public final class UtcpClientImpl implements UtcpClient {
     }
 
     private static RuntimeException addFailure(@Nullable RuntimeException first, Throwable next) {
-        RuntimeException asRuntime = next instanceof RuntimeException e
-                ? e
-                : new UtcpException(
-                        "Manual registration failed", next);
+        RuntimeException asRuntime = new UtcpException("Manual registration failed", next);
+        if (next instanceof RuntimeException e) {
+            asRuntime = e;
+        }
         if (first == null) {
             return asRuntime;
         }
@@ -196,7 +195,23 @@ public final class UtcpClientImpl implements UtcpClient {
      * @return the normalized name
      */
     static String normalizeManualName(String name) {
-        return NON_NAME_CHARACTER.matcher(name).replaceAll("_");
+        StringBuilder normalized = new StringBuilder(name.length());
+        name.codePoints().forEach(c -> normalized.appendCodePoint(nameCodePoint(c)));
+        return normalized.toString();
+    }
+
+    /** Keeps letters, numbers, and the underscore; any other code point becomes an underscore. */
+    private static int nameCodePoint(int c) {
+        if (Character.isLetter(c) || isNumber(c) || c == '_') {
+            return c;
+        }
+        return '_';
+    }
+
+    private static boolean isNumber(int c) {
+        int type = Character.getType(c);
+        return type == Character.DECIMAL_DIGIT_NUMBER || type == Character.LETTER_NUMBER
+                || type == Character.OTHER_NUMBER;
     }
 
     @Override
@@ -227,16 +242,7 @@ public final class UtcpClientImpl implements UtcpClient {
             if (!result.success()) {
                 return result;
             }
-            List<Tool> tools = new ArrayList<>();
-            for (Tool tool : result.manual().tools()) {
-                String toolType = tool.toolCallTemplate().callTemplateType();
-                if (isAllowed(template, toolType)) {
-                    tools.add(prefixed(tool, manualName));
-                } else {
-                    LOG.warn("Tool '{}' of manual '{}' uses the protocol '{}', which the manual does not allow; it is"
-                            + " not registered", tool.name(), manualName, toolType);
-                }
-            }
+            List<Tool> tools = allowedTools(template, result.manual().tools(), manualName);
             RegisterManualResult registered = new RegisterManualResult(template, result.manual().withTools(tools),
                     true, result.errors());
             repository.saveManual(template, registered.manual());
@@ -244,6 +250,21 @@ public final class UtcpClientImpl implements UtcpClient {
         } finally {
             manualsInRegistration.remove(manualName);
         }
+    }
+
+    /** Returns the tools whose protocol the manual allows, prefixed with the manual name; logs the others. */
+    private List<Tool> allowedTools(CallTemplate template, List<Tool> fetched, String manualName) {
+        List<Tool> tools = new ArrayList<>();
+        for (Tool tool : fetched) {
+            String toolType = tool.toolCallTemplate().callTemplateType();
+            if (isAllowed(template, toolType)) {
+                tools.add(prefixed(tool, manualName));
+            } else {
+                LOG.warn("Tool '{}' of manual '{}' uses the protocol '{}', which the manual does not allow; it is"
+                        + " not registered", tool.name(), manualName, toolType);
+            }
+        }
+        return tools;
     }
 
     private RegisterManualResult fetchManual(CommunicationProtocol protocol, CallTemplate template) {
@@ -266,11 +287,11 @@ public final class UtcpClientImpl implements UtcpClient {
         for (int i = 0; i < outcomes.size(); i++) {
             Outcome outcome = outcomes.get(i);
             RegisterManualResult result = outcome.result();
-            Throwable failure = outcome.failure();
-            results.add(result != null
-                    ? result
-                    : RegisterManualResult.failure(manualCallTemplates.get(i), List.of(
-                            String.valueOf(failure))));
+            if (result == null) {
+                result = RegisterManualResult.failure(manualCallTemplates.get(i), List.of(String.valueOf(outcome
+                        .failure())));
+            }
+            results.add(result);
         }
         return results;
     }
@@ -324,7 +345,10 @@ public final class UtcpClientImpl implements UtcpClient {
     public ToolStream callToolStreaming(String toolName, Map<String, ?> toolArgs) {
         PreparedCall call = prepare(toolName);
         ToolStream stream = call.protocol().callToolStreaming(this, toolName, toolArgs, call.toolCallTemplate());
-        return postProcessors.isEmpty() ? stream : stream.map(value -> postProcess(call, value));
+        if (postProcessors.isEmpty()) {
+            return stream;
+        }
+        return stream.map(value -> postProcess(call, value));
     }
 
     private @Nullable Object postProcess(PreparedCall call, @Nullable Object result) {
@@ -379,14 +403,7 @@ public final class UtcpClientImpl implements UtcpClient {
             throw new UtcpException("Manual '" + manualName + "' could not be fetched: " + result.errors());
         }
         try {
-            Set<String> variables = new LinkedHashSet<>();
-            for (Tool tool : result.manual().tools()) {
-                if (isAllowed(template, tool.toolCallTemplate().callTemplateType())) {
-                    variables.addAll(requiredVariables(registry.callTemplateToMap(tool.toolCallTemplate()),
-                            manualName));
-                }
-            }
-            return List.copyOf(variables);
+            return toolVariables(template, result.manual().tools(), manualName);
         } finally {
             protocol.deregisterManual(this, template);
         }
@@ -436,15 +453,27 @@ public final class UtcpClientImpl implements UtcpClient {
         return registry.callTemplateFromMap(LiteralFields.restore(copy, map, literalPaths));
     }
 
+    /** Returns the variables needed by the tools whose protocol the manual allows. */
+    private List<String> toolVariables(CallTemplate template, List<Tool> tools, String manualName) {
+        Set<String> variables = new LinkedHashSet<>();
+        for (Tool tool : tools) {
+            if (isAllowed(template, tool.toolCallTemplate().callTemplateType())) {
+                variables.addAll(requiredVariables(registry.callTemplateToMap(tool.toolCallTemplate()), manualName));
+            }
+        }
+        return List.copyOf(variables);
+    }
+
     /** Lists the variables of a call template, without the literal fields its type declares. */
     private List<String> requiredVariables(Map<String, Object> map, String manualName) {
         return substitutor.findRequiredVariables(LiteralFields.remove(map, literalFieldPaths(map)), manualName);
     }
 
     private List<String> literalFieldPaths(Map<String, Object> callTemplateMap) {
-        return callTemplateMap.get("call_template_type") instanceof String type
-                ? registry.callTemplateLiteralFieldPaths(type)
-                : List.of();
+        if (callTemplateMap.get("call_template_type") instanceof String type) {
+            return registry.callTemplateLiteralFieldPaths(type);
+        }
+        return List.of();
     }
 
     private CommunicationProtocol protocol(String type) {
@@ -468,12 +497,18 @@ public final class UtcpClientImpl implements UtcpClient {
 
     private static Tool prefixed(Tool tool, String manualName) {
         String prefix = manualName + TOOL_NAME_SEPARATOR;
-        return tool.name().startsWith(prefix) ? tool : tool.withName(prefix + tool.name());
+        if (tool.name().startsWith(prefix)) {
+            return tool;
+        }
+        return tool.withName(prefix + tool.name());
     }
 
     private static String manualNameOf(String toolName) {
         int separator = toolName.indexOf(TOOL_NAME_SEPARATOR);
-        return separator < 0 ? toolName : toolName.substring(0, separator);
+        if (separator < 0) {
+            return toolName;
+        }
+        return toolName.substring(0, separator);
     }
 
     /**

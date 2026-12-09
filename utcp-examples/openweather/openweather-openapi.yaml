@@ -1,0 +1,243 @@
+# OpenAPI description of the four OpenWeatherMap free APIs used by the java-utcp samples.
+# OpenWeatherMap does not publish an official OpenAPI document; this one is written from the API documentation at
+# https://openweathermap.org/api (current weather, 5 day / 3 hour forecast, geocoding). Geocoding is documented with
+# http:// URLs; it is called over https:// here because the UTCP trust boundary allows plain HTTP only on loopback.
+openapi: 3.0.3
+info:
+  title: OpenWeatherMap free APIs (sample description)
+  version: 1.0.0
+  description: >-
+    Current weather, 5 day / 3 hour forecast, direct geocoding and reverse geocoding.
+    Every request is authenticated with the API key in the appid query parameter.
+servers:
+  - url: https://api.openweathermap.org
+security:
+  - appid: []
+paths:
+  /geo/1.0/direct:
+    get:
+      operationId: direct_geocoding
+      summary: Finds the coordinates of a place by its name (OpenWeatherMap direct geocoding)
+      tags: [geocoding, location]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: City name, state code (only for the US) and ISO 3166 country code, separated by commas
+          schema:
+            type: string
+          example: London,GB
+        - name: limit
+          in: query
+          description: Maximum number of places to return, up to 5
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 5
+      responses:
+        "200":
+          description: The places found, best match first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Place"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /geo/1.0/reverse:
+    get:
+      operationId: reverse_geocoding
+      summary: Finds the names of places near coordinates (OpenWeatherMap reverse geocoding)
+      tags: [geocoding, location]
+      parameters:
+        - $ref: "#/components/parameters/lat"
+        - $ref: "#/components/parameters/lon"
+        - name: limit
+          in: query
+          description: Maximum number of places to return
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The places near the coordinates, nearest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Place"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /data/2.5/weather:
+    get:
+      operationId: current_weather
+      summary: Gets the current weather at coordinates (OpenWeatherMap current weather data)
+      tags: [weather, current]
+      parameters:
+        - $ref: "#/components/parameters/lat"
+        - $ref: "#/components/parameters/lon"
+        - $ref: "#/components/parameters/units"
+        - $ref: "#/components/parameters/lang"
+      responses:
+        "200":
+          description: The current weather
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  coord:
+                    type: object
+                  weather:
+                    $ref: "#/components/schemas/Conditions"
+                  main:
+                    $ref: "#/components/schemas/Measurements"
+                  wind:
+                    type: object
+                  dt:
+                    type: integer
+                  name:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /data/2.5/forecast:
+    get:
+      operationId: forecast
+      summary: Gets the 5 day weather forecast in 3 hour steps at coordinates (OpenWeatherMap 5 day / 3 hour forecast)
+      tags: [weather, forecast]
+      parameters:
+        - $ref: "#/components/parameters/lat"
+        - $ref: "#/components/parameters/lon"
+        - $ref: "#/components/parameters/units"
+        - name: cnt
+          in: query
+          description: Number of 3 hour steps to return
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: "#/components/parameters/lang"
+      responses:
+        "200":
+          description: The forecast
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cnt:
+                    type: integer
+                  list:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        dt:
+                          type: integer
+                        main:
+                          $ref: "#/components/schemas/Measurements"
+                        weather:
+                          $ref: "#/components/schemas/Conditions"
+                        pop:
+                          type: number
+                        dt_txt:
+                          type: string
+                  city:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+components:
+  securitySchemes:
+    appid:
+      type: apiKey
+      in: query
+      name: appid
+  parameters:
+    lat:
+      name: lat
+      in: query
+      required: true
+      description: Latitude in decimal degrees, -90 to 90
+      schema:
+        type: number
+        minimum: -90
+        maximum: 90
+    lon:
+      name: lon
+      in: query
+      required: true
+      description: Longitude in decimal degrees, -180 to 180
+      schema:
+        type: number
+        minimum: -180
+        maximum: 180
+    units:
+      name: units
+      in: query
+      description: Units of measurement; standard (Kelvin) when omitted
+      schema:
+        type: string
+        enum: [standard, metric, imperial]
+    lang:
+      name: lang
+      in: query
+      description: Language code of the weather descriptions, such as en or ja
+      schema:
+        type: string
+  responses:
+    Unauthorized:
+      description: The API key is missing or invalid
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              cod:
+                type: integer
+              message:
+                type: string
+  schemas:
+    Place:
+      type: object
+      properties:
+        name:
+          type: string
+        local_names:
+          type: object
+        lat:
+          type: number
+        lon:
+          type: number
+        country:
+          type: string
+        state:
+          type: string
+    Conditions:
+      type: array
+      items:
+        type: object
+        properties:
+          id:
+            type: integer
+          main:
+            type: string
+          description:
+            type: string
+          icon:
+            type: string
+    Measurements:
+      type: object
+      properties:
+        temp:
+          type: number
+        feels_like:
+          type: number
+        temp_min:
+          type: number
+        temp_max:
+          type: number
+        pressure:
+          type: number
+        humidity:
+          type: number

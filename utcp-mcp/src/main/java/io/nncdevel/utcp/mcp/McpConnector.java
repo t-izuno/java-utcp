@@ -106,9 +106,7 @@ final class McpConnector {
      * @throws RuntimeException if the server cannot be started, reached, or initialized
      */
     Connected connect(String serverName, McpServerConfig server, @Nullable OAuth2Auth auth, Path rootDir) {
-        BearerToken bearer = auth != null && server instanceof McpServerConfig.Http http && !http.hasOwnCredentials()
-                ? new BearerToken(auth)
-                : null;
+        BearerToken bearer = bearerToken(server, auth);
         McpClientTransport transport = switch (server) {
             case McpServerConfig.Stdio stdio -> stdioTransport(serverName, stdio, rootDir);
             case McpServerConfig.Http http -> httpTransport(serverName, http, bearer);
@@ -121,7 +119,7 @@ final class McpConnector {
                 .build();
         try {
             client.initialize();
-            return new Connected(client, bearer == null ? Connected.NO_CREDENTIALS : bearer::refresh);
+            return new Connected(client, refreshAction(bearer));
         } catch (RuntimeException e) {
             close(serverName, client);
             throw e;
@@ -153,12 +151,31 @@ final class McpConnector {
         }
     }
 
+    /** Returns the bearer token to send to an HTTP server without credentials of its own, or {@code null}. */
+    private @Nullable BearerToken bearerToken(McpServerConfig server, @Nullable OAuth2Auth auth) {
+        if (auth == null || !(server instanceof McpServerConfig.Http http) || http.hasOwnCredentials()) {
+            return null;
+        }
+        return new BearerToken(auth);
+    }
+
+    private static Runnable refreshAction(@Nullable BearerToken bearer) {
+        if (bearer == null) {
+            return Connected.NO_CREDENTIALS;
+        }
+        return bearer::refresh;
+    }
+
     private McpClientTransport stdioTransport(String serverName, McpServerConfig.Stdio stdio, Path rootDir) {
         ServerParameters parameters = ServerParameters.builder(stdio.command())
                 .args(stdio.args())
                 .env(stdio.env())
                 .build();
-        Path directory = stdio.cwd() == null ? rootDir : rootDir.resolve(stdio.cwd());
+        Path directory = rootDir;
+        String cwd = stdio.cwd();
+        if (cwd != null) {
+            directory = rootDir.resolve(cwd);
+        }
         IsolatedStdioTransport transport = new IsolatedStdioTransport(parameters, mapper, directory);
         transport.setStdErrorHandler(line -> LOG.debug("MCP server '{}' stderr: {}", serverName, line));
         return transport;
@@ -248,7 +265,7 @@ final class McpConnector {
 
     private static String clientVersion() {
         String version = McpConnector.class.getPackage().getImplementationVersion();
-        return version == null ? UNKNOWN_VERSION : version;
+        return Objects.requireNonNullElse(version, UNKNOWN_VERSION);
     }
 
     /**

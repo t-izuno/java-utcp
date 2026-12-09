@@ -4,7 +4,7 @@ import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
+import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -13,7 +13,6 @@ import org.jspecify.annotations.Nullable;
  */
 final class ServerUrlConverter {
 
-    private static final Pattern HAS_SCHEME = Pattern.compile("^[A-Za-z][A-Za-z0-9+.-]*:.*");
     private static final String HTTPS = "https";
 
     private final @Nullable URI specUrl;
@@ -39,8 +38,8 @@ final class ServerUrlConverter {
         for (List<?> servers : serverLists) {
             if (!servers.isEmpty()) {
                 Map<?, ?> server = NodeUtils.object(servers.get(0));
-                String url = NodeUtils.string(server.get("url"));
-                return withoutTrailingSlash(resolve(substituteVariables(url == null ? "/" : url, server)));
+                String url = Objects.requireNonNullElse(NodeUtils.string(server.get("url")), "/");
+                return withoutTrailingSlash(resolve(substituteVariables(url, server)));
             }
         }
         return withoutTrailingSlash(resolve("/"));
@@ -56,15 +55,15 @@ final class ServerUrlConverter {
      */
     String swagger2(Map<?, ?> document) {
         String basePath = NodeUtils.nonEmptyString(document.get("basePath"));
-        String path = basePath == null ? "" : basePath;
         String host = NodeUtils.nonEmptyString(document.get("host"));
         if (host == null && specUrl != null && specUrl.getRawAuthority() != null) {
             host = specUrl.getRawAuthority();
         }
         if (host == null) {
-            return withoutTrailingSlash(resolve(path.isEmpty() ? "/" : path));
+            return withoutTrailingSlash(resolve(Objects.requireNonNullElse(basePath, "/")));
         }
-        return withoutTrailingSlash(scheme(NodeUtils.strings(document.get("schemes"))) + "://" + host + path);
+        return withoutTrailingSlash(scheme(NodeUtils.strings(document.get("schemes"))) + "://" + host
+                + Objects.requireNonNullElse(basePath, ""));
     }
 
     /**
@@ -76,7 +75,7 @@ final class ServerUrlConverter {
      * @throws UtcpSerializerValidationException when {@code url} is not a valid URI reference
      */
     static String resolveAgainst(String base, String url) {
-        if (HAS_SCHEME.matcher(url).matches() || !HAS_SCHEME.matcher(base).matches()) {
+        if (TextUtils.hasScheme(url) || !TextUtils.hasScheme(base)) {
             return url;
         }
         try {
@@ -94,11 +93,17 @@ final class ServerUrlConverter {
         if (!schemes.isEmpty()) {
             return schemes.get(0);
         }
-        return specUrl != null && specUrl.getScheme() != null ? specUrl.getScheme() : HTTPS;
+        if (specUrl != null && specUrl.getScheme() != null) {
+            return specUrl.getScheme();
+        }
+        return HTTPS;
     }
 
     private String resolve(String url) {
-        return specUrl == null ? url : resolveAgainst(specUrl.toString(), url);
+        if (specUrl == null) {
+            return url;
+        }
+        return resolveAgainst(specUrl.toString(), url);
     }
 
     private static String substituteVariables(String url, Map<?, ?> server) {

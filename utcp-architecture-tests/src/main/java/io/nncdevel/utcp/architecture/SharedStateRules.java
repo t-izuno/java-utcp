@@ -131,18 +131,21 @@ public record SharedStateRules(String exceptionAnnotationName, List<String> shar
             return true;
         }
         for (String name : candidateTypeNames) {
-            if (name.endsWith("..")) {
-                String pkg = name.substring(0, name.length() - 2);
-                if (type.getAllClassesSelfIsAssignableTo()
-                        .stream()
-                        .anyMatch(c -> UtcpPackages.isInOrUnder(c.getPackageName(), pkg))) {
-                    return true;
-                }
-            } else if (type.isAssignableTo(name)) {
+            if (matchesCandidate(type, name)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean matchesCandidate(JavaClass type, String name) {
+        if (!name.endsWith("..")) {
+            return type.isAssignableTo(name);
+        }
+        String pkg = name.substring(0, name.length() - 2);
+        return type.getAllClassesSelfIsAssignableTo()
+                .stream()
+                .anyMatch(c -> UtcpPackages.isInOrUnder(c.getPackageName(), pkg));
     }
 
     private DescribedPredicate<JavaClass> areSharedInstances() {

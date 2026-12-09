@@ -390,20 +390,36 @@ public final class OpenWeatherStubServer implements AutoCloseable {
                 "wind", windEntry(city, units),
                 "visibility", SAMPLE_VISIBILITY_METERS,
                 "pop", (index % FORECAST_POP_PERIOD) * FORECAST_POP_STEP,
-                "sys", map("pod", daytime ? "d" : "n"),
+                "sys", map("pod", partOfDay(daytime)),
                 "dt_txt", DT_TEXT.format(Instant.ofEpochSecond(dt)));
     }
 
     private static List<Map<String, Object>> directGeocoding(Map<String, List<String>> query) {
         String text = requireText(query, "q");
         int limit = optionalInt(query, "limit", GEOCODING_DEFAULT_LIMIT, 1, GEOCODING_MAX_LIMIT);
-        int comma = text.indexOf(',');
-        String name = (comma < 0 ? text : text.substring(0, comma)).trim();
+        String name = beforeComma(text).trim();
         return CITIES.stream()
                 .filter(city -> city.name().equalsIgnoreCase(name) || city.jaName().equals(name))
                 .limit(limit)
                 .map(OpenWeatherStubServer::geoEntry)
                 .toList();
+    }
+
+    /** Returns the {@code sys.pod} value of a forecast step: {@code d} for day, {@code n} for night. */
+    private static String partOfDay(boolean daytime) {
+        if (daytime) {
+            return "d";
+        }
+        return "n";
+    }
+
+    /** Returns the city name part of a geocoding query such as {@code London,GB}. */
+    private static String beforeComma(String text) {
+        int comma = text.indexOf(',');
+        if (comma < 0) {
+            return text;
+        }
+        return text.substring(0, comma);
     }
 
     private static List<Map<String, Object>> reverseGeocoding(Map<String, List<String>> query) {
@@ -465,7 +481,10 @@ public final class OpenWeatherStubServer implements AutoCloseable {
     }
 
     private static double windSpeed(double metersPerSecond, String units) {
-        return "imperial".equals(units) ? round2(metersPerSecond * MPS_TO_MPH) : round2(metersPerSecond);
+        if ("imperial".equals(units)) {
+            return round2(metersPerSecond * MPS_TO_MPH);
+        }
+        return round2(metersPerSecond);
     }
 
     private static double round2(double value) {
@@ -530,16 +549,32 @@ public final class OpenWeatherStubServer implements AutoCloseable {
         if (rawQuery == null || rawQuery.isEmpty()) {
             return result;
         }
-        for (String pair : rawQuery.split("&", -1)) {
-            if (pair.isEmpty()) {
-                continue;
+        // Scans with indexOf rather than a regular expression; an empty pair, as in "a=1&&b=2", is skipped.
+        int start = 0;
+        while (start <= rawQuery.length()) {
+            int end = rawQuery.indexOf('&', start);
+            if (end < 0) {
+                end = rawQuery.length();
             }
-            int equals = pair.indexOf('=');
-            String name = decode(equals < 0 ? pair : pair.substring(0, equals));
-            String value = equals < 0 ? "" : decode(pair.substring(equals + 1));
-            result.computeIfAbsent(name, key -> new ArrayList<>()).add(value);
+            addPair(result, rawQuery.substring(start, end));
+            start = end + 1;
         }
         return result;
+    }
+
+    /** Adds one {@code name=value} pair; a pair without {@code =} has an empty value. */
+    private static void addPair(Map<String, List<String>> result, String pair) {
+        if (pair.isEmpty()) {
+            return;
+        }
+        int equals = pair.indexOf('=');
+        String name = decode(pair);
+        String value = "";
+        if (equals >= 0) {
+            name = decode(pair.substring(0, equals));
+            value = decode(pair.substring(equals + 1));
+        }
+        result.computeIfAbsent(name, key -> new ArrayList<>()).add(value);
     }
 
     private static String decode(String text) {

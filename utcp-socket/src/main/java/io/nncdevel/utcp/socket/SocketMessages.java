@@ -18,8 +18,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -39,8 +38,6 @@ import org.jspecify.annotations.Nullable;
 final class SocketMessages {
 
     private static final String DISCOVERY_MESSAGE = "{\"type\":\"utcp\"}";
-
-    private static final Pattern PLACEHOLDER = Pattern.compile("UTCP_ARG_(.+?)_UTCP_ARG");
 
     private final UtcpRegistry registry;
 
@@ -74,10 +71,10 @@ final class SocketMessages {
      * @return the request encoded as UTF-8
      */
     byte[] request(Map<String, ?> args, RequestDataFormat format, @Nullable String template) {
-        String text = format == RequestDataFormat.TEXT && template != null
-                ? substitute(template, args)
-                : codec.writeJson(args);
-        return text.getBytes(StandardCharsets.UTF_8);
+        if (format == RequestDataFormat.TEXT && template != null) {
+            return substitute(template, args).getBytes(StandardCharsets.UTF_8);
+        }
+        return codec.writeJson(args).getBytes(StandardCharsets.UTF_8);
     }
 
     /**
@@ -117,7 +114,7 @@ final class SocketMessages {
      */
     RegisterManualResult manual(CallTemplate manualCallTemplate, byte[] response, @Nullable String charset,
             String host, int port) {
-        String text = decode(response, charset == null ? StandardCharsets.UTF_8.name() : charset);
+        String text = decode(response, Objects.requireNonNullElse(charset, StandardCharsets.UTF_8.name()));
         Map<String, Object> map = withDefaultToolCallTemplates(codec.parseJsonObject(text), manualCallTemplate);
         UtcpManual manual = registry.manualFromMap(map);
         URI origin = URI.create("tcp://" + bracketed(host) + ":" + port);
@@ -127,8 +124,8 @@ final class SocketMessages {
     }
 
     /**
-     * Returns the destinations a manual declares: the {@code url} and {@code auth.token_url} of every tool call
-     * template, and the {@code host} of socket call templates as a scheme-relative URL.
+     * Returns the destinations a manual declares, as reported by {@link TrustBoundary#declaredEndpoints} for every tool
+     * call template.
      *
      * @param manual the manual
      * @return the URLs or URL templates
@@ -136,16 +133,7 @@ final class SocketMessages {
     List<String> declaredUrls(UtcpManual manual) {
         List<String> urls = new ArrayList<>();
         for (Tool tool : manual.tools()) {
-            Map<String, Object> map = registry.callTemplateToMap(tool.toolCallTemplate());
-            if (map.get("url") instanceof String url) {
-                urls.add(url);
-            }
-            if (map.get("host") instanceof String host) {
-                urls.add("//" + bracketed(host));
-            }
-            if (map.get("auth") instanceof Map<?, ?> auth && auth.get("token_url") instanceof String tokenUrl) {
-                urls.add(tokenUrl);
-            }
+            urls.addAll(TrustBoundary.declaredEndpoints(registry.callTemplateToMap(tool.toolCallTemplate())));
         }
         return urls;
     }
@@ -173,15 +161,14 @@ final class SocketMessages {
     private String substitute(String template, Map<String, ?> args) {
         String stripped = template.stripLeading();
         boolean jsonContext = !stripped.isEmpty() && (stripped.charAt(0) == '{' || stripped.charAt(0) == '[');
-        Matcher matcher = PLACEHOLDER.matcher(template);
-        StringBuilder sb = new StringBuilder(template.length());
-        while (matcher.find()) {
-            String name = matcher.group(1);
-            String replacement = args.containsKey(name) ? argumentText(args.get(name), jsonContext) : matcher.group();
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+        return ArgumentPlaceholders.replace(template, name -> replacement(args, name, jsonContext));
+    }
+
+    private @Nullable String replacement(Map<String, ?> args, String name, boolean jsonContext) {
+        if (!args.containsKey(name)) {
+            return null;
         }
-        matcher.appendTail(sb);
-        return sb.toString();
+        return argumentText(args.get(name), jsonContext);
     }
 
     private String argumentText(@Nullable Object value, boolean jsonContext) {
@@ -196,6 +183,9 @@ final class SocketMessages {
     }
 
     private static String bracketed(String host) {
-        return host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+        if (host.contains(":") && !host.startsWith("[")) {
+            return "[" + host + "]";
+        }
+        return host;
     }
 }

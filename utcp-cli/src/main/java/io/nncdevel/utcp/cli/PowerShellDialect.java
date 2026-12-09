@@ -5,7 +5,6 @@ import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.Deque;
 import java.util.List;
-import java.util.regex.Matcher;
 
 /**
  * Builds PowerShell scripts.
@@ -52,23 +51,26 @@ final class PowerShellDialect implements ShellDialect {
         Deque<Frame> frames = new ArrayDeque<>();
         frames.push(new Frame(false));
         StringBuilder out = new StringBuilder(command.length());
-        Matcher placeholder = ArgumentBindings.PLACEHOLDER.matcher(command);
         int i = 0;
         while (i < command.length()) {
-            if (placeholder.region(i, command.length()).lookingAt()) {
-                Quote quote = frames.element().quote;
-                if (quote == Quote.SINGLE || quote == Quote.SINGLE_HERE) {
-                    throw new IllegalArgumentException("Placeholder " + placeholder.group()
-                            + " appears inside a single-quoted PowerShell string, which does not expand variables;"
-                            + " use a double-quoted string instead");
-                }
-                out.append("${env:").append(bindings.bind(placeholder.group(1))).append('}');
+            ArgumentBindings.Placeholder placeholder = ArgumentBindings.placeholderAt(command, i);
+            if (placeholder != null) {
+                requireExpanding(frames.element().quote, placeholder.text());
+                out.append("${env:").append(bindings.bind(placeholder.name())).append('}');
                 i = placeholder.end();
             } else {
                 i = advance(command, i, frames, out);
             }
         }
         return out.toString();
+    }
+
+    private static void requireExpanding(Quote quote, String placeholder) {
+        if (quote == Quote.SINGLE || quote == Quote.SINGLE_HERE) {
+            throw new IllegalArgumentException("Placeholder " + placeholder
+                    + " appears inside a single-quoted PowerShell string, which does not expand variables;"
+                    + " use a double-quoted string instead");
+        }
     }
 
     @Override
@@ -110,15 +112,7 @@ final class PowerShellDialect implements ShellDialect {
         Frame frame = frames.element();
         char ch = command.charAt(i);
         return switch (frame.quote) {
-            case SINGLE -> {
-                if (isSingleQuote(ch)) {
-                    if (i + 1 < command.length() && isSingleQuote(command.charAt(i + 1))) {
-                        yield copy(command, i, 2, out);
-                    }
-                    frame.quote = Quote.NONE;
-                }
-                yield copy(command, i, 1, out);
-            }
+            case SINGLE -> advanceInSingleQuotes(command, i, frame, out);
             case SINGLE_HERE -> {
                 if (ch == '\n' && i + 1 < command.length() && isSingleQuote(command.charAt(i + 1))
                         && command.startsWith("@", i + 2)) {
@@ -130,6 +124,17 @@ final class PowerShellDialect implements ShellDialect {
             case DOUBLE, DOUBLE_HERE -> advanceInDoubleQuotes(command, i, frames, out);
             case NONE -> advanceUnquoted(command, i, frames, out);
         };
+    }
+
+    private static int advanceInSingleQuotes(String command, int i, Frame frame, StringBuilder out) {
+        if (!isSingleQuote(command.charAt(i))) {
+            return copy(command, i, 1, out);
+        }
+        if (i + 1 < command.length() && isSingleQuote(command.charAt(i + 1))) {
+            return copy(command, i, 2, out);
+        }
+        frame.quote = Quote.NONE;
+        return copy(command, i, 1, out);
     }
 
     private static int advanceInDoubleQuotes(String command, int i, Deque<Frame> frames, StringBuilder out) {
@@ -166,8 +171,18 @@ final class PowerShellDialect implements ShellDialect {
             return copy(command, i, 2, out);
         }
         if (ch == '@' && i + 1 < command.length() && startsHereString(command, i + 1)) {
-            frame.quote = isSingleQuote(command.charAt(i + 1)) ? Quote.SINGLE_HERE : Quote.DOUBLE_HERE;
+            if (isSingleQuote(command.charAt(i + 1))) {
+                frame.quote = Quote.SINGLE_HERE;
+            } else {
+                frame.quote = Quote.DOUBLE_HERE;
+            }
             return copy(command, i, 2, out);
+        }
+        if (command.startsWith("<#", i)) {
+            return copyBlockComment(command, i, out);
+        }
+        if (startsLineComment(command, i)) {
+            return copyLineComment(command, i, out);
         }
         if (isSingleQuote(ch)) {
             frame.quote = Quote.SINGLE;
@@ -177,15 +192,17 @@ final class PowerShellDialect implements ShellDialect {
             frame.parenDepth++;
         } else if (ch == ')') {
             closeParen(frames);
-        } else if (command.startsWith("<#", i)) {
-            int end = command.indexOf("#>", i + 2);
-            return copy(command, i, (end < 0 ? command.length() : end + 2) - i, out);
-        } else if (ch == '#' && (i == 0 || Character.isWhitespace(command.charAt(i - 1))
-                || ";|&(){}".indexOf(command.charAt(i - 1)) >= 0)) {
-            int end = command.indexOf('\n', i);
-            return copy(command, i, (end < 0 ? command.length() : end) - i, out);
         }
         return copy(command, i, 1, out);
+    }
+
+    /** Tells whether a {@code #} at {@code i} starts a line comment: it must begin a token. */
+    private static boolean startsLineComment(String command, int i) {
+        if (command.charAt(i) != '#') {
+            return false;
+        }
+        return i == 0 || Character.isWhitespace(command.charAt(i - 1))
+                || ";|&(){}".indexOf(command.charAt(i - 1)) >= 0;
     }
 
     /** Tells whether a quote at {@code i} opens a here-string: the quote must end its line. */
@@ -199,6 +216,24 @@ final class PowerShellDialect implements ShellDialect {
             next++;
         }
         return next < command.length() && (command.charAt(next) == '\n' || command.charAt(next) == '\r');
+    }
+
+    /** Copies a block comment through its closing {@code #>}, or to the end of the command when it is unclosed. */
+    private static int copyBlockComment(String command, int i, StringBuilder out) {
+        int end = command.indexOf("#>", i + 2);
+        if (end < 0) {
+            return copy(command, i, command.length() - i, out);
+        }
+        return copy(command, i, end + 2 - i, out);
+    }
+
+    /** Copies a comment up to the end of its line, or to the end of the command on the last line. */
+    private static int copyLineComment(String command, int i, StringBuilder out) {
+        int end = command.indexOf('\n', i);
+        if (end < 0) {
+            return copy(command, i, command.length() - i, out);
+        }
+        return copy(command, i, end - i, out);
     }
 
     private static void closeParen(Deque<Frame> frames) {

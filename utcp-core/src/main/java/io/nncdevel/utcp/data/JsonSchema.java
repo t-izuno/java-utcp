@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -43,7 +44,10 @@ public final class JsonSchema {
      */
     public static JsonSchema of(Map<String, ?> values) {
         Objects.requireNonNull(values, "values");
-        return values.isEmpty() ? EMPTY : new JsonSchema(DataValues.deepCopyMap(values));
+        if (values.isEmpty()) {
+            return EMPTY;
+        }
+        return new JsonSchema(DataValues.deepCopyMap(values));
     }
 
     /**
@@ -141,7 +145,10 @@ public final class JsonSchema {
      */
     public @Nullable JsonSchema items() {
         Object items = values.get("items");
-        return items instanceof Map<?, ?> ? toSchema(items) : null;
+        if (items instanceof Map<?, ?>) {
+            return toSchema(items);
+        }
+        return null;
     }
 
     /**
@@ -160,7 +167,10 @@ public final class JsonSchema {
      */
     public @Nullable List<Object> enumValues() {
         Object value = values.get("enum");
-        return value instanceof List<?> list ? DataValues.deepCopyList(list) : null;
+        if (value instanceof List<?> list) {
+            return DataValues.deepCopyList(list);
+        }
+        return null;
     }
 
     /**
@@ -182,8 +192,7 @@ public final class JsonSchema {
     }
 
     private @Nullable String string(String keyword) {
-        Object value = values.get(keyword);
-        return value == null ? null : String.valueOf(value);
+        return Optional.ofNullable(values.get(keyword)).map(String::valueOf).orElse(null);
     }
 
     private List<String> stringList(String keyword) {

@@ -1,0 +1,45 @@
+{
+  "utcp_version": "1.0.1",
+  "manual_version": "1.0.0",
+  "tools": [
+    {
+      "name": "get_user",
+      "description": "Retrieve user information by ID",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "description": "User identifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        }
+      },
+      "tags": [],
+      "tool_call_template": {
+        "name": "<generated>",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://api.example.com/users/{user_id}",
+        "content_type": "application/json",
+        "body_field": "body"
+      }
+    }
+  ]
+}

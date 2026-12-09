@@ -134,17 +134,18 @@ public final class UtcpRegistry {
      */
     public static UtcpRegistry defaultRegistry() {
         UtcpRegistry result = defaultRegistry;
-        if (result == null) {
-            synchronized (UtcpRegistry.class) {
-                result = defaultRegistry;
-                if (result == null) {
-                    ClassLoader loader = Thread.currentThread().getContextClassLoader();
-                    result = fromServiceLoader(loader != null ? loader : UtcpRegistry.class.getClassLoader());
-                    defaultRegistry = result;
-                }
-            }
+        if (result != null) {
+            return result;
         }
-        return result;
+        synchronized (UtcpRegistry.class) {
+            result = defaultRegistry;
+            if (result == null) {
+                result = fromServiceLoader(Objects.requireNonNullElse(Thread.currentThread().getContextClassLoader(),
+                        UtcpRegistry.class.getClassLoader()));
+                defaultRegistry = result;
+            }
+            return result;
+        }
     }
 
     /**
@@ -340,7 +341,10 @@ public final class UtcpRegistry {
      */
     public List<String> callTemplateLiteralFieldPaths(String callTemplateType) {
         TypedSerializer<? extends CallTemplate> serializer = callTemplates.get(callTemplateType);
-        return serializer == null ? List.of() : List.copyOf(serializer.serializer().literalFieldPaths());
+        if (serializer == null) {
+            return List.of();
+        }
+        return List.copyOf(serializer.serializer().literalFieldPaths());
     }
 
     /**
@@ -588,10 +592,11 @@ public final class UtcpRegistry {
             throw new UtcpSerializerValidationException("No serializer is registered for " + typeKey + " '" + type
                     + "'");
         }
+        Set<String> explicitNullFields = serializer.serializer().explicitNullFields();
         Map<String, Object> map = new java.util.LinkedHashMap<>();
         map.put(typeKey, type);
         serializer.toMap(value, this).forEach((k, v) -> {
-            if (v != null) {
+            if (v != null || explicitNullFields.contains(k)) {
                 map.put(k, v);
             }
         });

@@ -19,7 +19,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -51,8 +50,10 @@ public final class CliCommunicationProtocol implements CommunicationProtocol {
     /** The default limit, in bytes, for each of standard output and standard error of one run. */
     public static final int DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-    private static final Pattern TRAILING_LINE_BREAKS = Pattern.compile("[\\r\\n]+$");
     private static final int MAX_ERROR_DETAIL = 2000;
+    private static final char NEXT_LINE = (char) 0x85;
+    private static final char LINE_SEPARATOR = (char) 0x2028;
+    private static final char PARAGRAPH_SEPARATOR = (char) 0x2029;
 
     private final UtcpRegistry registry;
     private final ShellDialect dialect;
@@ -193,7 +194,7 @@ public final class CliCommunicationProtocol implements CommunicationProtocol {
     /** Composes the inherited host variables and the template's variables; the template's variables win. */
     private Map<String, String> environment(CliCallTemplate template) {
         List<String> named = template.inheritEnvVars();
-        List<String> inherited = named != null ? named : dialect.defaultInheritedVariables();
+        List<String> inherited = Objects.requireNonNullElseGet(named, dialect::defaultInheritedVariables);
         Map<String, String> environment = new HashMap<>();
         for (String name : inherited) {
             String value = hostEnvironment.apply(name);
@@ -251,16 +252,45 @@ public final class CliCommunicationProtocol implements CommunicationProtocol {
         return RegisterManualResult.failure(template, List.of(message));
     }
 
-    private static String withoutTrailingLineBreaks(String text) {
-        return TRAILING_LINE_BREAKS.matcher(text).replaceFirst("");
+    /**
+     * Removes the run of CR and LF characters at the end of a text. When the text ends with another line terminator
+     * (U+0085, U+2028, or U+2029), the run right before it is removed and the terminator is kept.
+     *
+     * @param text the text
+     * @return the text without the run
+     */
+    static String withoutTrailingLineBreaks(String text) {
+        int end = text.length();
+        if (end > 0 && isOtherLineTerminator(text.charAt(end - 1))) {
+            end--;
+        }
+        int start = end;
+        while (start > 0 && isCrOrLf(text.charAt(start - 1))) {
+            start--;
+        }
+        return text.substring(0, start) + text.substring(end);
+    }
+
+    private static boolean isCrOrLf(char c) {
+        return c == '\r' || c == '\n';
+    }
+
+    private static boolean isOtherLineTerminator(char c) {
+        return c == NEXT_LINE || c == LINE_SEPARATOR || c == PARAGRAPH_SEPARATOR;
     }
 
     private static String abbreviate(String text) {
-        return text.length() <= MAX_ERROR_DETAIL ? text : text.substring(0, MAX_ERROR_DETAIL) + "...";
+        if (text.length() <= MAX_ERROR_DETAIL) {
+            return text;
+        }
+        return text.substring(0, MAX_ERROR_DETAIL) + "...";
     }
 
     private static ShellDialect platformDialect() {
         boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
-        return windows ? new PowerShellDialect("powershell.exe") : new BashDialect("bash");
+        if (windows) {
+            return new PowerShellDialect("powershell.exe");
+        }
+        return new BashDialect("bash");
     }
 }

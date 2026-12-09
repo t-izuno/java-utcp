@@ -9,6 +9,7 @@ import io.nncdevel.utcp.architecture.fixture.cycle.a.CycleA;
 import io.nncdevel.utcp.architecture.fixture.cycle.b.CycleB;
 import io.nncdevel.utcp.architecture.fixture.jackson.ExposesJackson;
 import io.nncdevel.utcp.architecture.fixture.jackson.HidesJackson;
+import io.nncdevel.utcp.architecture.fixture.jackson.ThrowsJackson;
 import io.nncdevel.utcp.architecture.fixture.jackson.internal.InternalJackson;
 import io.nncdevel.utcp.http.fixture.HttpTransport;
 import io.nncdevel.utcp.http.fixture.HttpUsesEntryPoint;
@@ -87,5 +88,15 @@ class DependencyRulesTest {
                 .asString()
                 .contains("ExposesJackson.parser()")
                 .contains("tools.jackson.core.JsonParser");
+    }
+
+    @Test
+    void rejects_jackson_exception_in_public_throws_clause() {
+        EvaluationResult result = evaluate(DependencyRules.PUBLIC_API_DOES_NOT_EXPOSE_JACKSON, ThrowsJackson.class);
+
+        assertThat(result.getFailureReport().getDetails()).singleElement()
+                .asString()
+                .contains("ThrowsJackson.read()")
+                .contains("tools.jackson.core.JacksonException");
     }
 }

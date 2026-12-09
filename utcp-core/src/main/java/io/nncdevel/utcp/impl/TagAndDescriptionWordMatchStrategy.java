@@ -8,9 +8,8 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
@@ -49,8 +48,9 @@ public record TagAndDescriptionWordMatchStrategy(double tagWeight, double descri
     /** The default value of {@code description_weight}. */
     public static final double DEFAULT_DESCRIPTION_WEIGHT = 1.0;
 
-    private static final Pattern WORD = Pattern.compile("\\w+", Pattern.UNICODE_CHARACTER_CLASS);
     private static final int MIN_DESCRIPTION_WORD_LENGTH = 3;
+    private static final int ZERO_WIDTH_NON_JOINER = 0x200C;
+    private static final int ZERO_WIDTH_JOINER = 0x200D;
 
     /** Creates the strategy with the default weights. */
     public TagAndDescriptionWordMatchStrategy() {
@@ -62,10 +62,9 @@ public record TagAndDescriptionWordMatchStrategy(double tagWeight, double descri
             @Nullable List<String> anyOfTagsRequired) {
         String lowerQuery = query.toLowerCase(Locale.ROOT);
         Set<String> queryWords = words(lowerQuery);
-        Set<String> requiredTags = anyOfTagsRequired == null
-                ? Set.of()
-                : anyOfTagsRequired.stream().map(
-                        t -> t.toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
+        Set<String> requiredTags = Objects.requireNonNullElse(anyOfTagsRequired, List.<String>of()).stream()
+                .map(t -> t.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
 
         List<Scored> scored = new ArrayList<>();
         for (Tool tool : toolRepository.getTools()) {
@@ -75,7 +74,11 @@ public record TagAndDescriptionWordMatchStrategy(double tagWeight, double descri
         }
         // List.sort is stable, so equal scores keep the repository order.
         scored.sort(Comparator.comparingDouble(Scored::score).reversed());
-        return scored.stream().limit(limit > 0 ? limit : Long.MAX_VALUE).map(Scored::tool).toList();
+        long maxResults = Long.MAX_VALUE;
+        if (limit > 0) {
+            maxResults = limit;
+        }
+        return scored.stream().limit(maxResults).map(Scored::tool).toList();
     }
 
     private double score(Tool tool, String lowerQuery, Set<String> queryWords) {
@@ -101,13 +104,44 @@ public record TagAndDescriptionWordMatchStrategy(double tagWeight, double descri
         return tool.tags().stream().anyMatch(t -> lowerTags.contains(t.toLowerCase(Locale.ROOT)));
     }
 
-    private static Set<String> words(String text) {
+    /**
+     * Returns the maximal runs of word code points, in order of first appearance.
+     *
+     * @param text the text
+     * @return the distinct words
+     */
+    static Set<String> words(String text) {
         Set<String> words = new LinkedHashSet<>();
-        Matcher matcher = WORD.matcher(text);
-        while (matcher.find()) {
-            words.add(matcher.group());
+        int start = -1;
+        int i = 0;
+        while (i < text.length()) {
+            int c = text.codePointAt(i);
+            if (!isWordCodePoint(c) && start >= 0) {
+                words.add(text.substring(start, i));
+                start = -1;
+            } else if (isWordCodePoint(c) && start < 0) {
+                start = i;
+            }
+            i += Character.charCount(c);
+        }
+        if (start >= 0) {
+            words.add(text.substring(start));
         }
         return words;
+    }
+
+    /**
+     * Tells whether a code point is a word character in the Unicode sense: alphabetic, a mark, a decimal digit,
+     * connector punctuation such as {@code _}, or a join control (U+200C, U+200D).
+     *
+     * @param c the code point
+     * @return {@code true} for a word character
+     */
+    static boolean isWordCodePoint(int c) {
+        int type = Character.getType(c);
+        return Character.isAlphabetic(c) || type == Character.NON_SPACING_MARK || type == Character.ENCLOSING_MARK
+                || type == Character.COMBINING_SPACING_MARK || type == Character.DECIMAL_DIGIT_NUMBER
+                || type == Character.CONNECTOR_PUNCTUATION || c == ZERO_WIDTH_NON_JOINER || c == ZERO_WIDTH_JOINER;
     }
 
     private record Scored(Tool tool, double score) {

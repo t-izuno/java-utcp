@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ruleset name="java-utcp"
+    xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+  <description>Nesting rules from the coding standards: flatten with early returns, never nest deeper than needed.</description>
+
+  <!-- An if whose only statement is another if (no else) is one condition written as two levels -->
+  <rule ref="category/java/design.xml/CollapsibleIfStatements"/>
+
+  <!-- Cognitive complexity weighs every nesting level (loops, conditions, try, lambdas), so it also catches mixed
+       nesting that the Checkstyle depth checks count per statement kind -->
+  <rule ref="category/java/design.xml/CognitiveComplexity">
+    <properties>
+      <property name="reportLevel" value="15"/>
+    </properties>
+  </rule>
+</ruleset>

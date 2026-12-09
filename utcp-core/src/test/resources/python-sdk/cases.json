@@ -1,0 +1,133 @@
+{
+  "manual_names": [
+    "weather_api",
+    "weather-api",
+    "my api v2",
+    "a.b/c:d",
+    "tab\tname",
+    "",
+    "_",
+    "__double__",
+    "天気API",
+    "café",
+    "naïve",
+    "x²",
+    "½",
+    "Ⅻ",
+    "١٢٣",
+    "ǅ",
+    "ـ",
+    "‿",
+    "क्ष",
+    "Ⓐ",
+    "emoji😀",
+    "𝐀"
+  ],
+  "substitution": [
+    {
+      "id": "braced_in_namespace",
+      "namespace": "weather_api",
+      "value": {"url": "https://api.example.com/${API_KEY}", "port": 8080, "secure": true, "none": null},
+      "variables": {"weather__api_API_KEY": "k1"},
+      "environment": {}
+    },
+    {
+      "id": "unbraced_in_namespace",
+      "namespace": "weather_api",
+      "value": "key=$API_KEY;",
+      "variables": {"weather__api_API_KEY": "k2"},
+      "environment": {}
+    },
+    {
+      "id": "no_namespace",
+      "namespace": null,
+      "value": ["${HOST}", "$PORT"],
+      "variables": {"HOST": "example.com", "PORT": "443"},
+      "environment": {}
+    },
+    {
+      "id": "adjacent_and_embedded",
+      "namespace": "m",
+      "value": "${A}${B}-$A.$B_x",
+      "variables": {"m_A": "1", "m_B": "2", "m_B_x": "3"},
+      "environment": {}
+    },
+    {
+      "id": "namespace_with_double_underscore",
+      "namespace": "a__b",
+      "value": "$C",
+      "variables": {"a____b_C": "ok"},
+      "environment": {}
+    },
+    {
+      "id": "value_with_dollar_is_not_substituted_again",
+      "namespace": "m",
+      "value": "$PASSWORD",
+      "variables": {"m_PASSWORD": "pa$$word${X}"},
+      "environment": {}
+    },
+    {
+      "id": "environment_used_after_variables",
+      "namespace": "m",
+      "value": "$FROM_ENV",
+      "variables": {},
+      "environment": {"m_FROM_ENV": "env-value"}
+    },
+    {
+      "id": "variables_win_over_environment",
+      "namespace": "m",
+      "value": "$BOTH",
+      "variables": {"m_BOTH": "from-variables"},
+      "environment": {"m_BOTH": "from-environment"}
+    },
+    {
+      "id": "missing_variable",
+      "namespace": "m",
+      "value": "${MISSING}",
+      "variables": {},
+      "environment": {}
+    },
+    {
+      "id": "empty_config_variable",
+      "namespace": "m",
+      "value": "[$EMPTY]",
+      "variables": {"m_EMPTY": ""},
+      "environment": {}
+    },
+    {
+      "id": "empty_environment_variable",
+      "namespace": "m",
+      "value": "[$EMPTY_ENV]",
+      "variables": {},
+      "environment": {"m_EMPTY_ENV": ""}
+    },
+    {
+      "id": "json_schema_ref",
+      "namespace": "m",
+      "value": {"$ref": "#/components/schemas/Pet", "description": "see $ref #/definitions/$NAME"},
+      "variables": {},
+      "environment": {}
+    },
+    {
+      "id": "refresh_token_variable",
+      "namespace": "m",
+      "value": "Bearer $refresh_token",
+      "variables": {"m_refresh_token": "r1"},
+      "environment": {}
+    },
+    {
+      "id": "not_a_variable",
+      "namespace": "m",
+      "value": "cost: $ 5, ${not-a-name}, ${}, $-x",
+      "variables": {},
+      "environment": {}
+    },
+    {
+      "id": "keys_are_not_substituted",
+      "namespace": "m",
+      "value": {"$KEY": "$VALUE"},
+      "variables": {"m_VALUE": "v"},
+      "environment": {}
+    }
+  ]
+}

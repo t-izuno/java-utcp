@@ -73,6 +73,7 @@ public final class OAuth2TokenClient {
     private static final int MAX_ERROR_CODE_LENGTH = 64;
 
     private static final long MAX_LIFETIME_SECONDS = Integer.MAX_VALUE;
+    private static final int MAX_INTEGER_DIGITS = 18;
 
     private static final Duration MAX_REFRESH_MARGIN = Duration.ofSeconds(30);
 
@@ -236,9 +237,10 @@ public final class OAuth2TokenClient {
         if (lifetime == null) {
             return new CachedToken(value, null);
         }
-        Duration margin = lifetime.dividedBy(2).compareTo(MAX_REFRESH_MARGIN) < 0
-                ? lifetime.dividedBy(2)
-                : MAX_REFRESH_MARGIN;
+        Duration margin = MAX_REFRESH_MARGIN;
+        if (lifetime.dividedBy(2).compareTo(MAX_REFRESH_MARGIN) < 0) {
+            margin = lifetime.dividedBy(2);
+        }
         return new CachedToken(value, clock.instant().plus(lifetime).minus(margin));
     }
 
@@ -249,13 +251,31 @@ public final class OAuth2TokenClient {
         long seconds;
         if (expiresIn instanceof Number number && number.doubleValue() == Math.rint(number.doubleValue())) {
             seconds = number.longValue();
-        } else if (expiresIn instanceof String text && text.matches("-?[0-9]{1,18}")) {
+        } else if (expiresIn instanceof String text && isShortInteger(text)) {
             seconds = Long.parseLong(text);
         } else {
             throw new UtcpException(CONTEXT + " to " + TrustBoundary.redact(tokenUrl)
                     + " returned an expires_in that is not an integer");
         }
         return Duration.ofSeconds(Math.clamp(seconds, 0, MAX_LIFETIME_SECONDS));
+    }
+
+    /**
+     * Tells whether a text is an optional minus sign followed by one to 18 ASCII digits, which always fits a long.
+     *
+     * @param text the text
+     * @return {@code true} for such a text
+     */
+    static boolean isShortInteger(String text) {
+        int digitsStart = 0;
+        if (text.startsWith("-")) {
+            digitsStart = 1;
+        }
+        int digits = text.length() - digitsStart;
+        if (digits < 1 || digits > MAX_INTEGER_DIGITS) {
+            return false;
+        }
+        return text.chars().skip(digitsStart).allMatch(c -> c >= '0' && c <= '9');
     }
 
     private static boolean isVisibleAscii(String value) {

@@ -146,9 +146,11 @@ final class SseEventStream implements ToolStream {
                 Thread.currentThread().interrupt();
                 finished = true;
                 throw new UtcpException("SSE reconnect was interrupted", e);
-            } catch (IOException | HandshakeStatusException e) {
+            } catch (IOException e) {
+                // A failed reconnect counts as one attempt and is retried; the latest I/O error is reported.
+                cause = e;
+            } catch (HandshakeStatusException e) {
                 // A failed reconnect handshake counts as one attempt and is retried.
-                cause = e instanceof IOException io ? io : cause;
             }
         }
     }

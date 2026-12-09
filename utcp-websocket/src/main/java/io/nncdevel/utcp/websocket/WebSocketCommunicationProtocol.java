@@ -41,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import org.jspecify.annotations.Nullable;
@@ -192,9 +193,7 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
             String message = messageTemplate.render(template.message(), toolArgs, withoutHeaderFields(toolArgs,
                     template));
             if (!template.keepAlive()) {
-                try (WebSocketSession session = connector.connect(request, timeout, TOOL_CONTEXT)) {
-                    return exchange(session, message, timeout, template.responseFormat());
-                }
+                return singleExchange(request, message, timeout, template.responseFormat());
             }
             return pooledExchange(request, message, timeout, template.responseFormat());
         } catch (IOException e) {
@@ -256,8 +255,8 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
     }
 
     /**
-     * Returns the URLs a manual declares that a client would connect to: the {@code url} and {@code auth.token_url} of
-     * every tool call template, and the {@code host} of socket call templates as a scheme-relative URL.
+     * Returns the endpoints a manual declares that a client would connect to, as reported by
+     * {@link TrustBoundary#declaredEndpoints} for every tool call template.
      *
      * @param manual the manual
      * @param registry the registry that converts the call templates
@@ -266,16 +265,7 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
     static List<String> declaredUrls(UtcpManual manual, UtcpRegistry registry) {
         List<String> urls = new ArrayList<>();
         for (Tool tool : manual.tools()) {
-            Map<String, Object> map = registry.callTemplateToMap(tool.toolCallTemplate());
-            if (map.get("url") instanceof String url) {
-                urls.add(url);
-            }
-            if (map.get("host") instanceof String host) {
-                urls.add("//" + (host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host));
-            }
-            if (map.get("auth") instanceof Map<?, ?> auth && auth.get("token_url") instanceof String tokenUrl) {
-                urls.add(tokenUrl);
-            }
+            urls.addAll(TrustBoundary.declaredEndpoints(registry.callTemplateToMap(tool.toolCallTemplate())));
         }
         return urls;
     }
@@ -288,14 +278,7 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
         PooledConnection connection = pool.computeIfAbsent(request, k -> new PooledConnection());
         connection.lock.lock();
         try {
-            WebSocketSession session = connection.session;
-            if (session == null || !session.isUsable()) {
-                if (session != null) {
-                    session.close();
-                }
-                session = connector.connect(request, timeout, TOOL_CONTEXT);
-                connection.session = session;
-            }
+            WebSocketSession session = usableSession(connection, request, timeout);
             session.discardPendingMessages();
             try {
                 return exchange(session, message, timeout, format);
@@ -308,6 +291,28 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
         } finally {
             connection.lock.unlock();
         }
+    }
+
+    private @Nullable Object singleExchange(HandshakeRequest request, String message, Duration timeout,
+            @Nullable ResponseFormat format) throws InterruptedException {
+        try (WebSocketSession session = connector.connect(request, timeout, TOOL_CONTEXT)) {
+            return exchange(session, message, timeout, format);
+        }
+    }
+
+    /** Returns the pooled session, replacing it when it is missing or no longer usable; the caller holds the lock. */
+    private WebSocketSession usableSession(PooledConnection connection, HandshakeRequest request, Duration timeout)
+            throws InterruptedException {
+        WebSocketSession session = connection.session;
+        if (session != null && session.isUsable()) {
+            return session;
+        }
+        if (session != null) {
+            session.close();
+        }
+        WebSocketSession fresh = connector.connect(request, timeout, TOOL_CONTEXT);
+        connection.session = fresh;
+        return fresh;
     }
 
     private @Nullable Object exchange(WebSocketSession session, String message, Duration timeout,
@@ -362,7 +367,7 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
         for (String field : template.headerFields()) {
             Object value = args.get(field);
             if (value != null) {
-                headers.put(field, value instanceof String text ? text : codec.writeJson(value));
+                headers.put(field, headerText(value));
             }
         }
         Auth auth = template.auth();
@@ -385,14 +390,25 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
         return new HandshakeRequest(uri, headers, template.protocol(), CredentialLocations.of(auth));
     }
 
+    private String headerText(Object value) {
+        if (value instanceof String text) {
+            return text;
+        }
+        return codec.writeJson(value);
+    }
+
     private static URI withQueryParameter(URI uri, String name, String value) {
         String base = uri.toString();
         int fragment = base.indexOf('#');
         if (fragment >= 0) {
             base = base.substring(0, fragment);
         }
-        return URI.create(base + (uri.getRawQuery() == null ? "?" : "&") + URLEncoder.encode(name,
-                StandardCharsets.UTF_8) + "=" + URLEncoder.encode(value, StandardCharsets.UTF_8));
+        String separator = "&";
+        if (uri.getRawQuery() == null) {
+            separator = "?";
+        }
+        return URI.create(base + separator + URLEncoder.encode(name, StandardCharsets.UTF_8) + "="
+                + URLEncoder.encode(value, StandardCharsets.UTF_8));
     }
 
     private static Map<String, ?> withoutHeaderFields(Map<String, ?> args, WebSocketCallTemplate template) {
@@ -426,8 +442,7 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
     }
 
     private static String describe(Exception e) {
-        String message = e.getMessage();
-        return message == null ? e.getClass().getSimpleName() : message;
+        return Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName());
     }
 
     private static WebSocketCallTemplate requireTemplate(CallTemplate callTemplate) {

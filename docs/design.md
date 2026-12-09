@@ -143,13 +143,9 @@ HTTP を使うプロトコル（http、sse、streamable_http、HTTP 経由の mc
 リダイレクトを自動でたどらない設定などの安全対策は、各プロトコルが組み立て時に加え、利用者の設定で外せないようにする。
 登録簿には差し替えられる部品が2つあるため、`UtcpRegistry.builder()` で組み立てる。
 
-すべてのパッケージに `package-info.java` を置き、パッケージの役割を Javadoc に書き、JSpecify の `@NullMarked` を付ける。
-null を許す箇所は `@Nullable` で明示する。NullAway の対象パッケージ指定と同じ意味を、コードを読む人と他の解析ツールにも伝えるためである。
-Checkstyle の `JavadocPackage` で、`package-info.java` がないパッケージを検出する。
-`@SuppressWarnings` は本体とテストのどちらでも使わない。警告は原因を直して消す。Checkstyle の `SuppressWarnings` で検出する（テストには `config/checkstyle-test.xml` を当てる）。
-
 OpenAPI の変換では、次のように決めた。
 
+- operationId のない操作も、メソッドとパスから名前を作ってツールにする。`manual_version` には `info.version` を入れる。
 - cookie のパラメーターはツールの入力に含めない。http のコールテンプレートには引数を cookie で送る手段がなく、含めるとクエリーとして誤って送られるためである。cookie に置く API キーの認証は扱う。
 - 認証の変数名は種類ごとに固定する（`${API_KEY}`、`${USERNAME}` と `${PASSWORD}`、`${CLIENT_ID}` と `${CLIENT_SECRET}`）。同じ種類のスキームが複数あるときだけ、スキーム名を後ろに付ける。ツールごとに別の変数を求めないためである。
 - OAuth2 は client credentials フローだけを変換し、scope は操作の `security` が求めるものだけを付ける。ほかのフローは利用者の操作が必要なため、認証なしとして扱う。
@@ -174,6 +170,12 @@ mcp、websocket、tcp、udp のプロトコルは、次のように決めた。
 - websocket と tcp・udp の生のバイト列の応答は、Base64 の文字列で返す。不正な文字コードのバイトや、JSON を指定したのに JSON でない応答は例外にする。
 - tcp は、`max_response_size` を固定長以外のすべての区切り方に適用し、途中で切れた応答は一部だけを返さず例外にする。udp は、指定した数のデータグラムが時間内にそろわなければ例外にする。
 - tcp と udp のテンプレートの項目名は、仕様の API リファレンスに定義がないため、相互運用のために Python SDK の JSON の項目名に合わせる。tcp と udp の接続先には、仕様に定めがないため、URL のような制限をかけない。
+
+サンプル（utcp-examples）は、次のように決めた。
+
+- cli のサンプルが呼ぶコマンドは Java のプログラムにする。JDK 以外に依存せず、API キーがどのプロセスの引数にも出ず、テストと網羅率の対象にできるためである（curl を使うシェルスクリプトは採らなかった）。API キーと接続先はツールの `env_vars` で渡す。
+- マニュアルと OpenAPI の定義は `utcp-examples/openweather/` に置く。file プロトコルはルートディレクトリーの外を読めないため、サンプルはこのモジュールをルートとして実行する。
+- OpenAPI のサンプルの接続先は、定義の `servers` で決まる。テストでは、`servers` をスタブに書き換えたコピーを読ませる。
 
 text と file のプロトコルは、次のように決めた（仕様の `docs/security.md` の「Text Protocol Security」に従う）。
 
@@ -274,7 +276,7 @@ public interface CommunicationProtocol extends AutoCloseable {
 
 ### 変数置換
 
-`${VAR}` と `$VAR` の両方を置換する（正規表現 `\$\{([a-zA-Z0-9_]+)\}|\$([a-zA-Z0-9_]+)`）。
+`${VAR}` と `$VAR` の両方を置換する（変数名は英数字と `_` からなる）。
 `$ref` を含む文字列は JSON Schema の参照とみなし、置換しない。
 
 変数はマニュアルごとの名前空間で引く。
@@ -289,10 +291,12 @@ public interface CommunicationProtocol extends AutoCloseable {
 3. 環境変数
 
 どこにもなければ `UtcpVariableNotFoundException` を投げる。
+環境変数が空文字で設定されていれば、その空文字を値として使う（設定されていることと値が空であることを区別する）。`$ref` を含む文字列を置換しない規則は、`$ref` の直後に名前の文字が続かない場合に限る（`$refresh_token` は変数として置換する）。
 設定の `variables` やローダーから得た値は、そのまま使い、値の中の `$` を再び置換しない。パスワードなどに `$` が含まれても失敗しないようにするためである。
 コールテンプレートの型は、変数を置換しないフィールドをシリアライザー（`Serializer#literalFieldPaths()`）で宣言できる。宣言したフィールドは、置換からも必要な変数の列挙からも外す。
 cli は `commands[].command` を宣言する。コマンドには仕様の `$CMD_N_OUTPUT` やシェルの変数が入り、変数の値をスクリプトに埋め込むことはインジェクションの経路になるためである。設定値や秘密情報は `env_vars` で渡し、こちらは置換する。
 `VariableSubstitutor` に除外の引数を足す案は既存の実装を壊すため、`CallTemplate` に宣言させる案は JSON の形を知っているのがシリアライザーであるため、採らなかった。
+コールテンプレートを Map に直すときは値が null の項目を出力しないが、null そのものに意味がある項目は、シリアライザー（`Serializer#explicitNullFields()`）で宣言して残す。tcp と udp の `response_byte_format` は、null が「生のバイト列で返す」を意味するため宣言する。すべての null を残す案は、既存のシリアライザーの出力が変わるため採らなかった。
 
 マニュアルの登録は次のように扱う。
 
@@ -384,6 +388,7 @@ OpenWeatherMap にこれらの方式の API がないためである。
 | コンパイル時の静的解析 | Error Prone、NullAway | よくある誤りのパターンと、`null` の取り扱いの誤り。警告はビルドエラーにする |
 | バイトコードの静的解析 | SpotBugs、Find Security Bugs | 不具合のパターンと、コマンド注入やサーバー側リクエスト偽造などの安全上の問題 |
 | 規約 | Checkstyle | 書式以外の規約。命名と、private 以外のすべての型・メソッド・コンストラクターに Javadoc があること（オーバーライドは継承するため除く）、`@param`・`@return` の過不足、要約文の形式を検査する。書式は Spotless に任せ、重複する規則は無効にする |
+| ネスト | PMD（`config/pmd-ruleset.xml`） | まとめられる if 文と、種類の違う文が入り混じった深いネスト |
 | Javadoc の生成 | maven-javadoc-plugin（doclint をすべて有効） | Javadoc の HTML の誤り、参照切れ、タグの欠落。警告はビルドエラーにする |
 | 単体テスト | JUnit 5、AssertJ（Surefire で実行） | クラス単位の振る舞い |
 | 結合テスト | JUnit 5、JDK 標準の HTTP サーバー（Failsafe で実行） | マニュアル登録からツール呼び出しまでの一連の処理 |
@@ -395,7 +400,7 @@ OpenWeatherMap にこれらの方式の API がないためである。
 
 静的解析は道具ごとに役割を分けた。
 Error Prone はコンパイル中に誤りを止め、SpotBugs はコンパイル後のバイトコードを見て、Error Prone が扱わない不具合と安全上の問題を見つける。
-PMD は Error Prone、SpotBugs、Checkstyle と検出範囲が重なるため使わない。
+PMD は Error Prone、SpotBugs、Checkstyle と検出範囲が重なるため、Checkstyle で書けないネストの規則（`CollapsibleIfStatements`、`CognitiveComplexity`）だけに使う。
 網羅率の下限は経験則の値であり、運用しながら見直す。
 
 ### アーキテクチャテストの規則
@@ -422,12 +427,13 @@ ArchUnit を宣言するのは `utcp-architecture-tests` だけとし、ほか�
 | `utcp-core` はプロトコルのモジュールに依存しない | コアを変えずにプロトコルを足せる構成を保つ |
 | プロトコルのモジュールは `utcp-core` の `spi`、`data`、`exception`、`registry`、`client`、`json`、`security`、`annotation` だけを使い、`impl` とルートパッケージ（`Utcp`）に依存しない | 実装の差し替えを妨げない |
 | プロトコルのモジュールどうしは依存しない（`utcp-openapi` への依存を除く） | 利用者が必要なプロトコルだけを選べるようにする |
-| 公開 API のシグネチャーに Jackson の型（`tools.jackson`、`com.fasterxml.jackson`）を出さない（`.internal` パッケージを除く） | 利用者を Jackson の版に縛らない |
+| 公開 API のシグネチャー（戻り値、引数、フィールドの型、`throws` 節）に Jackson の型（`tools.jackson`、`com.fasterxml.jackson`）を出さない（`.internal` パッケージを除く） | 利用者を Jackson の版に縛らない |
 | パッケージ間に循環依存を作らない | 変更の影響範囲を追えるようにする |
 | `utcp-examples` にはどのモジュールも依存しない | サンプルを公開物に混ぜない |
 | 共有インスタンスの `final` でないフィールドと、コレクション・配列・`ThreadLocal`・atomic・ロック・キャッシュの型のフィールドには、`@SharedMutableState` を付ける。`reason` は空白だけにしない | 呼び出しやクライアントをまたいで状態が残ったり混ざったりするのを防ぐ。共有する状態は理由と安全の仕組みを書いたものだけを認める |
 | `utcp-examples` 以外は `System.out` と `System.err` を使わない | ライブラリーの出力はロガーを通す。サンプルはコンソールのプログラムのため除く |
 | `java.util.logging` と Joda-Time に依存しない | ログの仕組みと日時の型をそれぞれ1つにする |
+| 本番のコードで正規表現を使わない。`java.util.regex` に依存せず、`String` の `matches`、`replaceAll`、`replaceFirst`、`split` と、`Scanner` の文字列でパターンを受け取るメソッドを呼ばない（テストのコードは除く） | 正規表現が正しいことはテストと網羅率では確かめられない。`Map` や `List` の `replaceAll` はパターンを受け取らないため対象外とする |
 | ロガーのフィールドは `private static final` にする | ロガーはクラスごとに1つで、公開も再代入もしない |
 | `*Helper` は、名前から `Helper` を除いたクラスと同じパッケージに置く | ヘルパーは1つのクラスに仕え、その隣に置く |
 | `*Utils` は `final` にし、`static` メソッドだけを持ち、インスタンスのフィールドと変更できる `static` の状態を持たず、コンストラクターをすべて `private` にする | 状態を持たない関数の集まりに保つ |

@@ -140,8 +140,7 @@ public final class MapReader {
      * @return the value
      */
     public String optString(String key, String defaultValue) {
-        String value = optString(key);
-        return value == null ? defaultValue : value;
+        return Objects.requireNonNullElse(optString(key), defaultValue);
     }
 
     /**
@@ -190,8 +189,7 @@ public final class MapReader {
      * @return the value
      */
     public int optInt(String key, int defaultValue) {
-        Integer value = optInt(key);
-        return value == null ? defaultValue : value;
+        return Objects.requireNonNullElse(optInt(key), defaultValue);
     }
 
     /**
@@ -258,8 +256,7 @@ public final class MapReader {
      * @return an unmodifiable list
      */
     public List<String> stringList(String key) {
-        List<String> list = optStringList(key);
-        return list == null ? List.of() : list;
+        return Objects.requireNonNullElse(optStringList(key), List.of());
     }
 
     /**
@@ -362,7 +359,10 @@ public final class MapReader {
      */
     public JsonSchema jsonSchema(String key) {
         Map<String, Object> value = optMap(key);
-        return value == null ? JsonSchema.empty() : JsonSchema.of(value);
+        if (value == null) {
+            return JsonSchema.empty();
+        }
+        return JsonSchema.of(value);
     }
 
     /**
@@ -373,7 +373,10 @@ public final class MapReader {
      */
     public @Nullable Auth optAuth(String key) {
         Map<String, Object> value = optMap(key);
-        return value == null ? null : registry.authFromMap(value, childPath(key));
+        if (value == null) {
+            return null;
+        }
+        return registry.authFromMap(value, childPath(key));
     }
 
     /**
@@ -397,7 +400,10 @@ public final class MapReader {
      */
     public String callTemplateName() {
         String name = optString("name");
-        return name == null || name.isEmpty() ? UUID.randomUUID().toString().replace("-", "") : name;
+        if (name == null || name.isEmpty()) {
+            return UUID.randomUUID().toString().replace("-", "");
+        }
+        return name;
     }
 
     /**
@@ -440,6 +446,9 @@ public final class MapReader {
     }
 
     private String childPath(String key) {
-        return path.isEmpty() ? key : path + "." + key;
+        if (path.isEmpty()) {
+            return key;
+        }
+        return path + "." + key;
     }
 }

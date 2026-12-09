@@ -10,6 +10,9 @@ import org.jspecify.annotations.Nullable;
 /** Reads and writes the fields that the {@code tcp} and {@code udp} call templates share. */
 final class SocketTemplateFields {
 
+    /** The name of the field that selects the response charset, or raw bytes when it is {@code null}. */
+    static final String RESPONSE_BYTE_FORMAT = "response_byte_format";
+
     private static final int MAX_PORT = 65_535;
 
     private SocketTemplateFields() {
@@ -110,10 +113,10 @@ final class SocketTemplateFields {
      * @return the charset name, or {@code null} for raw bytes
      */
     static @Nullable String responseByteFormat(MapReader map) {
-        if (!map.raw().containsKey("response_byte_format")) {
+        if (!map.raw().containsKey(RESPONSE_BYTE_FORMAT)) {
             return TcpCallTemplate.DEFAULT_RESPONSE_BYTE_FORMAT;
         }
-        String name = map.optString("response_byte_format");
+        String name = map.optString(RESPONSE_BYTE_FORMAT);
         if (name == null) {
             return null;
         }
@@ -124,7 +127,7 @@ final class SocketTemplateFields {
         } catch (IllegalCharsetNameException e) {
             // Reported below like an unknown charset.
         }
-        throw map.error("response_byte_format", "is not a supported charset: '" + name + "'");
+        throw map.error(RESPONSE_BYTE_FORMAT, "is not a supported charset: '" + name + "'");
     }
 
     /**
@@ -141,9 +144,7 @@ final class SocketTemplateFields {
         if (template != null) {
             map.put("request_data_template", template);
         }
-        // A null value is dropped by the registry, so raw bytes cannot be written back; see the protocol documentation.
-        if (responseByteFormat != null) {
-            map.put("response_byte_format", responseByteFormat);
-        }
+        // An explicit null selects raw bytes; the serializers declare the field so that the registry keeps it.
+        map.put(RESPONSE_BYTE_FORMAT, responseByteFormat);
     }
 }

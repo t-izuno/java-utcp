@@ -76,9 +76,7 @@ public final class InMemToolRepository implements ConcurrentToolRepository {
             if (tools.remove(toolName) == null) {
                 return false;
             }
-            manuals.replaceAll((name, manual) -> manual.tools().stream().anyMatch(t -> t.name().equals(toolName))
-                    ? manual.withTools(manual.tools().stream().filter(t -> !t.name().equals(toolName)).toList())
-                    : manual);
+            manuals.replaceAll((name, manual) -> withoutTool(manual, toolName));
             return true;
         });
     }
@@ -116,6 +114,13 @@ public final class InMemToolRepository implements ConcurrentToolRepository {
     @Override
     public List<CallTemplate> getManualCallTemplates() {
         return read(() -> List.copyOf(callTemplates.values()));
+    }
+
+    private static UtcpManual withoutTool(UtcpManual manual, String toolName) {
+        if (manual.tools().stream().noneMatch(t -> t.name().equals(toolName))) {
+            return manual;
+        }
+        return manual.withTools(manual.tools().stream().filter(t -> !t.name().equals(toolName)).toList());
     }
 
     private boolean removeManualLocked(String manualName) {

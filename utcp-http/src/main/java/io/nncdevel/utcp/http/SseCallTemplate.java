@@ -52,11 +52,15 @@ public record SseCallTemplate(String name, String url, @Nullable String eventTyp
         if (retryTimeout < 0) {
             throw new IllegalArgumentException("retry_timeout must not be negative: " + retryTimeout);
         }
-        headers = headers == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(headers));
-        headerFields = headerFields == null ? null : List.copyOf(headerFields);
-        allowedCommunicationProtocols = allowedCommunicationProtocols == null
-                ? null
-                : List.copyOf(allowedCommunicationProtocols);
+        if (headers != null) {
+            headers = Collections.unmodifiableMap(new LinkedHashMap<>(headers));
+        }
+        if (headerFields != null) {
+            headerFields = List.copyOf(headerFields);
+        }
+        if (allowedCommunicationProtocols != null) {
+            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
+        }
     }
 
     @Override

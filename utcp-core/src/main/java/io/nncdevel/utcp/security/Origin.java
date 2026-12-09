@@ -40,7 +40,10 @@ public record Origin(String scheme, String host, int port) {
             return Optional.empty();
         }
         String lowerScheme = scheme.toLowerCase(Locale.ROOT);
-        int port = uri.getPort() == -1 ? defaultPort(lowerScheme) : uri.getPort();
+        int port = uri.getPort();
+        if (port == -1) {
+            port = defaultPort(lowerScheme);
+        }
         if (port < 0 || port > MAX_PORT) {
             return Optional.empty();
         }

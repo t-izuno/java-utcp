@@ -17,7 +17,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -60,8 +59,6 @@ import org.jspecify.annotations.Nullable;
 public final class OpenApiConverter {
 
     private static final Set<String> SUPPORTED_METHODS = Set.of("get", "put", "post", "delete", "patch");
-    private static final Pattern NON_WORD = Pattern.compile("\\W", Pattern.UNICODE_CHARACTER_CLASS);
-    private static final Pattern NON_ALPHANUMERIC_RUN = Pattern.compile("[^A-Za-z0-9]+");
     private static final String SERVERS = "servers";
 
     private final Map<String, ?> document;
@@ -119,14 +116,19 @@ public final class OpenApiConverter {
     public UtcpManual convert() {
         boolean swagger2 = document.containsKey("swagger");
         RefResolver resolver = new RefResolver(document);
-        Map<?, ?> schemes = swagger2
-                ? resolver.resolveObject(document.get("securityDefinitions"))
-                : resolver.resolveObject(NodeUtils.object(document.get("components")).get("securitySchemes"));
+        Map<?, ?> schemes = securitySchemes(resolver, swagger2);
         ServerUrlConverter serverUrls = new ServerUrlConverter(specUrl);
+        List<String> defaultConsumes = List.of();
+        if (swagger2) {
+            defaultConsumes = NodeUtils.strings(document.get("consumes"));
+        }
+        String swagger2BaseUrl = "";
+        if (swagger2 && baseUrl == null) {
+            swagger2BaseUrl = serverUrls.swagger2(document);
+        }
         Conversion conversion = new Conversion(swagger2, serverUrls,
                 new SecuritySchemeConverter(schemes, NodeUtils.list(document.get("security")), authTools),
-                swagger2 ? NodeUtils.strings(document.get("consumes")) : List.of(),
-                swagger2 && baseUrl == null ? serverUrls.swagger2(document) : "", templateName());
+                defaultConsumes, swagger2BaseUrl, templateName());
 
         List<Tool> tools = new ArrayList<>();
         for (Map.Entry<?, ?> pathEntry : NodeUtils.object(document.get("paths")).entrySet()) {
@@ -134,9 +136,15 @@ public final class OpenApiConverter {
                     .getValue()));
         }
         String manualVersion = NodeUtils.nonEmptyString(NodeUtils.object(document.get("info")).get("version"));
-        return new UtcpManual(UtcpVersion.SPEC_VERSION, manualVersion == null
-                ? UtcpManual.DEFAULT_MANUAL_VERSION
-                : manualVersion, tools);
+        return new UtcpManual(UtcpVersion.SPEC_VERSION, Objects.requireNonNullElse(manualVersion,
+                UtcpManual.DEFAULT_MANUAL_VERSION), tools);
+    }
+
+    private Map<?, ?> securitySchemes(RefResolver resolver, boolean swagger2) {
+        if (swagger2) {
+            return resolver.resolveObject(document.get("securityDefinitions"));
+        }
+        return resolver.resolveObject(NodeUtils.object(document.get("components")).get("securitySchemes"));
     }
 
     /** Settings shared by every operation of one conversion. */
@@ -203,9 +211,10 @@ public final class OpenApiConverter {
         String title = NodeUtils.nonEmptyString(NodeUtils.object(document.get("info")).get("title"));
         // One name for every tool of the manual, normalized the same way the client normalizes manual names. Leaving
         // the name out would make the call template serializer pick a different random name for each tool.
-        return title != null
-                ? NON_WORD.matcher(title).replaceAll("_")
-                : "openapi_" + UUID.randomUUID().toString().replace("-", "");
+        if (title == null) {
+            return "openapi_" + UUID.randomUUID().toString().replace("-", "");
+        }
+        return TextUtils.replaceNonWordCodePoints(title);
     }
 
     private static String toolName(Map<?, ?> operation, String method, String path) {
@@ -213,8 +222,11 @@ public final class OpenApiConverter {
         if (operationId != null) {
             return operationId;
         }
-        String pathPart = NON_ALPHANUMERIC_RUN.matcher(path).replaceAll("_").replaceAll("^_+|_+$", "");
-        return pathPart.isEmpty() ? method : method + "_" + pathPart;
+        String pathPart = TextUtils.trimUnderscores(TextUtils.replaceNonAlphanumericRuns(path));
+        if (pathPart.isEmpty()) {
+            return method;
+        }
+        return method + "_" + pathPart;
     }
 
     private static String description(Map<?, ?> operation) {
@@ -222,8 +234,7 @@ public final class OpenApiConverter {
         if (summary != null) {
             return summary;
         }
-        String description = NodeUtils.string(operation.get("description"));
-        return description == null ? "" : description;
+        return Objects.requireNonNullElse(NodeUtils.string(operation.get("description")), "");
     }
 
     private static JsonSchema outputs(Map<?, ?> operation) {
@@ -236,9 +247,10 @@ public final class OpenApiConverter {
         List<String> mediaTypes = new ArrayList<>();
         content.keySet().forEach(k -> mediaTypes.add(String.valueOf(k)));
         String json = RequestConverter.jsonMediaType(mediaTypes);
-        return json == null
-                ? JsonSchema.empty()
-                : JsonSchema.of(NodeUtils.copy(NodeUtils.object(content.get(json)).get("schema")));
+        if (json == null) {
+            return JsonSchema.empty();
+        }
+        return JsonSchema.of(NodeUtils.copy(NodeUtils.object(content.get(json)).get("schema")));
     }
 
     private static Map<?, ?> successResponse(Map<?, ?> responses) {
@@ -246,11 +258,11 @@ public final class OpenApiConverter {
         TreeSet<String> explicitCodes = new TreeSet<>();
         for (Object code : responses.keySet()) {
             String text = String.valueOf(code);
-            if (text.matches("2[0-9][0-9]")) {
+            if (TextUtils.isSuccessStatusCode(text)) {
                 explicitCodes.add(text);
             }
         }
-        return NodeUtils.object(responses.get(explicitCodes.isEmpty() ? "2XX" : explicitCodes.first()));
+        return NodeUtils.object(responses.get(explicitCodes.stream().findFirst().orElse("2XX")));
     }
 
     /**

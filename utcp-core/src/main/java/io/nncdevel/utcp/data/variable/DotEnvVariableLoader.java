@@ -5,7 +5,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
@@ -52,7 +54,10 @@ public record DotEnvVariableLoader(String envFilePath) implements VariableLoader
     @Override
     public VariableLoader resolveAgainst(Path baseDirectory) {
         Path path = Path.of(envFilePath);
-        return path.isAbsolute() ? this : new DotEnvVariableLoader(baseDirectory.resolve(path).toString());
+        if (path.isAbsolute()) {
+            return this;
+        }
+        return new DotEnvVariableLoader(baseDirectory.resolve(path).toString());
     }
 
     /**
@@ -63,7 +68,7 @@ public record DotEnvVariableLoader(String envFilePath) implements VariableLoader
      */
     public static Map<String, String> parse(String content) {
         Map<String, String> result = new LinkedHashMap<>();
-        String[] lines = content.split("\r?\n", -1);
+        String[] lines = lines(content);
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i].strip();
             if (line.isEmpty() || line.startsWith("#")) {
@@ -79,21 +84,62 @@ public record DotEnvVariableLoader(String envFilePath) implements VariableLoader
             String key = line.substring(0, eq).strip();
             String rest = line.substring(eq + 1).stripLeading();
             if (rest.startsWith("\"") || rest.startsWith("'")) {
-                char quote = rest.charAt(0);
-                StringBuilder raw = new StringBuilder(rest.substring(1));
-                int end = closingQuote(raw, quote);
-                while (end < 0 && i + 1 < lines.length) {
-                    i++;
-                    raw.append('\n').append(lines[i]);
-                    end = closingQuote(raw, quote);
-                }
-                String body = end < 0 ? raw.toString() : raw.substring(0, end);
-                result.put(key, quote == '"' ? unescape(body) : body);
+                i = putQuoted(lines, i, key, rest, result);
             } else {
                 result.put(key, stripInlineComment(rest).strip());
             }
         }
         return result;
+    }
+
+    /**
+     * Stores a quoted value that may continue over the following lines.
+     *
+     * @return the index of the last line the value consumed
+     */
+    private static int putQuoted(String[] lines, int start, String key, String rest, Map<String, String> result) {
+        char quote = rest.charAt(0);
+        StringBuilder raw = new StringBuilder(rest.substring(1));
+        int line = start;
+        int end = closingQuote(raw, quote);
+        while (end < 0 && line + 1 < lines.length) {
+            line++;
+            raw.append('\n').append(lines[line]);
+            end = closingQuote(raw, quote);
+        }
+        if (end >= 0) {
+            raw.setLength(end);
+        }
+        String body = raw.toString();
+        if (quote == '"') {
+            body = unescape(body);
+        }
+        result.put(key, body);
+        return line;
+    }
+
+    /**
+     * Splits a text at every LF and drops a CR right before each LF. Empty lines are kept, and a CR that does not end a
+     * line stays in the text.
+     *
+     * @param content the text
+     * @return the lines
+     */
+    static String[] lines(String content) {
+        List<String> lines = new ArrayList<>();
+        int start = 0;
+        int lineFeed = content.indexOf('\n');
+        while (lineFeed >= 0) {
+            int end = lineFeed;
+            if (end > start && content.charAt(end - 1) == '\r') {
+                end--;
+            }
+            lines.add(content.substring(start, end));
+            start = lineFeed + 1;
+            lineFeed = content.indexOf('\n', start);
+        }
+        lines.add(content.substring(start));
+        return lines.toArray(String[]::new);
     }
 
     private static int closingQuote(CharSequence text, char quote) {

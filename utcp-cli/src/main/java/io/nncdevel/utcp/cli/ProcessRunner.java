@@ -161,20 +161,25 @@ final class ProcessRunner {
 
         @Override
         public void run() {
-            byte[] chunk = new byte[BUFFER_SIZE];
             try (in) {
-                int read;
-                while ((read = in.read(chunk)) >= 0) {
-                    if (buffer.size() + read > maxOutputBytes) {
-                        overflow.set(true);
-                        kill(process);
-                        return;
-                    }
-                    buffer.write(chunk, 0, read);
-                }
+                drain();
             } catch (IOException e) {
                 // The stream also fails when the process is killed; the run then reports timeout or overflow.
                 failed = true;
+            }
+        }
+
+        /** Reads the stream to its end, or kills the process when the output exceeds the limit. */
+        private void drain() throws IOException {
+            byte[] chunk = new byte[BUFFER_SIZE];
+            int read;
+            while ((read = in.read(chunk)) >= 0) {
+                if (buffer.size() + read > maxOutputBytes) {
+                    overflow.set(true);
+                    kill(process);
+                    return;
+                }
+                buffer.write(chunk, 0, read);
             }
         }
 

@@ -164,7 +164,7 @@ class WebSocketCommunicationProtocolTest {
         URI remote = URI.create("wss://manuals.example.com/ws");
         List<String> urls = WebSocketCommunicationProtocol.declaredUrls(manual, registry);
 
-        assertThat(urls).containsExactly("wss://api.example.com/ws", "http://127.0.0.1:9/token");
+        assertThat(urls).containsExactlyInAnyOrder("wss://api.example.com/ws", "http://127.0.0.1:9/token");
         assertThatThrownBy(() -> TrustBoundary.requireNoLoopbackDeclarations(remote, urls, "manual"))
                 .isInstanceOf(UtcpSecurityException.class);
         assertThatThrownBy(() -> TrustBoundary.requireNoLoopbackDeclarations(remote,

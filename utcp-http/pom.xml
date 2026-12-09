@@ -58,11 +58,22 @@
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-pmd-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-javadoc-plugin</artifactId>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
+        <configuration>
+          <!-- Read by VariablesIT: namespaced keys of TOKEN and LAYERED for the manual named "environment" -->
+          <environmentVariables>
+            <environment_TOKEN>from-env</environment_TOKEN>
+            <environment_LAYERED>from-env</environment_LAYERED>
+          </environmentVariables>
+        </configuration>
       </plugin>
       <plugin>
         <groupId>org.jacoco</groupId>

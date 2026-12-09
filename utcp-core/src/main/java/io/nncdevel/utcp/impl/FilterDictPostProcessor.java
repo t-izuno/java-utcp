@@ -81,13 +81,7 @@ public final class FilterDictPostProcessor implements ToolPostProcessor {
 
     private @Nullable Object exclude(@Nullable Object value) {
         if (value instanceof Map<?, ?> map) {
-            Map<Object, @Nullable Object> out = new LinkedHashMap<>();
-            map.forEach((k, v) -> {
-                if (!excludeKeys.contains(String.valueOf(k))) {
-                    out.put(k, exclude(v));
-                }
-            });
-            return out;
+            return excludeInMap(map);
         }
         if (value instanceof List<?> list) {
             List<@Nullable Object> out = new ArrayList<>(list.size());
@@ -95,6 +89,16 @@ public final class FilterDictPostProcessor implements ToolPostProcessor {
             return out;
         }
         return value;
+    }
+
+    private Map<Object, @Nullable Object> excludeInMap(Map<?, ?> map) {
+        Map<Object, @Nullable Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (!excludeKeys.contains(String.valueOf(entry.getKey()))) {
+                out.put(entry.getKey(), exclude(entry.getValue()));
+            }
+        }
+        return out;
     }
 
     private Kept include(@Nullable Object value) {
@@ -110,14 +114,19 @@ public final class FilterDictPostProcessor implements ToolPostProcessor {
     private Kept includeInMap(Map<?, ?> map) {
         Map<Object, @Nullable Object> out = new LinkedHashMap<>();
         for (Map.Entry<?, ?> entry : map.entrySet()) {
-            Kept kept = onlyIncludeKeys.contains(String.valueOf(entry.getKey()))
-                    ? new Kept(entry.getValue(), true)
-                    : include(entry.getValue());
+            Kept kept = includeEntry(entry);
             if (kept.found()) {
                 out.put(entry.getKey(), kept.value());
             }
         }
         return new Kept(out, !out.isEmpty());
+    }
+
+    private Kept includeEntry(Map.Entry<?, ?> entry) {
+        if (onlyIncludeKeys.contains(String.valueOf(entry.getKey()))) {
+            return new Kept(entry.getValue(), true);
+        }
+        return include(entry.getValue());
     }
 
     private Kept includeInList(List<?> list) {

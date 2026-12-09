@@ -81,9 +81,9 @@ public record TcpCallTemplate(String name, String host, int port, RequestDataFor
         require(framingStrategy != FramingStrategy.FIXED_LENGTH || fixedMessageLength != null,
                 "fixed-length framing needs a fixedMessageLength");
         require(fixedMessageLength == null || fixedMessageLength > 0, "fixedMessageLength must be positive");
-        allowedCommunicationProtocols = allowedCommunicationProtocols == null
-                ? null
-                : List.copyOf(allowedCommunicationProtocols);
+        if (allowedCommunicationProtocols != null) {
+            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
+        }
     }
 
     @Override

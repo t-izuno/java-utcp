@@ -70,32 +70,44 @@ final class SseEventReader implements AutoCloseable {
             if (c < 0) {
                 return null;
             }
-            char ch = (char) c;
-            if (firstChar) {
-                firstChar = false;
-                if (ch == BYTE_ORDER_MARK) {
-                    continue;
-                }
-            }
-            if (ch == '\n' && afterCarriageReturn) {
-                afterCarriageReturn = false;
-                continue;
-            }
-            afterCarriageReturn = ch == '\r';
-            if (ch == '\r' || ch == '\n') {
-                SseEvent event = processLine(line.toString());
-                line.setLength(0);
-                if (event != null) {
-                    return event;
-                }
-                continue;
-            }
-            line.append(ch);
-            if (++eventChars > MAX_EVENT_CHARS) {
-                throw new UtcpException("SSE event exceeded " + MAX_EVENT_CHARS
-                        + " characters without a blank-line delimiter");
+            SseEvent event = accept((char) c);
+            if (event != null) {
+                return event;
             }
         }
+    }
+
+    /** Consumes one character and returns the event it completes, if any. */
+    private @Nullable SseEvent accept(char ch) {
+        if (isSkipped(ch)) {
+            return null;
+        }
+        afterCarriageReturn = ch == '\r';
+        if (ch == '\r' || ch == '\n') {
+            SseEvent event = processLine(line.toString());
+            line.setLength(0);
+            return event;
+        }
+        line.append(ch);
+        if (++eventChars > MAX_EVENT_CHARS) {
+            throw new UtcpException("SSE event exceeded " + MAX_EVENT_CHARS
+                    + " characters without a blank-line delimiter");
+        }
+        return null;
+    }
+
+    /** Tells whether a character is a leading byte order mark or the LF of a CRLF pair. */
+    private boolean isSkipped(char ch) {
+        boolean first = firstChar;
+        firstChar = false;
+        if (first && ch == BYTE_ORDER_MARK) {
+            return true;
+        }
+        if (ch == '\n' && afterCarriageReturn) {
+            afterCarriageReturn = false;
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -131,38 +143,53 @@ final class SseEventReader implements AutoCloseable {
             return null;
         }
         int colon = text.indexOf(':');
-        String field = colon < 0 ? text : text.substring(0, colon);
-        String value = colon < 0 ? "" : text.substring(colon + 1);
+        if (colon < 0) {
+            applyField(text, "");
+            return null;
+        }
+        String value = text.substring(colon + 1);
         if (value.startsWith(" ")) {
             value = value.substring(1);
         }
+        applyField(text.substring(0, colon), value);
+        return null;
+    }
+
+    private void applyField(String field, String value) {
         switch (field) {
             case "data" -> data.append(value).append('\n');
             case "event" -> eventType = value;
-            case "id" -> {
-                if (value.indexOf('\0') < 0) {
-                    lastEventId = value;
-                }
-            }
-            case "retry" -> {
-                if (!value.isEmpty() && value.chars().allMatch(ch -> ch >= '0' && ch <= '9')) {
-                    try {
-                        retry = Long.parseLong(value);
-                    } catch (NumberFormatException e) {
-                        // More digits than a long holds: the standard ignores values it cannot use.
-                    }
-                }
-            }
+            case "id" -> setLastEventId(value);
+            case "retry" -> setRetry(value);
             default -> {
                 // Unknown fields are ignored by the standard.
             }
         }
-        return null;
+    }
+
+    private void setLastEventId(String value) {
+        if (value.indexOf('\0') < 0) {
+            lastEventId = value;
+        }
+    }
+
+    private void setRetry(String value) {
+        if (value.isEmpty() || !value.chars().allMatch(ch -> ch >= '0' && ch <= '9')) {
+            return;
+        }
+        try {
+            retry = Long.parseLong(value);
+        } catch (NumberFormatException e) {
+            // More digits than a long holds: the standard ignores values it cannot use.
+        }
     }
 
     private @Nullable SseEvent dispatch() {
         eventChars = 0;
-        String type = eventType == null || eventType.isEmpty() ? DEFAULT_EVENT_TYPE : eventType;
+        String type = eventType;
+        if (type == null || type.isEmpty()) {
+            type = DEFAULT_EVENT_TYPE;
+        }
         eventType = null;
         if (data.isEmpty()) {
             return null;

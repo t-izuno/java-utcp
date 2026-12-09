@@ -196,9 +196,12 @@ public final class SecureHttpClient {
      * {@code ofInputStream}, open a stream nobody closes.
      */
     private static <T> BodyHandler<T> discardingRedirects(BodyHandler<T> handler) {
-        return info -> isRedirectToFollow(info.statusCode(), info.headers())
-                ? BodySubscribers.replacing(null)
-                : handler.apply(info);
+        return info -> {
+            if (isRedirectToFollow(info.statusCode(), info.headers())) {
+                return BodySubscribers.replacing(null);
+            }
+            return handler.apply(info);
+        };
     }
 
     private static boolean isRedirectToFollow(int status, HttpHeaders headers) {
@@ -229,10 +232,10 @@ public final class SecureHttpClient {
             return builder.GET().build();
         }
         Optional<HttpRequest.BodyPublisher> body = previous.bodyPublisher();
-        HttpRequest.BodyPublisher publisher = dropBody || body.isEmpty()
-                ? HttpRequest.BodyPublishers.noBody()
-                : body.get();
-        return builder.method(method, publisher).build();
+        if (dropBody || body.isEmpty()) {
+            return builder.method(method, HttpRequest.BodyPublishers.noBody()).build();
+        }
+        return builder.method(method, body.get()).build();
     }
 
     private static boolean keepHeader(String name, boolean crossedOrigin, boolean dropBody,
@@ -250,10 +253,8 @@ public final class SecureHttpClient {
             return uri;
         }
         StringJoiner kept = new StringJoiner("&");
-        for (String pair : query.split("&", -1)) {
-            int equals = pair.indexOf('=');
-            String rawName = equals < 0 ? pair : pair.substring(0, equals);
-            if (!isCredentialParameter(rawName, names)) {
+        for (String pair : TrustBoundary.split(query, '&')) {
+            if (!isCredentialParameter(TrustBoundary.before(pair, '='), names)) {
                 kept.add(pair);
             }
         }

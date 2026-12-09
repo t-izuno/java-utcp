@@ -1,0 +1,104 @@
+{
+  "braced_in_namespace": {
+    "required": [
+      "weather__api_API_KEY"
+    ],
+    "value": {
+      "url": "https://api.example.com/k1",
+      "port": 8080,
+      "secure": true,
+      "none": null
+    }
+  },
+  "unbraced_in_namespace": {
+    "required": [
+      "weather__api_API_KEY"
+    ],
+    "value": "key=k2;"
+  },
+  "no_namespace": {
+    "required": [
+      "HOST",
+      "PORT"
+    ],
+    "value": [
+      "example.com",
+      "443"
+    ]
+  },
+  "adjacent_and_embedded": {
+    "required": [
+      "m_A",
+      "m_B",
+      "m_B_x"
+    ],
+    "value": "12-1.3"
+  },
+  "namespace_with_double_underscore": {
+    "required": [
+      "a____b_C"
+    ],
+    "value": "ok"
+  },
+  "value_with_dollar_is_not_substituted_again": {
+    "required": [
+      "m_PASSWORD"
+    ],
+    "value": "pa$$word${X}"
+  },
+  "environment_used_after_variables": {
+    "required": [
+      "m_FROM_ENV"
+    ],
+    "value": "env-value"
+  },
+  "variables_win_over_environment": {
+    "required": [
+      "m_BOTH"
+    ],
+    "value": "from-variables"
+  },
+  "missing_variable": {
+    "required": [
+      "m_MISSING"
+    ],
+    "missing": "m_MISSING"
+  },
+  "empty_config_variable": {
+    "required": [
+      "m_EMPTY"
+    ],
+    "value": "[]"
+  },
+  "empty_environment_variable": {
+    "required": [
+      "m_EMPTY_ENV"
+    ],
+    "missing": "m_EMPTY_ENV"
+  },
+  "json_schema_ref": {
+    "required": [],
+    "value": {
+      "$ref": "#/components/schemas/Pet",
+      "description": "see $ref #/definitions/$NAME"
+    }
+  },
+  "refresh_token_variable": {
+    "required": [
+      "m_refresh_token"
+    ],
+    "value": "Bearer r1"
+  },
+  "not_a_variable": {
+    "required": [],
+    "value": "cost: $ 5, ${not-a-name}, ${}, $-x"
+  },
+  "keys_are_not_substituted": {
+    "required": [
+      "m_VALUE"
+    ],
+    "value": {
+      "$KEY": "v"
+    }
+  }
+}

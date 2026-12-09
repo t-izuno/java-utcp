@@ -184,18 +184,13 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
     public @Nullable Object callTool(UtcpClient caller, String toolName, Map<String, ?> toolArgs,
             CallTemplate toolCallTemplate) {
         McpCallTemplate template = mcpTemplate(toolCallTemplate);
-        String qualified = toolName.startsWith(template.name() + NAME_SEPARATOR)
-                ? toolName.substring(template.name().length() + 1)
-                : toolName;
+        String qualified = withoutManualPrefix(toolName, template.name());
         String serverName = serverName(template, qualified, toolName);
         String localName = qualified.substring(serverName.length() + 1);
         McpSessions.Target target = target(caller, template, serverName, Objects.requireNonNull(template
                 .mcpServers().get(serverName)));
         try {
-            Optional<McpSchema.Resource> resource = template.registerResourcesAsTools()
-                    && localName.startsWith(RESOURCE_PREFIX)
-                            ? resourceTarget(target, localName)
-                            : Optional.empty();
+            Optional<McpSchema.Resource> resource = resourceFor(template, target, localName);
             if (resource.isPresent()) {
                 McpSchema.Resource readTarget = resource.get();
                 return converter.resourceResult(sessions.call(target, true, client -> client.readResource(readTarget)));
@@ -228,6 +223,22 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
         sessions.close();
     }
 
+    /** Returns the resource a tool name refers to when the template registers resources as tools. */
+    private Optional<McpSchema.Resource> resourceFor(McpCallTemplate template, McpSessions.Target target,
+            String localName) {
+        if (!template.registerResourcesAsTools() || !localName.startsWith(RESOURCE_PREFIX)) {
+            return Optional.empty();
+        }
+        return resourceTarget(target, localName);
+    }
+
+    private static String withoutManualPrefix(String toolName, String manualName) {
+        if (!toolName.startsWith(manualName + NAME_SEPARATOR)) {
+            return toolName;
+        }
+        return toolName.substring(manualName.length() + 1);
+    }
+
     /**
      * Finds the resource a {@code resource_} tool name refers to. A tool of the server with exactly that name takes
      * precedence, because registration skipped the resource in that case.
@@ -244,7 +255,10 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
         boolean shadowed = sessions.call(target, true, client -> client.listTools().tools())
                 .stream()
                 .anyMatch(tool -> localName.equals(tool.name()));
-        return shadowed ? Optional.empty() : resource;
+        if (shadowed) {
+            return Optional.empty();
+        }
+        return resource;
     }
 
     private static List<McpSchema.Resource> resources(McpSyncClient client) {
@@ -257,11 +271,16 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
 
     private static McpSessions.Target target(UtcpClient caller, McpCallTemplate template, String serverName,
             McpServerConfig server) {
-        OAuth2Auth auth = server instanceof McpServerConfig.Http http && !http.hasOwnCredentials()
-                ? template.auth()
-                : null;
-        return new McpSessions.Target(template.name(), serverName, new McpSessions.Connection(server, auth), caller
-                .rootDir());
+        return new McpSessions.Target(template.name(), serverName, new McpSessions.Connection(server,
+                bearerAuth(template, server)), caller.rootDir());
+    }
+
+    /** Returns the template's OAuth2 credentials for an HTTP server without credentials of its own. */
+    private static @Nullable OAuth2Auth bearerAuth(McpCallTemplate template, McpServerConfig server) {
+        if (server instanceof McpServerConfig.Http http && !http.hasOwnCredentials()) {
+            return template.auth();
+        }
+        return null;
     }
 
     /**
@@ -294,11 +313,17 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
     }
 
     private static JsonSchema schema(@Nullable Map<String, Object> schema) {
-        return schema == null ? JsonSchema.empty() : JsonSchema.of(schema);
+        if (schema == null) {
+            return JsonSchema.empty();
+        }
+        return JsonSchema.of(schema);
     }
 
     private static String resourceDescription(McpSchema.Resource resource) {
-        String description = resource.description() == null ? resource.name() : resource.description();
+        String description = resource.description();
+        if (description == null) {
+            description = resource.name();
+        }
         return "Read resource: " + description + ". URI: " + resource.uri();
     }
 
@@ -308,6 +333,9 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
 
     private static String errorCode(McpError error) {
         McpSchema.JSONRPCResponse.JSONRPCError details = error.getJsonRpcError();
-        return details == null || details.code() == null ? "" : " (error " + details.code() + ")";
+        if (details == null || details.code() == null) {
+            return "";
+        }
+        return " (error " + details.code() + ")";
     }
 }

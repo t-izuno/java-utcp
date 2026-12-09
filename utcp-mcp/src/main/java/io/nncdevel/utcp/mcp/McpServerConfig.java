@@ -100,8 +100,11 @@ public sealed interface McpServerConfig {
          */
         @Override
         public String toString() {
-            return "Http[url=" + url + ", headers=" + headers.keySet() + ", authToken="
-                    + (authToken == null ? "null" : "***") + "]";
+            String token = "null";
+            if (authToken != null) {
+                token = "***";
+            }
+            return "Http[url=" + url + ", headers=" + headers.keySet() + ", authToken=" + token + "]";
         }
     }
 }

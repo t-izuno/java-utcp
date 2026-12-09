@@ -1,0 +1,243 @@
+{
+  "utcp_version": "1.2.0",
+  "manual_version": "1.0.0",
+  "tools": [
+    {
+      "name": "getPet",
+      "description": "Find a pet",
+      "inputs": {
+        "properties": {
+          "petId": {
+            "description": "Pet identifier",
+            "type": "string"
+          },
+          "fields": {
+            "description": "",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "X-Trace-Id": {
+            "description": "",
+            "type": "string"
+          },
+          "session": {
+            "description": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "petId"
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "tags": [
+        "pets"
+      ],
+      "tool_call_template": {
+        "name": "Pet_Store",
+        "call_template_type": "http",
+        "auth": {
+          "auth_type": "api_key",
+          "api_key": "${API_KEY_0}",
+          "var_name": "X-Api-Key",
+          "location": "header"
+        },
+        "http_method": "GET",
+        "url": "https://eu.pets.example.com/v1/pets/{petId}",
+        "content_type": "application/json",
+        "header_fields": [
+          "X-Trace-Id"
+        ]
+      }
+    },
+    {
+      "name": "deletePet",
+      "description": "Delete a pet",
+      "inputs": {
+        "properties": {
+          "petId": {
+            "description": "Pet identifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "petId"
+        ]
+      },
+      "outputs": {},
+      "tags": [],
+      "tool_call_template": {
+        "name": "Pet_Store",
+        "call_template_type": "http",
+        "auth": {
+          "auth_type": "basic",
+          "username": "${USERNAME_1}",
+          "password": "${PASSWORD_1}"
+        },
+        "http_method": "DELETE",
+        "url": "https://eu.pets.example.com/v1/pets/{petId}",
+        "content_type": "application/json"
+      }
+    },
+    {
+      "name": "createPet",
+      "description": "Create a pet",
+      "inputs": {
+        "properties": {
+          "body": {
+            "description": "Request body",
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tag": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ]
+      },
+      "outputs": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "tags": [
+        "pets",
+        "write"
+      ],
+      "tool_call_template": {
+        "name": "Pet_Store",
+        "call_template_type": "http",
+        "auth": {
+          "auth_type": "oauth2",
+          "token_url": "https://auth.pets.example.com/token",
+          "client_id": "${CLIENT_ID_2}",
+          "client_secret": "${CLIENT_SECRET_2}",
+          "scope": "pets:read pets:write"
+        },
+        "http_method": "POST",
+        "url": "https://eu.pets.example.com/v1/pets",
+        "content_type": "application/json",
+        "body_field": "body"
+      }
+    },
+    {
+      "name": "listPets",
+      "description": "List pets",
+      "inputs": {
+        "properties": {
+          "limit": {
+            "description": "",
+            "type": "integer",
+            "maximum": 100.0
+          },
+          "body": {
+            "description": "Filter on the body text",
+            "type": "string"
+          }
+        }
+      },
+      "outputs": {
+        "type": "array",
+        "properties": {},
+        "items": {
+          "$ref": "#/components/schemas/Pet"
+        }
+      },
+      "tags": [],
+      "tool_call_template": {
+        "name": "Pet_Store",
+        "call_template_type": "http",
+        "auth": {
+          "auth_type": "api_key",
+          "api_key": "${API_KEY_3}",
+          "var_name": "api_key",
+          "location": "query"
+        },
+        "http_method": "GET",
+        "url": "https://eu.pets.example.com/v1/pets",
+        "content_type": "application/json"
+      }
+    },
+    {
+      "name": "replaceOwnerPets",
+      "description": "Replaces the pets of an owner.",
+      "inputs": {
+        "properties": {
+          "ownerId": {
+            "description": "",
+            "type": "integer"
+          },
+          "body": {
+            "description": "Request body",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewPet"
+            }
+          }
+        },
+        "required": [
+          "ownerId"
+        ]
+      },
+      "outputs": {},
+      "tags": [],
+      "tool_call_template": {
+        "name": "Pet_Store",
+        "call_template_type": "http",
+        "auth": {
+          "auth_type": "api_key",
+          "api_key": "${API_KEY_4}",
+          "var_name": "token",
+          "location": "cookie"
+        },
+        "http_method": "PUT",
+        "url": "https://eu.pets.example.com/v1/owners/{ownerId}/pets",
+        "content_type": "application/json",
+        "body_field": "body"
+      }
+    }
+  ]
+}

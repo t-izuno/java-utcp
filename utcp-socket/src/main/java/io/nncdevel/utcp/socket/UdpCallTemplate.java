@@ -60,9 +60,9 @@ public record UdpCallTemplate(String name, String host, int port, int numberOfRe
         if (requestDataFormat == RequestDataFormat.TEXT && requestDataTemplate == null) {
             throw new IllegalArgumentException("a text request needs a requestDataTemplate");
         }
-        allowedCommunicationProtocols = allowedCommunicationProtocols == null
-                ? null
-                : List.copyOf(allowedCommunicationProtocols);
+        if (allowedCommunicationProtocols != null) {
+            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
+        }
     }
 
     @Override

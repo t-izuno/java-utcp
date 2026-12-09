@@ -47,16 +47,18 @@ final class SocketTestSupport {
         TcpServer(ConnectionHandler handler) throws IOException {
             serverSocket = new ServerSocket();
             serverSocket.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
-            Thread.ofVirtual().start(() -> {
-                while (!serverSocket.isClosed()) {
-                    try {
-                        Socket socket = serverSocket.accept();
-                        Thread.ofVirtual().start(() -> serve(socket, handler));
-                    } catch (IOException e) {
-                        return;
-                    }
+            Thread.ofVirtual().start(() -> acceptAll(handler));
+        }
+
+        private void acceptAll(ConnectionHandler handler) {
+            while (!serverSocket.isClosed()) {
+                try {
+                    Socket socket = serverSocket.accept();
+                    Thread.ofVirtual().start(() -> serve(socket, handler));
+                } catch (IOException e) {
+                    return;
                 }
-            });
+            }
         }
 
         int port() {

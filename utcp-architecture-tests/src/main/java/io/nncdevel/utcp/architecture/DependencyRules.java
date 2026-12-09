@@ -121,13 +121,14 @@ public final class DependencyRules {
     }
 
     private static ArchCondition<JavaMember> notExposeJacksonTypes() {
-        return new ArchCondition<>("not expose Jackson types in their signature") {
+        return new ArchCondition<>("not expose Jackson types in their signature (types, parameters, throws clause)") {
             @Override
             public void check(JavaMember member, ConditionEvents events) {
                 Set<JavaClass> involved = new HashSet<>();
                 if (member instanceof JavaCodeUnit codeUnit) {
                     involved.addAll(codeUnit.getReturnType().getAllInvolvedRawTypes());
                     codeUnit.getParameterTypes().forEach(t -> involved.addAll(t.getAllInvolvedRawTypes()));
+                    involved.addAll(codeUnit.getExceptionTypes());
                 } else if (member instanceof JavaField field) {
                     involved.addAll(field.getType().getAllInvolvedRawTypes());
                 }

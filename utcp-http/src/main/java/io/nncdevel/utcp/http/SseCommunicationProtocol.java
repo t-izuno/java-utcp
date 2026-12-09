@@ -136,7 +136,7 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
         SseCallTemplate template = cast(toolCallTemplate);
         String bodyField = template.bodyField();
         boolean hasBody = bodyField != null && toolArgs.get(bodyField) != null;
-        String method = hasBody ? "POST" : "GET";
+        String method = method(hasBody);
         try {
             return new SseEventStream(lastEventId -> connect(template, method, toolArgs, lastEventId, toolName), codec,
                     template.eventType(), template.reconnect() && !hasBody, template.retryTimeout());
@@ -146,6 +146,14 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
             Thread.currentThread().interrupt();
             throw new UtcpException("Call of tool '" + toolName + "' was interrupted", e);
         }
+    }
+
+    /** Returns the request method: a body is sent with POST, otherwise the stream is opened with GET. */
+    private static String method(boolean hasBody) {
+        if (hasBody) {
+            return "POST";
+        }
+        return "GET";
     }
 
     private InputStream connect(SseCallTemplate template, String method, Map<String, ?> toolArgs,
@@ -162,9 +170,7 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
                 .ofInputStream(), prepared.credentials(), CONTEXT);
         if (!HttpResponses.isSuccess(response.statusCode())) {
             String body = HttpResponses.readErrorBody(response.body());
-            if (response.statusCode() == HttpResponses.UNAUTHORIZED) {
-                requests.tokenRejected(spec.auth());
-            }
+            requests.tokenRejected(spec.auth(), response.statusCode());
             throw new SseEventStream.HandshakeStatusException(HttpResponses.statusError("Call of tool '" + toolName
                     + "'", response, body));
         }

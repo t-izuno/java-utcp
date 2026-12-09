@@ -38,10 +38,10 @@ public final class ClientConfigFiles {
         } catch (IOException e) {
             throw new UtcpException("Failed to read the client configuration file " + file, e);
         }
-        return registry.configFromMap(isYaml(file)
-                ? registry.jsonCodec().parseYamlObject(content)
-                : registry
-                        .jsonCodec().parseJsonObject(content));
+        if (isYaml(file)) {
+            return registry.configFromMap(registry.jsonCodec().parseYamlObject(content));
+        }
+        return registry.configFromMap(registry.jsonCodec().parseJsonObject(content));
     }
 
     private static boolean isYaml(Path file) {

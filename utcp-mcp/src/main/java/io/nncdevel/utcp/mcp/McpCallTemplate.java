@@ -50,9 +50,9 @@ public record McpCallTemplate(String name, Map<String, McpServerConfig> mcpServe
     public McpCallTemplate {
         Objects.requireNonNull(name, "name");
         mcpServers = Collections.unmodifiableMap(new LinkedHashMap<>(mcpServers));
-        allowedCommunicationProtocols = allowedCommunicationProtocols == null
-                ? null
-                : List.copyOf(allowedCommunicationProtocols);
+        if (allowedCommunicationProtocols != null) {
+            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
+        }
     }
 
     @Override
@@ -136,7 +136,8 @@ public record McpCallTemplate(String name, Map<String, McpServerConfig> mcpServe
             }
             args.addAll(server.stringList("args"));
             Map<String, String> env = server.optStringMap("env");
-            return new McpServerConfig.Stdio(command, args, server.optString("cwd"), env == null ? Map.of() : env);
+            return new McpServerConfig.Stdio(command, args, server.optString("cwd"),
+                    Objects.requireNonNullElse(env, Map.of()));
         }
 
         private static McpServerConfig.Http http(MapReader server) {
@@ -145,8 +146,8 @@ public record McpCallTemplate(String name, Map<String, McpServerConfig> mcpServe
                 throw server.error("url", "must not be empty");
             }
             Map<String, String> headers = server.optStringMap("headers");
-            McpServerConfig.Http http = new McpServerConfig.Http(url, headers == null ? Map.of() : headers, server
-                    .optString("auth_token"));
+            McpServerConfig.Http http = new McpServerConfig.Http(url, Objects.requireNonNullElse(headers, Map.of()),
+                    server.optString("auth_token"));
             if (http.authToken() != null
                     && http.headers().keySet().stream().anyMatch("Authorization"::equalsIgnoreCase)) {
                 throw server.error("auth_token", "must not be combined with an Authorization header");

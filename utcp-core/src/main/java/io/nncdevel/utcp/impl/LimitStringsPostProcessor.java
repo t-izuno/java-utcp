@@ -55,12 +55,22 @@ public final class LimitStringsPostProcessor implements ToolPostProcessor {
     @Override
     public @Nullable Object postProcess(UtcpClient caller, Tool tool, CallTemplate manualCallTemplate,
             @Nullable Object result) {
-        return selector.applies(tool, manualCallTemplate) ? truncate(result) : result;
+        if (selector.applies(tool, manualCallTemplate)) {
+            return truncate(result);
+        }
+        return result;
+    }
+
+    private String truncateString(String s) {
+        if (s.codePointCount(0, s.length()) <= limit) {
+            return s;
+        }
+        return s.substring(0, s.offsetByCodePoints(0, limit));
     }
 
     private @Nullable Object truncate(@Nullable Object value) {
         if (value instanceof String s) {
-            return s.codePointCount(0, s.length()) <= limit ? s : s.substring(0, s.offsetByCodePoints(0, limit));
+            return truncateString(s);
         }
         if (value instanceof Map<?, ?> map) {
             Map<Object, @Nullable Object> out = new LinkedHashMap<>();

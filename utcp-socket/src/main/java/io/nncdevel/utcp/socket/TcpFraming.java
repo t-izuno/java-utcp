@@ -96,10 +96,10 @@ final class TcpFraming {
      * @return the delimiter encoded as UTF-8
      */
     static byte[] delimiter(TcpCallTemplate template) {
-        String delimiter = template.interpretEscapeSequences()
-                ? interpretEscapes(template.messageDelimiter())
-                : template.messageDelimiter();
-        return delimiter.getBytes(StandardCharsets.UTF_8);
+        if (template.interpretEscapeSequences()) {
+            return interpretEscapes(template.messageDelimiter()).getBytes(StandardCharsets.UTF_8);
+        }
+        return template.messageDelimiter().getBytes(StandardCharsets.UTF_8);
     }
 
     /**
@@ -176,15 +176,21 @@ final class TcpFraming {
             sb.append('\\');
             return backslash + 1;
         }
-        String number = text.substring(start, end);
-        boolean valid = number.chars().allMatch(ch -> Character.digit(ch, radix) >= 0);
-        int codePoint = valid ? Integer.parseUnsignedInt(number, radix) : -1;
-        if (!valid || !Character.isValidCodePoint(codePoint)) {
+        int codePoint = parseCodePoint(text.substring(start, end), radix);
+        if (!Character.isValidCodePoint(codePoint)) {
             sb.append('\\');
             return backslash + 1;
         }
         sb.appendCodePoint(codePoint);
         return end;
+    }
+
+    /** Parses the digits of an escape sequence, or returns {@code -1} when one of them is not a digit. */
+    private static int parseCodePoint(String number, int radix) {
+        if (!number.chars().allMatch(ch -> Character.digit(ch, radix) >= 0)) {
+            return -1;
+        }
+        return Integer.parseUnsignedInt(number, radix);
     }
 
     private static byte[] withLengthPrefix(byte[] message, TcpCallTemplate template) {
@@ -219,6 +225,14 @@ final class TcpFraming {
         return readExactly(in, (int) length, "message");
     }
 
+    /** Doubles a full buffer up to {@code limit} bytes, or fails when it already holds that many. */
+    private static byte[] grow(byte[] buffer, int limit, int maxResponseSize) {
+        if (buffer.length >= limit) {
+            throw tooLarge(maxResponseSize);
+        }
+        return Arrays.copyOf(buffer, Math.min(buffer.length * 2, limit));
+    }
+
     private static byte[] readDelimited(InputStream in, byte[] delimiter, int maxResponseSize) throws IOException {
         byte[] buffer = new byte[Math.min(INITIAL_BUFFER, maxResponseSize + delimiter.length)];
         int size = 0;
@@ -228,10 +242,7 @@ final class TcpFraming {
                 throw new UtcpException("The connection closed before the message delimiter arrived");
             }
             if (size == buffer.length) {
-                if (size >= maxResponseSize + delimiter.length) {
-                    throw tooLarge(maxResponseSize);
-                }
-                buffer = Arrays.copyOf(buffer, Math.min(size * 2, maxResponseSize + delimiter.length));
+                buffer = grow(buffer, maxResponseSize + delimiter.length, maxResponseSize);
             }
             buffer[size++] = (byte) b;
             if (size >= delimiter.length && Arrays.equals(buffer, size - delimiter.length, size, delimiter, 0,

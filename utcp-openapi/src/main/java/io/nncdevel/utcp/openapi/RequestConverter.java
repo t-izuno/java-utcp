@@ -72,9 +72,10 @@ final class RequestConverter {
         for (Object parameter : NodeUtils.list(operation.get("parameters"))) {
             putParameter(parameters, NodeUtils.object(parameter));
         }
-        String bodyField = parameters.values().stream().anyMatch(p -> BODY.equals(p.get("name")))
-                ? BODY_ALTERNATIVE
-                : BODY;
+        String bodyField = BODY;
+        if (parameters.values().stream().anyMatch(p -> BODY.equals(p.get("name")))) {
+            bodyField = BODY_ALTERNATIVE;
+        }
 
         Map<String, Object> properties = new LinkedHashMap<>();
         List<String> required = new ArrayList<>();
@@ -95,12 +96,11 @@ final class RequestConverter {
                 case "cookie" -> {
                     // Not expressible in the HTTP call template; see the class documentation.
                 }
-                default -> {
-                    if ("header".equals(in)) {
-                        headerFields.add(name);
-                    }
+                case "header" -> {
+                    headerFields.add(name);
                     addProperty(properties, required, name, parameterSchema(parameter), isRequired);
                 }
+                default -> addProperty(properties, required, name, parameterSchema(parameter), isRequired);
             }
         }
         if (body == null && !formProperties.isEmpty()) {
@@ -132,9 +132,11 @@ final class RequestConverter {
         Map<?, ?> mediaTypeObject = NodeUtils.object(content.get(mediaType));
         Map<String, Object> schema = withDescription(schemaWithExamples(mediaTypeObject.get("schema"),
                 mediaTypeObject), requestBody.get(DESCRIPTION));
-        return new Body(schema, Boolean.TRUE.equals(requestBody.get(REQUIRED)), mediaType.contains("*")
-                ? JSON
-                : mediaType);
+        String bodyMediaType = mediaType;
+        if (mediaType.contains("*")) {
+            bodyMediaType = JSON;
+        }
+        return new Body(schema, Boolean.TRUE.equals(requestBody.get(REQUIRED)), bodyMediaType);
     }
 
     /**
@@ -147,7 +149,7 @@ final class RequestConverter {
     static @Nullable String jsonMediaType(Iterable<String> mediaTypes) {
         String other = null;
         for (String mediaType : mediaTypes) {
-            String essence = mediaType.split(";", 2)[0].trim();
+            String essence = TextUtils.beforeFirst(mediaType, ';').trim();
             if (essence.equalsIgnoreCase(JSON)) {
                 return mediaType;
             }
@@ -173,9 +175,10 @@ final class RequestConverter {
         } else if (parameter.containsKey("content")) {
             // OpenAPI 3.x allows exactly one media type in a parameter's content.
             Map<?, ?> content = NodeUtils.object(parameter.get("content"));
-            Map<?, ?> mediaTypeObject = content.isEmpty()
-                    ? Map.of()
-                    : NodeUtils.object(content.values().iterator().next());
+            Map<?, ?> mediaTypeObject = Map.of();
+            if (!content.isEmpty()) {
+                mediaTypeObject = NodeUtils.object(content.values().iterator().next());
+            }
             schema = schemaWithExamples(mediaTypeObject.get("schema"), parameter, mediaTypeObject);
         } else {
             // OpenAPI 2.0 describes non-body parameters with JSON Schema keywords on the parameter itself.
@@ -255,7 +258,10 @@ final class RequestConverter {
     }
 
     private static List<String> consumes(Map<?, ?> operation, List<String> defaultConsumes) {
-        return operation.containsKey("consumes") ? NodeUtils.strings(operation.get("consumes")) : defaultConsumes;
+        if (operation.containsKey("consumes")) {
+            return NodeUtils.strings(operation.get("consumes"));
+        }
+        return defaultConsumes;
     }
 
     private static @Nullable String preferredMediaType(List<String> mediaTypes, @Nullable String fallback) {
@@ -263,7 +269,10 @@ final class RequestConverter {
         if (json != null) {
             return json;
         }
-        return mediaTypes.isEmpty() ? fallback : mediaTypes.get(0);
+        if (mediaTypes.isEmpty()) {
+            return fallback;
+        }
+        return mediaTypes.get(0);
     }
 
     private static String formMediaType(List<String> consumes, Map<String, Object> formProperties) {
@@ -271,6 +280,9 @@ final class RequestConverter {
         if (consumes.contains(MULTIPART) && (hasFile || !consumes.contains(FORM))) {
             return MULTIPART;
         }
-        return hasFile ? MULTIPART : FORM;
+        if (hasFile) {
+            return MULTIPART;
+        }
+        return FORM;
     }
 }

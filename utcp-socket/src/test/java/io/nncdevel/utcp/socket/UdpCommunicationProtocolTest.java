@@ -57,24 +57,32 @@ class UdpCommunicationProtocolTest {
             byte[] buffer = new byte[65_535];
             while (!socket.isClosed()) {
                 try {
-                    DatagramPacket request = new DatagramPacket(buffer, buffer.length);
-                    socket.receive(request);
-                    received.add(new String(request.getData(), 0, request.getLength(), StandardCharsets.UTF_8));
-                    SocketAddress client = request.getSocketAddress();
-                    if (spoofFirst) {
-                        try (DatagramSocket other = new DatagramSocket(new InetSocketAddress(
-                                InetAddress.getLoopbackAddress(), 0))) {
-                            byte[] spoofed = "spoofed".getBytes(StandardCharsets.UTF_8);
-                            other.send(new DatagramPacket(spoofed, spoofed.length, client));
-                        }
-                    }
-                    for (String answer : answers) {
-                        byte[] bytes = answer.getBytes(StandardCharsets.UTF_8);
-                        socket.send(new DatagramPacket(bytes, bytes.length, client));
-                    }
+                    answer(buffer, answers, spoofFirst);
                 } catch (IOException e) {
                     return;
                 }
+            }
+        }
+
+        private void answer(byte[] buffer, List<String> answers, boolean spoofFirst) throws IOException {
+            DatagramPacket request = new DatagramPacket(buffer, buffer.length);
+            socket.receive(request);
+            received.add(new String(request.getData(), 0, request.getLength(), StandardCharsets.UTF_8));
+            SocketAddress client = request.getSocketAddress();
+            if (spoofFirst) {
+                sendSpoofed(client);
+            }
+            for (String answer : answers) {
+                byte[] bytes = answer.getBytes(StandardCharsets.UTF_8);
+                socket.send(new DatagramPacket(bytes, bytes.length, client));
+            }
+        }
+
+        private static void sendSpoofed(SocketAddress client) throws IOException {
+            try (DatagramSocket other = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(),
+                    0))) {
+                byte[] spoofed = "spoofed".getBytes(StandardCharsets.UTF_8);
+                other.send(new DatagramPacket(spoofed, spoofed.length, client));
             }
         }
 

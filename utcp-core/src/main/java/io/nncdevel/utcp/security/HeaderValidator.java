@@ -84,7 +84,14 @@ public final class HeaderValidator {
 
     private static String safeName(String name) {
         StringBuilder sb = new StringBuilder(name.length());
-        name.chars().forEach(c -> sb.append(Character.isISOControl(c) ? '?' : (char) c));
+        name.chars().forEach(c -> sb.append(safeChar(c)));
         return sb.toString();
+    }
+
+    private static char safeChar(int c) {
+        if (Character.isISOControl(c)) {
+            return '?';
+        }
+        return (char) c;
     }
 }

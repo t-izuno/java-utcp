@@ -134,25 +134,30 @@ public final class UdpCommunicationProtocol implements CommunicationProtocol {
         try (DatagramSocket socket = new DatagramSocket()) {
             socket.connect(address);
             socket.send(new DatagramPacket(request, request.length));
-            ByteArrayOutputStream response = new ByteArrayOutputStream();
-            long deadline = System.nanoTime() + Duration.ofMillis(template.timeout()).toNanos();
-            byte[] buffer = new byte[MAX_DATAGRAM_SIZE];
-            for (int received = 0; received < template.numberOfResponseDatagrams(); received++) {
-                long remainingMillis = Duration.ofNanos(deadline - System.nanoTime()).toMillis();
-                if (remainingMillis <= 0) {
-                    throw timedOut(template, received);
-                }
-                socket.setSoTimeout((int) remainingMillis);
-                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-                try {
-                    socket.receive(packet);
-                } catch (SocketTimeoutException e) {
-                    throw timedOut(template, received);
-                }
-                response.write(buffer, 0, packet.getLength());
-            }
-            return response.toByteArray();
+            return receiveResponses(socket, template);
         }
+    }
+
+    /** Receives the expected number of datagrams before the template's timeout and joins their payloads. */
+    private static byte[] receiveResponses(DatagramSocket socket, UdpCallTemplate template) throws IOException {
+        ByteArrayOutputStream response = new ByteArrayOutputStream();
+        long deadline = System.nanoTime() + Duration.ofMillis(template.timeout()).toNanos();
+        byte[] buffer = new byte[MAX_DATAGRAM_SIZE];
+        for (int received = 0; received < template.numberOfResponseDatagrams(); received++) {
+            long remainingMillis = Duration.ofNanos(deadline - System.nanoTime()).toMillis();
+            if (remainingMillis <= 0) {
+                throw timedOut(template, received);
+            }
+            socket.setSoTimeout((int) remainingMillis);
+            DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+            try {
+                socket.receive(packet);
+            } catch (SocketTimeoutException e) {
+                throw timedOut(template, received);
+            }
+            response.write(buffer, 0, packet.getLength());
+        }
+        return response.toByteArray();
     }
 
     private static UtcpException timedOut(UdpCallTemplate template, int received) {

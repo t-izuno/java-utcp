@@ -4,6 +4,7 @@ import io.nncdevel.utcp.registry.MapReader;
 import io.nncdevel.utcp.registry.Serializer;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Converts {@link UdpCallTemplate} to and from its JSON object: {@code host}, {@code port},
@@ -44,5 +45,10 @@ public final class UdpCallTemplateSerializer implements Serializer<UdpCallTempla
                 value.responseByteFormat());
         map.put("timeout", value.timeout());
         return map;
+    }
+
+    @Override
+    public Set<String> explicitNullFields() {
+        return Set.of(SocketTemplateFields.RESPONSE_BYTE_FORMAT);
     }
 }

@@ -65,7 +65,7 @@ final class McpResultConverter {
         if (structured != null) {
             return mapper.convertValue(structured, Object.class);
         }
-        List<McpSchema.Content> content = result.content() == null ? List.of() : result.content();
+        List<McpSchema.Content> content = Objects.requireNonNullElse(result.content(), List.of());
         if (content.size() == 1) {
             return contentItem(content.getFirst());
         }
@@ -132,6 +132,9 @@ final class McpResultConverter {
                 .map(item -> ((McpSchema.TextContent) item).text())
                 .filter(Objects::nonNull)
                 .toList();
-        return texts.isEmpty() ? "no details" : String.join("\n", texts);
+        if (texts.isEmpty()) {
+            return "no details";
+        }
+        return String.join("\n", texts);
     }
 }

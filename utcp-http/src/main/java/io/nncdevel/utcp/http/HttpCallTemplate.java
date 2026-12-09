@@ -61,11 +61,15 @@ public record HttpCallTemplate(String name, String httpMethod, String url, Strin
         if (!HTTP_METHODS.contains(httpMethod)) {
             throw new IllegalArgumentException("Unsupported http_method: " + httpMethod);
         }
-        headers = headers == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(headers));
-        headerFields = headerFields == null ? null : List.copyOf(headerFields);
-        allowedCommunicationProtocols = allowedCommunicationProtocols == null
-                ? null
-                : List.copyOf(allowedCommunicationProtocols);
+        if (headers != null) {
+            headers = Collections.unmodifiableMap(new LinkedHashMap<>(headers));
+        }
+        if (headerFields != null) {
+            headerFields = List.copyOf(headerFields);
+        }
+        if (allowedCommunicationProtocols != null) {
+            allowedCommunicationProtocols = List.copyOf(allowedCommunicationProtocols);
+        }
     }
 
     @Override

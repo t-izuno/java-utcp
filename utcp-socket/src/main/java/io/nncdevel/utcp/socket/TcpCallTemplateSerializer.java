@@ -6,6 +6,7 @@ import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.nio.ByteOrder;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Converts {@link TcpCallTemplate} to and from its JSON object: {@code host}, {@code port},
@@ -31,9 +32,10 @@ public final class TcpCallTemplateSerializer implements Serializer<TcpCallTempla
         if (prefixBytes != 1 && prefixBytes != 2 && prefixBytes != 4 && prefixBytes != 8) {
             throw map.error("length_prefix_bytes", "must be 1, 2, 4, or 8");
         }
-        ByteOrder endian = map.optEnum("length_prefix_endian", "big", "big", "little").equals("big")
-                ? ByteOrder.BIG_ENDIAN
-                : ByteOrder.LITTLE_ENDIAN;
+        ByteOrder endian = switch (map.optEnum("length_prefix_endian", "big", "big", "little")) {
+            case "big" -> ByteOrder.BIG_ENDIAN;
+            default -> ByteOrder.LITTLE_ENDIAN;
+        };
         String delimiter = map.optString("message_delimiter", TcpCallTemplate.DEFAULT_MESSAGE_DELIMITER);
         if (delimiter.isEmpty()) {
             throw map.error("message_delimiter", "must not be empty");
@@ -63,7 +65,7 @@ public final class TcpCallTemplateSerializer implements Serializer<TcpCallTempla
                 value.responseByteFormat());
         map.put("framing_strategy", value.framingStrategy().value());
         map.put("length_prefix_bytes", value.lengthPrefixBytes());
-        map.put("length_prefix_endian", value.lengthPrefixEndian() == ByteOrder.BIG_ENDIAN ? "big" : "little");
+        map.put("length_prefix_endian", endianName(value.lengthPrefixEndian()));
         map.put("message_delimiter", value.messageDelimiter());
         map.put("interpret_escape_sequences", value.interpretEscapeSequences());
         if (value.fixedMessageLength() != null) {
@@ -72,5 +74,17 @@ public final class TcpCallTemplateSerializer implements Serializer<TcpCallTempla
         map.put("max_response_size", value.maxResponseSize());
         map.put("timeout", value.timeout());
         return map;
+    }
+
+    @Override
+    public Set<String> explicitNullFields() {
+        return Set.of(SocketTemplateFields.RESPONSE_BYTE_FORMAT);
+    }
+
+    private static String endianName(ByteOrder order) {
+        if (order == ByteOrder.BIG_ENDIAN) {
+            return "big";
+        }
+        return "little";
     }
 }

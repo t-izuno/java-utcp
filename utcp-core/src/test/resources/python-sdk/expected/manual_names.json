@@ -1,0 +1,112 @@
+[
+  {
+    "name": "weather_api",
+    "normalized": "weather_api",
+    "api_key_variable": "weather__api_API_KEY"
+  },
+  {
+    "name": "weather-api",
+    "normalized": "weather_api",
+    "api_key_variable": "weather__api_API_KEY"
+  },
+  {
+    "name": "my api v2",
+    "normalized": "my_api_v2",
+    "api_key_variable": "my__api__v2_API_KEY"
+  },
+  {
+    "name": "a.b/c:d",
+    "normalized": "a_b_c_d",
+    "api_key_variable": "a__b__c__d_API_KEY"
+  },
+  {
+    "name": "tab\tname",
+    "normalized": "tab_name",
+    "api_key_variable": "tab__name_API_KEY"
+  },
+  {
+    "name": "",
+    "normalized": "",
+    "api_key_variable": "API_KEY"
+  },
+  {
+    "name": "_",
+    "normalized": "_",
+    "api_key_variable": "___API_KEY"
+  },
+  {
+    "name": "__double__",
+    "normalized": "__double__",
+    "api_key_variable": "____double_____API_KEY"
+  },
+  {
+    "name": "\u5929\u6c17API",
+    "normalized": "\u5929\u6c17API",
+    "api_key_variable": "\u5929\u6c17API_API_KEY"
+  },
+  {
+    "name": "caf\u00e9",
+    "normalized": "caf\u00e9",
+    "api_key_variable": "caf\u00e9_API_KEY"
+  },
+  {
+    "name": "nai\u0308ve",
+    "normalized": "nai_ve",
+    "api_key_variable": "nai__ve_API_KEY"
+  },
+  {
+    "name": "x\u00b2",
+    "normalized": "x\u00b2",
+    "api_key_variable": "x\u00b2_API_KEY"
+  },
+  {
+    "name": "\u00bd",
+    "normalized": "\u00bd",
+    "api_key_variable": "\u00bd_API_KEY"
+  },
+  {
+    "name": "\u216b",
+    "normalized": "\u216b",
+    "api_key_variable": "\u216b_API_KEY"
+  },
+  {
+    "name": "\u0661\u0662\u0663",
+    "normalized": "\u0661\u0662\u0663",
+    "api_key_variable": "\u0661\u0662\u0663_API_KEY"
+  },
+  {
+    "name": "\u01c5",
+    "normalized": "\u01c5",
+    "api_key_variable": "\u01c5_API_KEY"
+  },
+  {
+    "name": "\u0640",
+    "normalized": "\u0640",
+    "api_key_variable": "\u0640_API_KEY"
+  },
+  {
+    "name": "\u203f",
+    "normalized": "_",
+    "api_key_variable": "___API_KEY"
+  },
+  {
+    "name": "\u0915\u094d\u0937",
+    "normalized": "\u0915_\u0937",
+    "api_key_variable": "\u0915__\u0937_API_KEY"
+  },
+  {
+    "name": "\u24b6",
+    "normalized": "_",
+    "api_key_variable": "___API_KEY"
+  },
+  {
+    "name": "emoji\ud83d\ude00",
+    "normalized": "emoji_",
+    "api_key_variable": "emoji___API_KEY"
+  },
+  {
+    "name": "\ud835\udc00",
+    "normalized": "\ud835\udc00",
+    "api_key_variable": "\ud835\udc00_API_KEY"
+  }
+]
