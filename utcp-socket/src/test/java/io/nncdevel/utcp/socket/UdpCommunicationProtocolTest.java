@@ -14,6 +14,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.PortUnreachableException;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -165,6 +166,28 @@ class UdpCommunicationProtocolTest {
             assertThatThrownBy(() -> protocol.callTool(caller, "udp_tools.t", Map.of(), template))
                     .isInstanceOf(UtcpException.class).hasMessageContaining("Received 1 of 2");
         }
+    }
+
+    @Test
+    void callTool_withUnresolvableHost_failsNamingTheHost() {
+        UdpCallTemplate template = new UdpCallTemplate("udp_tools", "unknown.invalid", 9, 1, RequestDataFormat.JSON,
+                null, "utf-8", 1_000, null);
+
+        assertThatThrownBy(() -> protocol.callTool(caller, "udp_tools.t", Map.of(), template))
+                .isInstanceOf(UtcpException.class).hasMessage("Unknown UDP host: unknown.invalid");
+    }
+
+    @Test
+    void callTool_toAPortNothingListensOn_failsNamingTheTool() throws IOException {
+        int closedPort;
+        try (DatagramSocket unused = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
+            closedPort = unused.getLocalPort();
+        }
+        UdpCallTemplate template = template(closedPort, Map.of("timeout", 5_000));
+
+        assertThatThrownBy(() -> protocol.callTool(caller, "udp_tools.t", Map.of(), template))
+                .isInstanceOf(UtcpException.class).hasMessageStartingWith("UDP tool call 'udp_tools.t' failed: ")
+                .hasCauseInstanceOf(PortUnreachableException.class);
     }
 
     @Test

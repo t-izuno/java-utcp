@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -109,6 +110,32 @@ class SocketCallTemplateSerializerTest {
         assertThatThrownBy(() -> new TcpCallTemplate("t", "h", 1, RequestDataFormat.JSON, null, null,
                 FramingStrategy.STREAM, 3, ByteOrder.BIG_ENDIAN, "\0", true, null, 1, 1, null))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void tcpConstructor_withLimitsOutOfRange_isRejectedNamingTheField() {
+        assertThatThrownBy(() -> new TcpCallTemplate("t", "h", 1, RequestDataFormat.JSON, null, null,
+                FramingStrategy.STREAM, 4, ByteOrder.BIG_ENDIAN, "", true, null, 1, 1, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("messageDelimiter must not be empty");
+        assertThatThrownBy(() -> new TcpCallTemplate("t", "h", 1, RequestDataFormat.JSON, null, null,
+                FramingStrategy.STREAM, 4, ByteOrder.BIG_ENDIAN, "\0", true, null, 0, 1, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("maxResponseSize must be positive");
+        assertThatThrownBy(() -> new TcpCallTemplate("t", "h", 1, RequestDataFormat.JSON, null, null,
+                FramingStrategy.STREAM, 4, ByteOrder.BIG_ENDIAN, "\0", true, null, 1, 0, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("timeout must be positive");
+        assertThatThrownBy(() -> new TcpCallTemplate("t", "h", 1, RequestDataFormat.JSON, null, null,
+                FramingStrategy.FIXED_LENGTH, 4, ByteOrder.BIG_ENDIAN, "\0", true, 0, 1, 1, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("fixedMessageLength must be positive");
+    }
+
+    @Test
+    void udpConstructor_withAllowedCommunicationProtocols_keepsACopy() {
+        List<String> allowed = new ArrayList<>(List.of("udp"));
+
+        UdpCallTemplate template = new UdpCallTemplate("u", "h", 1, 1, RequestDataFormat.JSON, null, null, 1, allowed);
+        allowed.add("http");
+
+        assertThat(template.allowedCommunicationProtocols()).containsExactly("udp");
     }
 
     @Test

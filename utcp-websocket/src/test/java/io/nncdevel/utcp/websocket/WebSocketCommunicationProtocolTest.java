@@ -626,13 +626,13 @@ class WebSocketCommunicationProtocolTest {
     }
 
     @Test
-    void callTool_whenTheHandshakeIsNeverAnswered_failsWhenTheTimeoutExpires() throws IOException {
+    void callTool_whenTheHandshakeIsNeverAnswered_reportsTheTimeout() throws IOException {
         try (ServerSocket silent = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             WebSocketCallTemplate template = template(Map.of("url", "ws://127.0.0.1:" + silent.getLocalPort() + "/",
                     "keep_alive", false, "timeout", 1));
 
             assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
-                    .isInstanceOf(UtcpException.class).hasMessageContaining("Could not open the WebSocket connection")
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("timed out after 1 s")
                     .hasCauseInstanceOf(HttpTimeoutException.class);
         }
     }

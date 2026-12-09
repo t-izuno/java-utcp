@@ -41,10 +41,24 @@ final class FakeHttpClient extends HttpClient {
 
     private final Function<HttpRequest, Reply> script;
 
+    private final boolean interrupting;
+
     private final List<HttpRequest> requests = new CopyOnWriteArrayList<>();
 
     FakeHttpClient(Function<HttpRequest, Reply> script) {
+        this(script, false);
+    }
+
+    private FakeHttpClient(Function<HttpRequest, Reply> script, boolean interrupting) {
         this.script = script;
+        this.interrupting = interrupting;
+    }
+
+    /** Returns a client whose {@code send} throws {@link InterruptedException}, as when the caller is interrupted. */
+    static FakeHttpClient interrupting() {
+        return new FakeHttpClient(request -> {
+            throw new IllegalStateException("never answers");
+        }, true);
     }
 
     /** Returns a factory whose builders always build this client. */
@@ -57,8 +71,12 @@ final class FakeHttpClient extends HttpClient {
     }
 
     @Override
-    public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler) throws IOException {
+    public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler) throws IOException,
+            InterruptedException {
         requests.add(request);
+        if (interrupting) {
+            throw new InterruptedException("interrupted by the test");
+        }
         Reply reply = script.apply(request);
         HttpHeaders headers = HttpHeaders.of(reply.headers(), (a, b) -> true);
         HttpResponse.ResponseInfo info = new HttpResponse.ResponseInfo() {

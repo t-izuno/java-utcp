@@ -12,6 +12,7 @@ import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -57,6 +58,11 @@ class SseEventStreamTest {
     private static SseEventStream.Connector connectionsInTurn(InputStream... bodies) {
         AtomicInteger connections = new AtomicInteger();
         return lastEventId -> bodies[connections.getAndIncrement()];
+    }
+
+    private static SseEventStream.Connector connectorsInTurn(SseEventStream.Connector... connectors) {
+        AtomicInteger connections = new AtomicInteger();
+        return lastEventId -> connectors[connections.getAndIncrement()].connect(lastEventId);
     }
 
     private static List<Object> drain(SseEventStream stream) {
@@ -114,5 +120,52 @@ class SseEventStreamTest {
 
         assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class).hasMessageContaining("in total");
         assertThat(body.closed).isTrue();
+    }
+
+    @Test
+    void nextAfterTheLastEventThrowsNoSuchElement() throws Exception {
+        SseEventStream stream = new SseEventStream(lastEventId -> new CompleteBody("data: 1\n\n"), codec, null, false,
+                1, waits::add, SseEventStream.NO_TOTAL_LIMIT);
+        assertThat(stream.next()).isEqualTo(1);
+
+        assertThatThrownBy(stream::next).isInstanceOf(NoSuchElementException.class);
+    }
+
+    @Test
+    void reconnectThatFailsWithAnIoErrorCountsAsOneAttemptAndIsRetried() throws Exception {
+        SseEventStream stream = new SseEventStream(connectorsInTurn(lastEventId -> droppedAfter("data: 1\n\n"),
+                lastEventId -> {
+                    throw new IOException("refused");
+                }, lastEventId -> new CompleteBody("data: 2\n\n")), codec, null, true, 1, waits::add,
+                SseEventStream.NO_TOTAL_LIMIT);
+
+        assertThat(drain(stream)).containsExactly(1, 2);
+        assertThat(waits).hasSize(2);
+    }
+
+    @Test
+    void reconnectThatGetsAnErrorStatusCountsAsOneAttemptAndIsRetried() throws Exception {
+        SseEventStream stream = new SseEventStream(connectorsInTurn(lastEventId -> droppedAfter("data: 1\n\n"),
+                lastEventId -> {
+                    throw new SseEventStream.HandshakeStatusException(new UtcpException("status 503"));
+                }, lastEventId -> new CompleteBody("data: 2\n\n")), codec, null, true, 1, waits::add,
+                SseEventStream.NO_TOTAL_LIMIT);
+
+        assertThat(drain(stream)).containsExactly(1, 2);
+        assertThat(waits).hasSize(2);
+    }
+
+    @Test
+    void interruptedWaitBeforeAReconnectEndsTheStreamAndKeepsTheInterrupt() throws Exception {
+        SseEventStream stream = new SseEventStream(connectionsInTurn(droppedAfter("data: 1\n\n")), codec, null, true,
+                1, millis -> {
+                    throw new InterruptedException("interrupted by the test");
+                }, SseEventStream.NO_TOTAL_LIMIT);
+        assertThat(stream.next()).isEqualTo(1);
+
+        assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class).hasMessage(
+                "SSE reconnect was interrupted");
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(stream.hasNext()).isFalse();
     }
 }

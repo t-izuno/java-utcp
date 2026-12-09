@@ -53,6 +53,21 @@ class SseEventReaderTest {
     }
 
     @Test
+    void retryWithoutDigitsOrWithASignIsIgnored() throws IOException {
+        try (SseEventReader reader = reader("retry:\nretry: -5\nretry: +5\ndata: x\n\n")) {
+            reader.next();
+            assertThat(reader.retry()).isNull();
+        }
+    }
+
+    @Test
+    void emptyEventTypeIsTheDefaultMessageType() throws IOException {
+        try (SseEventReader reader = reader("event:\ndata: x\n\n")) {
+            assertThat(reader.next()).isEqualTo(new SseEventReader.SseEvent("message", "x"));
+        }
+    }
+
+    @Test
     void retryTooLargeForALongIsIgnored() throws IOException {
         try (SseEventReader reader = reader("retry: 99999999999999999999\ndata: x\n\n")) {
             reader.next();

@@ -66,8 +66,9 @@ final class SocketMessages {
      * @return the request encoded as UTF-8
      */
     byte[] request(Map<String, ?> args, RequestDataFormat format, @Nullable String template) {
-        if (format == RequestDataFormat.TEXT && template != null) {
-            return ArgumentPlaceholders.replaceInText(template, args, codec).getBytes(StandardCharsets.UTF_8);
+        if (format == RequestDataFormat.TEXT) {
+            String text = Objects.requireNonNull(template, "both call templates require a template for a text request");
+            return ArgumentPlaceholders.replaceInText(text, args, codec).getBytes(StandardCharsets.UTF_8);
         }
         return codec.writeJson(args).getBytes(StandardCharsets.UTF_8);
     }

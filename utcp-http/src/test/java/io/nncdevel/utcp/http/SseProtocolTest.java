@@ -279,6 +279,34 @@ class SseProtocolTest {
     }
 
     @Test
+    void callWithoutTheBodyArgumentIsAGetWithTheStaticHeaders() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
+            connection.end();
+        })) {
+            call(template(server.url("/e"), Map.of("body_field", "filter", "headers", Map.of("X-Static", "s"))),
+                    Map.of());
+
+            assertThat(server.requests()).singleElement().satisfies(request -> {
+                assertThat(request.get(":request")).startsWith("GET /e ");
+                assertThat(request.get("X-Static")).isEqualTo("s");
+            });
+        }
+    }
+
+    @Test
+    void interruptedCallFailsAndKeepsTheInterrupt() {
+        UtcpRegistry fakeRegistry = TestSupport.registry(FakeHttpClient.interrupting().factory());
+        CallTemplate template = TestSupport.template(fakeRegistry, Map.of("name", "events", "call_template_type",
+                "sse", "url", "https://api.example.com/e"));
+        SseCommunicationProtocol fakeProtocol = new SseCommunicationProtocol(fakeRegistry);
+
+        assertThatThrownBy(() -> fakeProtocol.callTool(TestSupport.client(), "events.tool", Map.of(), template))
+                .isInstanceOf(UtcpException.class).hasMessage("Call of tool 'events.tool' was interrupted");
+        assertThat(Thread.interrupted()).isTrue();
+    }
+
+    @Test
     void responseThatIsNotAnEventStreamFailsImmediately() throws Exception {
         try (RawServer server = new RawServer((index, headers, connection) -> {
             connection.head(200, "application/json");

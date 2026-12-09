@@ -23,7 +23,6 @@ final class SocketTemplateFields {
     static final String PORT_RANGE = "must be between " + MIN_PORT + " and " + MAX_PORT;
 
     private SocketTemplateFields() {
-        throw new AssertionError("not instantiable");
     }
 
     /**

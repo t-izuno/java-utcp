@@ -194,6 +194,12 @@ class TcpFramingTest {
     }
 
     @Test
+    void interpretEscapes_withOctalEscapeEndingTheText_decodesTheDigitsBeforeTheEnd() {
+        assertThat(TcpFraming.interpretEscapes("\\7")).isEqualTo("\u0007");
+        assertThat(TcpFraming.interpretEscapes("\\12")).isEqualTo("\n");
+    }
+
+    @Test
     void interpretEscapes_keepsUnknownOrIncompleteEscapesLiterally() {
         assertThat(TcpFraming.interpretEscapes("\\q")).isEqualTo("\\q");
         assertThat(TcpFraming.interpretEscapes("end\\")).isEqualTo("end\\");

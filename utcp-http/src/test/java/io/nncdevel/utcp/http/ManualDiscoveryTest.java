@@ -94,11 +94,25 @@ class ManualDiscoveryTest {
                 """;
         server.on("/m.yaml", (exchange, request) -> LoopbackServer.respond(exchange, 200, "text/plain", yaml));
         server.on("/m", (exchange, request) -> LoopbackServer.respond(exchange, 200, "application/yaml", yaml));
+        server.on("/m.yml", (exchange, request) -> LoopbackServer.respond(exchange, 200, "text/plain", yaml));
 
         assertThat(register(registry, template(registry, "http", server.url("/m.yaml"), Map.of())).manual().tools())
                 .hasSize(1);
         assertThat(register(registry, template(registry, "http", server.url("/m"), Map.of())).manual().tools())
                 .hasSize(1);
+        assertThat(register(registry, template(registry, "http", server.url("/m.yml"), Map.of())).manual().tools())
+                .hasSize(1);
+    }
+
+    @Test
+    void interruptedDiscoveryIsAFailedResultAndKeepsTheInterrupt() {
+        UtcpRegistry remote = TestSupport.registry(FakeHttpClient.interrupting().factory());
+
+        RegisterManualResult result = register(remote, template(remote, "http", REMOTE_MANUAL, Map.of()));
+
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors()).singleElement().asString().endsWith("was interrupted");
     }
 
     @Test

@@ -125,7 +125,8 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
             stream.forEachRemaining(values::add);
         }
         return switch (opened.kind()) {
-            case JSON -> firstOrNull(values);
+            // A JSON response is read as one value, which may be null.
+            case JSON -> values.getFirst();
             case NDJSON -> values;
             case BINARY -> join(values);
         };
@@ -182,13 +183,6 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
             Thread.currentThread().interrupt();
             throw new UtcpException("Call of tool '" + toolName + "' was interrupted", e);
         }
-    }
-
-    private static @Nullable Object firstOrNull(List<@Nullable Object> values) {
-        if (values.isEmpty()) {
-            return null;
-        }
-        return values.getFirst();
     }
 
     private static byte[] join(List<@Nullable Object> chunks) {
@@ -249,16 +243,17 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
         private void keep(String line) {
             remaining -= line.length();
             if (remaining < 0) {
-                fail("The NDJSON lines of the response are longer than " + HttpResponses.MAX_BODY_SIZE
+                throw failure("The NDJSON lines of the response are longer than " + HttpResponses.MAX_BODY_SIZE
                         + " characters in total");
             }
             nextLine = line;
         }
 
-        private void fail(String message) {
+        /** Ends the stream and returns the exception that reports why. */
+        private UtcpException failure(String message) {
             done = true;
             HttpResponses.closeQuietly(reader);
-            throw new UtcpException(message);
+            return new UtcpException(message);
         }
 
         @Override
@@ -292,7 +287,7 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
             StringBuilder line = new StringBuilder();
             while (c >= 0 && c != '\n' && c != '\r') {
                 if (line.length() == HttpResponses.MAX_BODY_SIZE) {
-                    fail("An NDJSON line is longer than " + HttpResponses.MAX_BODY_SIZE + " characters");
+                    throw failure("An NDJSON line is longer than " + HttpResponses.MAX_BODY_SIZE + " characters");
                 }
                 line.append((char) c);
                 c = reader.read();
@@ -357,11 +352,8 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
 
         private int read() {
             try {
-                int read;
-                do {
-                    read = body.read(buffer, 0, buffer.length);
-                } while (read == 0);
-                return read;
+                // The buffer is never empty (the chunk size is positive), so a read blocks for at least one byte.
+                return body.read(buffer, 0, buffer.length);
             } catch (IOException e) {
                 throw new UtcpException("Reading the response stream failed: " + e.getMessage(), e);
             }

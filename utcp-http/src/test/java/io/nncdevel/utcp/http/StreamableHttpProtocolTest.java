@@ -40,6 +40,37 @@ class StreamableHttpProtocolTest {
     }
 
     @Test
+    void binaryStreamAnswersHasNextRepeatedlyAtItsEnd() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/octet-stream");
+            connection.chunk("ab");
+            connection.end();
+        });
+                ToolStream stream = protocol.callToolStreaming(TestSupport.client(), "data.tool", Map.of(), template(
+                        server.url("/x"), Map.of()))) {
+            List<Object> chunks = new ArrayList<>();
+            assertThat(stream.hasNext()).isTrue();
+            stream.forEachRemaining(chunks::add);
+
+            assertThat(chunks).isNotEmpty();
+            assertThat(stream.hasNext()).isFalse();
+            assertThat(stream.hasNext()).isFalse();
+        }
+    }
+
+    @Test
+    void interruptedCallFailsAndKeepsTheInterrupt() {
+        UtcpRegistry fakeRegistry = TestSupport.registry(FakeHttpClient.interrupting().factory());
+        CallTemplate template = TestSupport.template(fakeRegistry, Map.of("name", "data", "call_template_type",
+                "streamable_http", "url", "https://api.example.com/x"));
+        StreamableHttpCommunicationProtocol fakeProtocol = new StreamableHttpCommunicationProtocol(fakeRegistry);
+
+        assertThatThrownBy(() -> fakeProtocol.callTool(TestSupport.client(), "data.tool", Map.of(), template))
+                .isInstanceOf(UtcpException.class).hasMessage("Call of tool 'data.tool' was interrupted");
+        assertThat(Thread.interrupted()).isTrue();
+    }
+
+    @Test
     void ndjsonIsDeliveredLineByLine() throws Exception {
         try (RawServer server = new RawServer((index, headers, connection) -> {
             connection.head(200, "application/x-ndjson");

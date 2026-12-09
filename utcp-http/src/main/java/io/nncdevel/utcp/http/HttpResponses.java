@@ -74,15 +74,15 @@ final class HttpResponses {
      *
      * @param context what the request was for
      * @param response the response
-     * @param body the start of the response body, or {@code null} when it was not read
+     * @param body the start of the response body
      * @return the exception; its message contains the status, the redacted URL, and the start of the body
      */
-    static UtcpException statusError(String context, HttpResponse<?> response, @Nullable String body) {
+    static UtcpException statusError(String context, HttpResponse<?> response, String body) {
         StringBuilder message = new StringBuilder();
         message.append(context).append(" to ").append(TrustBoundary.redact(response.uri()))
                 .append(" failed with status ")
                 .append(response.statusCode());
-        if (body != null && !body.isBlank()) {
+        if (!body.isBlank()) {
             message.append(": ");
             excerpt(body).codePoints().forEach(c -> message.appendCodePoint(replaceControlCharacter(c)));
         }

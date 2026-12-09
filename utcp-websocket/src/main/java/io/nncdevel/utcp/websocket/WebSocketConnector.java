@@ -11,6 +11,7 @@ import io.nncdevel.utcp.security.TrustBoundary.Transport;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
 import java.time.Duration;
@@ -56,6 +57,13 @@ import java.util.concurrent.TimeoutException;
  * Instances are thread-safe.
  */
 final class WebSocketConnector {
+
+    /**
+     * How much longer than the handshake timeout given to the JDK this class waits for the handshake. With equal
+     * timeouts, whichever timer fired first decided the error message; the margin lets the JDK report the timeout, and
+     * the wait only guards against a handshake the JDK never completes.
+     */
+    private static final Duration HANDSHAKE_WAIT_MARGIN = Duration.ofSeconds(1);
 
     private final HttpClient httpClient;
 
@@ -147,7 +155,7 @@ final class WebSocketConnector {
         }
         CompletableFuture<WebSocket> future = builder.buildAsync(uri, session);
         try {
-            session.opened(future.get(timeout.toMillis(), TimeUnit.MILLISECONDS), uri);
+            session.opened(future.get(timeout.plus(HANDSHAKE_WAIT_MARGIN).toMillis(), TimeUnit.MILLISECONDS), uri);
             return Optional.empty();
         } catch (InterruptedException e) {
             session.abandon();
@@ -157,6 +165,9 @@ final class WebSocketConnector {
             Throwable cause = Objects.requireNonNullElse(e.getCause(), e);
             if (cause instanceof WebSocketHandshakeException rejected) {
                 return Optional.of(rejected.getResponse());
+            }
+            if (cause instanceof HttpTimeoutException) {
+                throw timedOut(uri, timeout, context, cause);
             }
             if (cause instanceof IllegalArgumentException) {
                 // The JDK refuses headers it manages itself (Sec-WebSocket-*, Host, Connection, Upgrade, ...) and
@@ -169,9 +180,13 @@ final class WebSocketConnector {
         } catch (TimeoutException e) {
             session.abandon();
             future.cancel(true);
-            throw new UtcpException("WebSocket handshake for " + context + " to " + TrustBoundary.redact(uri)
-                    + " timed out after " + timeout.toSeconds() + " s", e);
+            throw timedOut(uri, timeout, context, e);
         }
+    }
+
+    private static UtcpException timedOut(URI uri, Duration timeout, String context, Throwable cause) {
+        return new UtcpException("WebSocket handshake for " + context + " to " + TrustBoundary.redact(uri)
+                + " timed out after " + timeout.toSeconds() + " s", cause);
     }
 
     /**

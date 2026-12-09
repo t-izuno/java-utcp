@@ -44,6 +44,12 @@ public final class UdpCommunicationProtocol implements CommunicationProtocol {
      */
     private static final int MAX_RESPONSE_SIZE = ResponseCap.MAX_BUFFERED_BYTES;
 
+    /**
+     * The shortest receive timeout. A timeout of {@code 0} would wait forever, so a deadline that has just passed still
+     * waits this long; a datagram that is already queued is then taken, and otherwise the receive times out.
+     */
+    private static final long MIN_RECEIVE_WAIT_MILLIS = 1;
+
     private final SocketMessages messages;
 
     /**
@@ -153,10 +159,7 @@ public final class UdpCommunicationProtocol implements CommunicationProtocol {
         byte[] buffer = new byte[MAX_DATAGRAM_SIZE];
         for (int received = 0; received < template.numberOfResponseDatagrams(); received++) {
             long remainingMillis = Duration.ofNanos(deadline - System.nanoTime()).toMillis();
-            if (remainingMillis <= 0) {
-                throw timedOut(template, received);
-            }
-            socket.setSoTimeout((int) remainingMillis);
+            socket.setSoTimeout((int) Math.max(MIN_RECEIVE_WAIT_MILLIS, remainingMillis));
             DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
             try {
                 socket.receive(packet);

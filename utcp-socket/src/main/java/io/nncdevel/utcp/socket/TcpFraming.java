@@ -38,7 +38,6 @@ final class TcpFraming {
     private static final int INITIAL_BUFFER = 1024;
 
     private TcpFraming() {
-        throw new AssertionError("not instantiable");
     }
 
     /**

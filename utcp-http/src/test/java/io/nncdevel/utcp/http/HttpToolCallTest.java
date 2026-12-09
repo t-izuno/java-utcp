@@ -8,6 +8,7 @@ import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
@@ -303,6 +304,103 @@ class HttpToolCallTest {
 
         assertThatThrownBy(() -> call(template, Map.of())).isInstanceOf(UtcpException.class).hasMessageContaining(
                 "500").hasMessageContaining("boom more");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " \n "})
+    void errorStatusWithAnEmptyOrBlankBodyFailsWithTheStatusOnly(String body) {
+        server.on("/x", (exchange, request) -> LoopbackServer.respond(exchange, 500, "text/plain", body));
+        CallTemplate template = template(Map.of("url", server.url("/x")));
+
+        assertThatThrownBy(() -> call(template, Map.of())).isInstanceOf(UtcpException.class).hasMessageEndingWith(
+                "failed with status 500");
+    }
+
+    @Test
+    void errorBodyOfExactlyTheExcerptLengthIsShownWhole() {
+        server.on("/x", (exchange, request) -> LoopbackServer.respond(exchange, 500, "text/plain", "e".repeat(200)));
+        CallTemplate template = template(Map.of("url", server.url("/x")));
+
+        assertThatThrownBy(() -> call(template, Map.of())).isInstanceOf(UtcpException.class).hasMessageEndingWith(
+                ": " + "e".repeat(200));
+    }
+
+    @Test
+    void errorBodyOneCharacterOverTheExcerptLengthIsCut() {
+        server.on("/x", (exchange, request) -> LoopbackServer.respond(exchange, 500, "text/plain", "e".repeat(200)
+                + "f"));
+        CallTemplate template = template(Map.of("url", server.url("/x")));
+
+        assertThatThrownBy(() -> call(template, Map.of())).isInstanceOf(UtcpException.class).hasMessageEndingWith(
+                ": " + "e".repeat(200) + "...");
+    }
+
+    @Test
+    void queryArgumentsAreSentAsPlainDecimalsBooleansAndJson() {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/x")));
+
+        call(template, Map.of("amount", new BigDecimal("1E+3"), "flag", true, "filter", Map.of("a", 1)));
+
+        assertThat(server.lastRequest().query()).isEqualTo(Map.of("amount", "1000", "flag", "true", "filter",
+                "{\"a\":1}"));
+    }
+
+    @Test
+    void queryArgumentsAreAddedBeforeTheFragment() {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/x?k=v#part")));
+
+        call(template, Map.of("a", 1));
+
+        assertThat(server.lastRequest().rawQuery()).isEqualTo("k=v&a=1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/x?", "/x?k=v&"})
+    void queryArgumentsFollowAQueryThatEndsInASeparatorDirectly(String path) {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url(path)));
+
+        call(template, Map.of("a", 1));
+
+        assertThat(server.lastRequest().rawQuery()).isEqualTo(path.substring("/x?".length()) + "a=1");
+    }
+
+    @Test
+    void nullFieldOfAFormBodyIsLeftOut() {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/x"), "http_method", "POST", "body_field", "b",
+                "content_type", "application/x-www-form-urlencoded"));
+        Map<String, Object> form = new LinkedHashMap<>();
+        form.put("k", "v");
+        form.put("gone", null);
+
+        call(template, Map.of("b", form));
+
+        assertThat(server.lastRequest().body()).isEqualTo("k=v");
+    }
+
+    @Test
+    void authenticationTypeTheProtocolDoesNotKnowIsRejected() {
+        CallTemplate template = new HttpCallTemplate("api", "GET", server.url("/x"), "application/json",
+                () -> "custom", null, null, null, null, null);
+
+        assertThatThrownBy(() -> call(template, Map.of())).isInstanceOf(UtcpException.class).hasMessage(
+                "Authentication type 'custom' is not supported by the HTTP protocols");
+        assertThat(server.requests()).isEmpty();
+    }
+
+    @Test
+    void interruptedToolCallFailsAndKeepsTheInterrupt() {
+        UtcpRegistry fakeRegistry = TestSupport.registry(FakeHttpClient.interrupting().factory());
+        CallTemplate template = TestSupport.template(fakeRegistry, Map.of("name", "api", "call_template_type", "http",
+                "url", "https://api.example.com/x"));
+        HttpCommunicationProtocol fakeProtocol = new HttpCommunicationProtocol(fakeRegistry);
+
+        assertThatThrownBy(() -> fakeProtocol.callTool(TestSupport.client(), "api.tool", Map.of(), template))
+                .isInstanceOf(UtcpException.class).hasMessage("Call of tool 'api.tool' was interrupted");
+        assertThat(Thread.interrupted()).isTrue();
     }
 
     @Test
