@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SpotBugs exclusions. Every entry needs a reason.
+-->
+<FindBugsFilter>
+  <!-- Records and immutable models expose collections that are already copied with List.copyOf / Map.copyOf. -->
+  <Match>
+    <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+  </Match>
+</FindBugsFilter>

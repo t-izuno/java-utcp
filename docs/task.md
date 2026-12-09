@@ -38,13 +38,13 @@ related:
 
 | ID | Status | Summary | DependsOn |
 | --- | --- | --- | --- |
-| TASK-001 | ⏳ | Maven の親 POM と utcp-core モジュールを作成し、空のビルドとテストを通す | - |
-| TASK-002 | ⏳ | Spotless による書式の検査と自動整形を設定する | TASK-001 |
-| TASK-003 | ⏳ | Error Prone と NullAway を設定し、警告をビルドエラーにする | TASK-001 |
-| TASK-004 | ⏳ | SpotBugs・Find Security Bugs と Checkstyle の検査を設定する | TASK-001 |
-| TASK-005 | ⏳ | 単体テストと結合テストの実行、JaCoCo の網羅率の下限を設定する | TASK-001 |
-| TASK-006 | ⏳ | utcp-architecture-tests を作成し、コアの依存規則を ArchUnit で検査する | TASK-005 |
-| TASK-007 | ⏳ | ローカルの SonarQube を起動する Compose ファイルと解析用プロファイルを作成する | TASK-005 |
+| TASK-001 | ✅ | Maven の親 POM と utcp-core モジュールを作成し、空のビルドとテストを通す | - |
+| TASK-002 | ✅ | Spotless による書式の検査と自動整形を設定する | TASK-001 |
+| TASK-003 | ✅ | Error Prone と NullAway を設定し、警告をビルドエラーにする | TASK-001 |
+| TASK-004 | ✅ | SpotBugs・Find Security Bugs と Checkstyle の検査を設定する | TASK-001 |
+| TASK-005 | ✅ | 単体テストと結合テストの実行、JaCoCo の網羅率の下限を設定する | TASK-001 |
+| TASK-006 | ✅ | utcp-architecture-tests を作成し、コアの依存規則を ArchUnit で検査する | TASK-005 |
+| TASK-007 | 🚧 | ローカルの SonarQube を起動する Compose ファイルと解析用プロファイルを作成する | TASK-005 |
 | TASK-008 | ⏳ | CLAUDE.md に検証コマンドと完了前に通す検査を記載する | TASK-002,TASK-003,TASK-004,TASK-006,TASK-007 |
 | TASK-009 | ⏳ | GitHub Actions で mvn verify と文書の検査を実行するワークフローを作成する | TASK-008 |
 | TASK-010 | ⏳ | 例外クラス3種と、型名で実装を引く UtcpRegistry を実装する | TASK-008 |
