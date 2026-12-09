@@ -65,7 +65,7 @@ final class McpResultConverter {
         if (structured != null) {
             return mapper.convertValue(structured, Object.class);
         }
-        List<McpSchema.Content> content = Objects.requireNonNullElse(result.content(), List.of());
+        List<McpSchema.Content> content = result.content();
         if (content.size() == 1) {
             return contentItem(content.getFirst());
         }
@@ -93,10 +93,7 @@ final class McpResultConverter {
         return mapper.convertValue(item, JSON_OBJECT);
     }
 
-    private @Nullable Object text(@Nullable String text) {
-        if (text == null) {
-            return null;
-        }
+    private @Nullable Object text(String text) {
         String trimmed = text.strip();
         boolean structured = (trimmed.startsWith("{") && trimmed.endsWith("}"))
                 || (trimmed.startsWith("[") && trimmed.endsWith("]"));
@@ -123,14 +120,10 @@ final class McpResultConverter {
         return text.chars().allMatch(c -> NUMBER_CHARACTERS.indexOf(c) >= 0);
     }
 
-    private static String errorText(@Nullable List<McpSchema.Content> content) {
-        if (content == null) {
-            return "no details";
-        }
+    private static String errorText(List<McpSchema.Content> content) {
         List<String> texts = content.stream()
                 .filter(McpSchema.TextContent.class::isInstance)
                 .map(item -> ((McpSchema.TextContent) item).text())
-                .filter(Objects::nonNull)
                 .toList();
         if (texts.isEmpty()) {
             return "no details";

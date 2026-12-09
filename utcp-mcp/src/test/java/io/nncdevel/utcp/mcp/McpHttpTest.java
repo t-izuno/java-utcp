@@ -217,15 +217,6 @@ class McpHttpTest {
     }
 
     @Test
-    void callTool_serverAnswersWithAJsonRpcErrorWithoutCode_throwsWithoutACode() {
-        register(manual("remote", Map.of("url", server.url("/mcp-faulty")), null));
-
-        assertThatThrownBy(() -> client.callTool("remote.api.uncoded", Map.of()))
-                .isInstanceOf(UtcpException.class)
-                .hasMessage("MCP server 'api' rejected the call of 'remote.api.uncoded': No code");
-    }
-
-    @Test
     void callTool_sessionWithOAuth2Breaks_dropsTheTokenSoTheNextSessionFetchesANewOne() {
         register(manual("remote", Map.of("url", server.url("/mcp-faulty")), oauth2(server.url("/token"),
                 "client-a")));

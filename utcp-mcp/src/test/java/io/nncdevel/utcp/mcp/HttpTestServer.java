@@ -30,9 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * space in it; {@code /token-uncached} issues tokens that expire at once, so every call fetches one, until
  * {@link #dropTokenRequests()} makes it close the connection without an answer, or {@link #rejectTokenRequests()} makes
  * it answer {@code 500}. {@code /mcp-faulty} serves MCP like {@code /mcp} and also lists {@code rejected}, which
- * answers with a JSON-RPC error with a code, {@code uncoded}, which answers with one without a code, and
- * {@code dropped}, which closes the connection without an answer, and {@code dropped_together}, which does the same
- * once two of its calls are waiting. Requests are served concurrently.
+ * answers with a JSON-RPC error, {@code dropped}, which closes the connection without an answer, and
+ * {@code dropped_together}, which does the same once two of its calls are waiting. Requests are served concurrently.
  */
 final class HttpTestServer implements AutoCloseable {
 
@@ -50,8 +49,7 @@ final class HttpTestServer implements AutoCloseable {
 
     /** The tools only {@code /mcp-faulty} lists, and their descriptions. */
     private static final Map<String, String> FAULTY_TOOLS = Map.of("rejected", "Answers with a JSON-RPC error",
-            "uncoded", "Answers with a JSON-RPC error without a code", "dropped", "Closes the connection",
-            "dropped_together", "Closes the connection once two calls wait");
+            "dropped", "Closes the connection", "dropped_together", "Closes the connection once two calls wait");
 
     private final JsonCodec codec = JacksonJsonCodec.create();
 
@@ -201,7 +199,6 @@ final class HttpTestServer implements AutoCloseable {
     private void faultyCall(HttpExchange exchange, Object id, String toolName) throws IOException {
         Map<String, Object> error = switch (toolName) {
             case "rejected" -> Map.of("code", -32602, "message", "Bad arguments");
-            case "uncoded" -> Map.of("message", "No code");
             default -> null;
         };
         if ("dropped_together".equals(toolName)) {

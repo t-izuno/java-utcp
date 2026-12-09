@@ -211,6 +211,56 @@ class InputConversionTest {
                     .of("tags", Map.of("type", "array", "items", Map.of("type", "string"), "description",
                             "Tags to filter by"))));
         }
+
+        @Test
+        void parametersWithoutANameOrLocationAreSkipped() {
+            UtcpManual manual = convert("""
+                    openapi: 3.0.3
+                    paths:
+                      /items:
+                        get:
+                          operationId: items
+                          parameters:
+                            - {in: query, schema: {type: string}}
+                            - {name: nowhere, schema: {type: string}}
+                            - {name: page, in: query, schema: {type: integer}}
+                    """);
+
+            assertThat(tool(manual, "items").inputs().properties()).containsOnlyKeys("page");
+        }
+
+        @Test
+        void parameterWithEmptyContentAcceptsAnyValue() {
+            UtcpManual manual = convert("""
+                    openapi: 3.0.3
+                    paths:
+                      /items:
+                        get:
+                          operationId: items
+                          parameters:
+                            - {name: filter, in: query, content: {}}
+                    """);
+
+            assertThat(tool(manual, "items").inputs().toMap()).isEqualTo(Map.of("type", "object", "properties", Map
+                    .of("filter", Map.of())));
+        }
+
+        @Test
+        void emptyOrNonTextDescriptionIsLeftOut() {
+            UtcpManual manual = convert("""
+                    openapi: 3.0.3
+                    paths:
+                      /items:
+                        get:
+                          operationId: items
+                          parameters:
+                            - {name: a, in: query, description: '', schema: {type: string}}
+                            - {name: b, in: query, description: 5, schema: {type: string}}
+                    """);
+
+            assertThat(tool(manual, "items").inputs().toMap()).isEqualTo(Map.of("type", "object", "properties", Map
+                    .of("a", Map.of("type", "string"), "b", Map.of("type", "string"))));
+        }
     }
 
     @Nested
@@ -447,6 +497,71 @@ class InputConversionTest {
                     """);
 
             assertThat(template(manual, "login")).containsEntry("content_type", "multipart/form-data");
+        }
+
+        @Test
+        void swagger2FormWithoutFileThatAllowsBothFormEncodingsIsUrlEncoded() {
+            UtcpManual manual = convert("""
+                    swagger: '2.0'
+                    host: api.example.com
+                    consumes: [multipart/form-data, application/x-www-form-urlencoded]
+                    paths:
+                      /login:
+                        post:
+                          operationId: login
+                          parameters: [{name: user, in: formData, type: string}]
+                    """);
+
+            assertThat(template(manual, "login")).containsEntry("content_type", "application/x-www-form-urlencoded");
+        }
+
+        @Test
+        void swagger2FormWithAFileIsMultipartEvenWhenOnlyUrlEncodingIsDeclared() {
+            UtcpManual manual = convert("""
+                    swagger: '2.0'
+                    host: api.example.com
+                    consumes: [application/x-www-form-urlencoded]
+                    paths:
+                      /upload:
+                        post:
+                          operationId: upload
+                          parameters: [{name: file, in: formData, type: file}]
+                    """);
+
+            assertThat(template(manual, "upload")).containsEntry("content_type", "multipart/form-data");
+        }
+
+        @Test
+        void firstStructuredJsonMediaTypeIsChosenWithoutApplicationJson() {
+            UtcpManual manual = convert("""
+                    openapi: 3.0.3
+                    paths:
+                      /echo:
+                        post:
+                          operationId: echo
+                          requestBody:
+                            content:
+                              application/merge-patch+json: {schema: {type: object}}
+                              application/problem+json: {schema: {type: object}}
+                    """);
+
+            assertThat(template(manual, "echo")).containsEntry("content_type", "application/merge-patch+json");
+        }
+
+        @Test
+        void bodyFieldThatCollidesWithAParameterIsRejected() {
+            assertThatThrownBy(() -> convert("""
+                    openapi: 3.0.3
+                    paths:
+                      /echo:
+                        post:
+                          operationId: echo
+                          parameters:
+                            - {name: body, in: query, schema: {type: string}}
+                            - {name: request_body, in: query, schema: {type: string}}
+                          requestBody: {content: {application/json: {schema: {type: object}}}}
+                    """)).isInstanceOf(UtcpSerializerValidationException.class).hasMessageContaining(
+                    "parameter 'request_body' both in query and in body");
         }
     }
 }

@@ -99,7 +99,8 @@ final class ServerUrlConverter {
         if (!schemes.isEmpty()) {
             return schemes.get(0);
         }
-        if (specUrl != null && specUrl.getScheme() != null) {
+        // The builder accepts only an absolute specification URL, which always has a scheme.
+        if (specUrl != null) {
             return specUrl.getScheme();
         }
         return HTTPS;

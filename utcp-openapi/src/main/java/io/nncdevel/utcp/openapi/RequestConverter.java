@@ -130,6 +130,7 @@ final class RequestConverter {
         if (body == null) {
             return new ArgumentMapping(objectSchema(properties, required), headerFields, null, null);
         }
+        requireUniqueName(locationsByName, bodyField, "body", toolName);
         addProperty(properties, required, bodyField, body.schema(), body.required());
         return new ArgumentMapping(objectSchema(properties, required), headerFields, bodyField, body.contentType());
     }
@@ -274,7 +275,7 @@ final class RequestConverter {
     private static void addProperty(Map<String, Object> properties, List<String> required, String name,
             Map<String, Object> schema, boolean isRequired) {
         properties.put(name, schema);
-        if (isRequired && !required.contains(name)) {
+        if (isRequired) {
             required.add(name);
         }
     }

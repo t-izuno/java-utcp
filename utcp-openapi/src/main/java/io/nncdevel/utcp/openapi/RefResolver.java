@@ -141,7 +141,8 @@ final class RefResolver {
 
     /**
      * Returns how many nodes a resolved node holds once every shared target is copied: one for the node, plus the sizes
-     * of its values. Containers built by this resolver are looked up; others are small constants.
+     * of its values. Containers built by this resolver are looked up; every list is built by it, so the only other
+     * containers are the reference objects kept where a cycle is cut.
      */
     private long expandedSize(@Nullable Object node) {
         Long known = expandedSizes.get(node);
@@ -152,10 +153,6 @@ final class RefResolver {
         if (node instanceof Map<?, ?> map) {
             for (Object value : map.values()) {
                 size += expandedSize(value);
-            }
-        } else if (node instanceof List<?> list) {
-            for (Object element : list) {
-                size += expandedSize(element);
             }
         }
         return size;

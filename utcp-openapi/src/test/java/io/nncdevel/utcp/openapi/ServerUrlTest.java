@@ -134,7 +134,7 @@ class ServerUrlTest {
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"\\n", "\\r", "\\N", "\\L", "\\P"})
+        @ValueSource(strings = {"\\n", "\\r", "\\N", "\\L", "\\P", "\\u0085", "\\u2028", "\\u2029"})
         void absoluteServerUrlWithALineTerminatorIsRejected(String yamlEscape) {
             assertThatThrownBy(() -> convert("""
                     openapi: 3.0.3
@@ -142,6 +142,28 @@ class ServerUrlTest {
                     paths: {/pets: {get: {operationId: listPets}}}
                     """.formatted(yamlEscape), "https://example.com/openapi.json"))
                     .isInstanceOf(UtcpSerializerValidationException.class);
+        }
+
+        @Test
+        void relativeServerMadeOfSchemeCharactersOnlyIsResolvedAgainstTheSpecificationUrl() {
+            String url = template(convert("""
+                    openapi: 3.0.3
+                    servers: [{url: api}]
+                    paths: {/pets: {get: {operationId: listPets}}}
+                    """, "https://example.com/docs/openapi.yaml"), "listPets").get("url").toString();
+
+            assertThat(url).isEqualTo("https://example.com/docs/api/pets");
+        }
+
+        @Test
+        void emptyUrlResolvesToTheBaseUrl() {
+            assertThat(ServerUrlConverter.resolveAgainst("https://example.com/docs/", "")).isEqualTo(
+                    "https://example.com/docs/");
+        }
+
+        @Test
+        void urlStaysUnchangedAgainstARelativeBaseUrl() {
+            assertThat(ServerUrlConverter.resolveAgainst("/v1", "token")).isEqualTo("token");
         }
 
         @Test

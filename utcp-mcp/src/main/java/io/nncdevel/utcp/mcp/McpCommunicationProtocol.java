@@ -354,11 +354,7 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
     }
 
     private static String errorCode(McpError error) {
-        // The SDK creates every McpError from a JSON-RPC error object, but a server may leave out its code.
-        Integer code = error.getJsonRpcError().code();
-        if (code == null) {
-            return "";
-        }
-        return " (error " + code + ")";
+        // The SDK builds every McpError from a JSON-RPC error object, and that record refuses a missing code.
+        return " (error " + error.getJsonRpcError().code() + ")";
     }
 }

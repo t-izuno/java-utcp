@@ -237,6 +237,40 @@ class RefResolutionTest {
     }
 
     @Test
+    void nullValuesOfObjectsAreDropped() {
+        UtcpManual manual = convert("""
+                openapi: 3.0.3
+                paths:
+                  /a:
+                    get:
+                      operationId: a
+                      responses:
+                        '200':
+                          description: ok
+                          content:
+                            application/json:
+                              schema: {type: string, default: null}
+                """);
+
+        assertThat(tool(manual, "a").outputs().toMap()).isEqualTo(Map.of("type", "string"));
+    }
+
+    @Test
+    void siblingKeywordsOfAReferenceToAnArrayAreIgnored() {
+        UtcpManual manual = convert("""
+                openapi: 3.1.0
+                x-tags: [one, two]
+                paths:
+                  /a:
+                    get:
+                      operationId: a
+                      tags: {$ref: '#/x-tags', description: ignored}
+                """);
+
+        assertThat(tool(manual, "a").tags()).containsExactly("one", "two");
+    }
+
+    @Test
     void unresolvableReferenceIsRejected() {
         assertThatThrownBy(() -> convert("""
                 openapi: 3.0.3

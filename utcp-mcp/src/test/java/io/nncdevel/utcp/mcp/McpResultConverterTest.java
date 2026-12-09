@@ -54,24 +54,6 @@ class McpResultConverterTest {
     }
 
     @Test
-    void toolResult_textContentWithoutText_isNull() {
-        McpSchema.CallToolResult result = McpSchema.CallToolResult.builder()
-                .addContent(new McpSchema.TextContent((String) null))
-                .build();
-
-        assertThat(converter.toolResult(result, "m.s.t")).isNull();
-    }
-
-    @Test
-    void toolResult_errorWithoutContent_reportsNoDetails() {
-        McpSchema.CallToolResult result = new McpSchema.CallToolResult(null, true, null, null);
-
-        assertThatThrownBy(() -> converter.toolResult(result, "m.s.t"))
-                .isInstanceOf(UtcpException.class)
-                .hasMessage("MCP tool 'm.s.t' failed: no details");
-    }
-
-    @Test
     void toolResult_errorWithoutText_reportsNoDetails() {
         McpSchema.CallToolResult result = McpSchema.CallToolResult.builder().isError(true).build();
 
