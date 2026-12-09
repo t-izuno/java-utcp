@@ -6,9 +6,9 @@ package io.nncdevel.utcp.spi;
  * <p>
  * Every code point that is not a Unicode letter, a Unicode number (decimal digit, letter number, or other number), or
  * {@code _} becomes {@code _}; combining marks are replaced too. The manual name is the namespace of its variables
- * ({@code weather-api} + {@code API_KEY} reads {@code weather__api_API_KEY}), so the client, the OpenAPI conversion, and
- * other UTCP implementations must derive the same name from the same text to share configuration files and environment
- * variables.
+ * ({@code weather-api} + {@code API_KEY} reads {@code weather__api_API_KEY}), so the client, the OpenAPI conversion,
+ * and other UTCP implementations must derive the same name from the same text to share configuration files and
+ * environment variables.
  */
 public final class ManualNames {
 
@@ -23,7 +23,7 @@ public final class ManualNames {
      *
      * @param name the name as written in a call template or a specification title
      * @return the name with every code point that {@link #isKept(int)} rejects replaced by {@code _}; the result has as
-     *     many code points as {@code name}
+     * many code points as {@code name}
      */
     public static String normalize(String name) {
         StringBuilder normalized = new StringBuilder(name.length());

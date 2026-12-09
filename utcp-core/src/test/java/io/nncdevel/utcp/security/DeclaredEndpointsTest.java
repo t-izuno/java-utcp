@@ -1,13 +1,17 @@
 package io.nncdevel.utcp.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.nncdevel.utcp.exception.UtcpSecurityException;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class DeclaredEndpointsTest {
 
@@ -55,17 +59,29 @@ class DeclaredEndpointsTest {
                 .isEmpty();
     }
 
-    @Test
-    void remoteManualIsRefusedForEveryLoopbackEndpointKind() {
-        for (Map<String, Object> template : List.<Map<String, Object>>of(Map.of("call_template_type", "websocket",
-                "url", "ws://localhost:8765"), Map.of("call_template_type", "tcp", "host", "localhost", "port", 1),
-                Map.of("call_template_type", "udp", "host", "0x7f000001", "port", 1))) {
-            List<String> endpoints = TrustBoundary.declaredEndpoints(template);
+    @ParameterizedTest
+    @MethodSource("loopbackEndpointsOfEveryKind")
+    void remoteManualDeclaringALoopbackEndpointIsRefused(Map<String, Object> template) {
+        List<String> endpoints = TrustBoundary.declaredEndpoints(template);
 
-            assertThatThrownBy(() -> TrustBoundary.requireNoLoopbackDeclarations(REMOTE, endpoints, "manual"))
-                    .as(template.toString()).isInstanceOf(UtcpSecurityException.class);
-            TrustBoundary.requireNoLoopbackDeclarations(URI.create("http://127.0.0.1/m"), endpoints, "manual");
-        }
+        assertThatThrownBy(() -> TrustBoundary.requireNoLoopbackDeclarations(REMOTE, endpoints, "manual"))
+                .isInstanceOf(UtcpSecurityException.class);
+    }
+
+    @ParameterizedTest
+    @MethodSource("loopbackEndpointsOfEveryKind")
+    void loopbackManualDeclaringALoopbackEndpointIsAccepted(Map<String, Object> template) {
+        List<String> endpoints = TrustBoundary.declaredEndpoints(template);
+
+        assertThatCode(() -> TrustBoundary.requireNoLoopbackDeclarations(URI.create("http://127.0.0.1/m"), endpoints,
+                "manual")).doesNotThrowAnyException();
+    }
+
+    static Stream<Map<String, Object>> loopbackEndpointsOfEveryKind() {
+        return Stream.of(Map.of("call_template_type", "websocket", "url", "ws://localhost:8765"), Map.of(
+                "call_template_type", "tcp", "host", "localhost", "port", 1),
+                Map.of("call_template_type", "udp",
+                        "host", "0x7f000001", "port", 1));
     }
 
     @Test

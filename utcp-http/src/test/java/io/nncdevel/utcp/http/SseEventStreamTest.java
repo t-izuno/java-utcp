@@ -1,0 +1,97 @@
+package io.nncdevel.utcp.http;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.nncdevel.utcp.exception.UtcpException;
+import io.nncdevel.utcp.json.JsonCodec;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+class SseEventStreamTest {
+
+    private final JsonCodec codec = TestSupport.registry().jsonCodec();
+
+    private final List<Long> waits = new ArrayList<>();
+
+    /** A body that delivers the text and then fails, as a dropped connection does. */
+    private static InputStream droppedAfter(String text) {
+        return new SequenceInputStream(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),
+                new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        throw new IOException("connection reset");
+                    }
+
+                    @Override
+                    public int read(byte[] buffer, int offset, int length) throws IOException {
+                        throw new IOException("connection reset");
+                    }
+                });
+    }
+
+    /** A body that delivers the text, ends cleanly, and records whether it was closed. */
+    private static final class CompleteBody extends ByteArrayInputStream {
+
+        private boolean closed;
+
+        CompleteBody(String text) {
+            super(text.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
+    private static SseEventStream.Connector connectionsInTurn(InputStream... bodies) {
+        AtomicInteger connections = new AtomicInteger();
+        return lastEventId -> bodies[connections.getAndIncrement()];
+    }
+
+    private static List<Object> drain(SseEventStream stream) {
+        List<Object> values = new ArrayList<>();
+        stream.forEachRemaining(values::add);
+        return values;
+    }
+
+    @ParameterizedTest
+    @CsvSource({"5, 5", "60000, 60000", "60001, 60000", "3600000, 60000"})
+    void reconnectWaitsForTheServerRetryButAtMostAMinute(long retry, long expectedWait) throws Exception {
+        SseEventStream stream = new SseEventStream(connectionsInTurn(droppedAfter("retry: " + retry
+                + "\ndata: 1\n\n"), new CompleteBody("data: 2\n\n")), codec, null, true, 1, waits::add);
+
+        assertThat(drain(stream)).containsExactly(1, 2);
+        assertThat(waits).containsExactly(expectedWait);
+    }
+
+    @Test
+    void eventOverTheLimitClosesTheConnection() throws Exception {
+        CompleteBody body = new CompleteBody("data:" + "a".repeat(SseEventReader.MAX_EVENT_CHARS - 4) + "\n\n");
+        SseEventStream stream = new SseEventStream(lastEventId -> body, codec, null, true, 1, waits::add);
+
+        assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class);
+
+        assertThat(body.closed).isTrue();
+    }
+
+    @Test
+    void eventOverTheLimitEndsTheStreamWithoutReconnecting() throws Exception {
+        CompleteBody body = new CompleteBody("data:" + "a".repeat(SseEventReader.MAX_EVENT_CHARS - 4) + "\n\n");
+        SseEventStream stream = new SseEventStream(lastEventId -> body, codec, null, true, 1, waits::add);
+        assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class);
+
+        assertThat(stream.hasNext()).isFalse();
+        assertThat(waits).isEmpty();
+    }
+}

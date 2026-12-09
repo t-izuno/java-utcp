@@ -68,10 +68,21 @@ class SseEventReaderTest {
     }
 
     @Test
-    void eventLongerThanTheLimitFailsTheStream() {
-        String huge = "data: " + "a".repeat(SseEventReader.MAX_EVENT_CHARS) + "\n\n";
+    void eventOfExactlyTheLimitIsDispatched() throws IOException {
+        // The limit counts the characters of the event's lines, field names included.
+        String event = "data:" + "a".repeat(SseEventReader.MAX_EVENT_CHARS - 5) + "\n\n";
 
-        assertThatThrownBy(() -> reader(huge).next()).isInstanceOf(UtcpException.class).hasMessageContaining(
+        try (SseEventReader reader = reader(event)) {
+            assertThat(reader.next()).extracting(SseEventReader.SseEvent::data).asString().hasSize(16 * 1024 * 1024
+                    - 5);
+        }
+    }
+
+    @Test
+    void eventOneCharacterOverTheLimitFailsTheStream() {
+        String event = "data:" + "a".repeat(SseEventReader.MAX_EVENT_CHARS - 4) + "\n\n";
+
+        assertThatThrownBy(() -> reader(event).next()).isInstanceOf(UtcpException.class).hasMessageContaining(
                 "blank-line delimiter");
     }
 }

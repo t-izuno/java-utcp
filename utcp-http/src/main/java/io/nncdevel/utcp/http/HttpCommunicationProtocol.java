@@ -5,6 +5,7 @@ import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.exception.UtcpException;
+import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
 import java.io.IOException;
@@ -24,8 +25,9 @@ import org.jspecify.annotations.Nullable;
  * accepts a UTCP manual or an OpenAPI 2.0/3.x document (JSON, or YAML when the {@code Content-Type} says so or the path
  * ends in {@code .yaml}/{@code .yml}), which is converted with the template's {@code auth_tools}. A tool call sends one
  * request and returns the parsed JSON body for a JSON {@code Content-Type}, and the body text otherwise; a status
- * outside 2xx fails the call. The timeouts are those of the HTTP protocol page: 10 seconds for discovery and 30 seconds
- * for a tool call, measured until the response headers arrive.
+ * outside 2xx or a response body longer than 16 MiB fails the call. An object or array body whose media type is neither
+ * JSON nor {@code application/x-www-form-urlencoded} is not sent. The timeouts are those of the HTTP protocol page: 10
+ * seconds for discovery and 30 seconds for a tool call, measured until the response headers arrive.
  *
  * <p>
  * The protocol is stateless apart from the OAuth2 token cache and is shared by every client of a registry; instances
@@ -38,7 +40,9 @@ public final class HttpCommunicationProtocol implements CommunicationProtocol {
 
     private static final String CONTEXT = "tool invocation";
 
-    private final HttpProtocolSupport support;
+    private final JsonCodec codec;
+
+    private final RequestSender sender;
 
     private final ManualDiscovery discovery;
 
@@ -50,8 +54,9 @@ public final class HttpCommunicationProtocol implements CommunicationProtocol {
      */
     public HttpCommunicationProtocol(UtcpRegistry registry) {
         Objects.requireNonNull(registry, "registry");
-        this.support = new HttpProtocolSupport(registry);
-        this.discovery = new ManualDiscovery(support, registry);
+        this.codec = registry.jsonCodec();
+        this.sender = new RequestSender(registry);
+        this.discovery = new ManualDiscovery(sender, registry);
     }
 
     /**
@@ -99,15 +104,15 @@ public final class HttpCommunicationProtocol implements CommunicationProtocol {
         HttpCallTemplate template = cast(toolCallTemplate);
         RequestSpec spec = template.requestSpec();
         try {
-            HttpResponse<InputStream> response = support.send(spec, toolArgs, TOOL_TIMEOUT, CONTEXT);
+            HttpResponse<InputStream> response = sender.send(spec, toolArgs, TOOL_TIMEOUT, CONTEXT);
             if (!HttpResponses.isSuccess(response.statusCode())) {
-                throw support.statusError(spec, "Call of tool '" + toolName + "'", response);
+                throw sender.statusError(spec, "Call of tool '" + toolName + "'", response);
             }
-            String body = HttpResponses.readBody(response.body());
+            String body = HttpResponses.readBody(response);
             if (!HttpResponses.isJson(HttpResponses.mediaType(response))) {
                 return body;
             }
-            return HttpResponses.parseJsonOrText(support.codec(), body);
+            return HttpResponses.parseJsonOrText(codec, body);
         } catch (IOException e) {
             throw new UtcpException("Call of tool '" + toolName + "' failed: " + e.getMessage(), e);
         } catch (InterruptedException e) {
@@ -134,6 +139,6 @@ public final class HttpCommunicationProtocol implements CommunicationProtocol {
     }
 
     private static HttpCallTemplate cast(CallTemplate template) {
-        return HttpProtocolSupport.cast(template, HttpCallTemplate.class, HttpCallTemplate.TYPE);
+        return CallTemplateTypes.require(template, HttpCallTemplate.class, HttpCallTemplate.TYPE);
     }
 }

@@ -41,7 +41,9 @@ class PostProcessorsTest {
 
         @Test
         void excludeKeysRemovesKeysAtEveryDepth() {
-            Object result = apply(processor(Map.of("tool_post_processor_type", "filter_dict", "exclude_keys", List.of("secret"))), weather);
+            Object result = apply(
+                    processor(Map.of("tool_post_processor_type", "filter_dict", "exclude_keys", List.of("secret"))),
+                    weather);
 
             assertThat(result).isEqualTo(Map.of("city", "Tokyo", "main", Map.of("temp", 20), "list", List.of(Map.of(
                     "dt", 1), Map.of("dt", 2), "plain")));
@@ -49,14 +51,18 @@ class PostProcessorsTest {
 
         @Test
         void onlyIncludeKeysKeepsMatchingEntriesWithTheirValues() {
-            Object result = apply(processor(Map.of("tool_post_processor_type", "filter_dict", "only_include_keys", List.of("city", "main"))), weather);
+            Object result = apply(processor(
+                    Map.of("tool_post_processor_type", "filter_dict", "only_include_keys", List.of("city", "main"))),
+                    weather);
 
             assertThat(result).isEqualTo(Map.of("city", "Tokyo", "main", Map.of("temp", 20, "secret", "x")));
         }
 
         @Test
         void onlyIncludeKeysKeepsPathsToNestedMatches() {
-            Object result = apply(processor(Map.of("tool_post_processor_type", "filter_dict", "only_include_keys", List.of("temp", "dt"))), weather);
+            Object result = apply(processor(
+                    Map.of("tool_post_processor_type", "filter_dict", "only_include_keys", List.of("temp", "dt"))),
+                    weather);
 
             assertThat(result).isEqualTo(Map.of("main", Map.of("temp", 20), "list", List.of(Map.of("dt", 1), Map.of(
                     "dt", 2), "plain")));
@@ -67,29 +73,36 @@ class PostProcessorsTest {
             List<Object> list = List.of(Map.of("a", 1), Map.of("b", 2), List.of(Map.of("a", 3)), List.of(Map.of("c",
                     4)), "scalar");
 
-            Object result = apply(processor(Map.of("tool_post_processor_type", "filter_dict", "only_include_keys", List.of("a"))), list);
+            Object result = apply(
+                    processor(Map.of("tool_post_processor_type", "filter_dict", "only_include_keys", List.of("a"))),
+                    list);
 
             assertThat(result).isEqualTo(List.of(Map.of("a", 1), List.of(Map.of("a", 3)), "scalar"));
         }
 
         @Test
         void onlyIncludeKeysOnAnObjectWithoutMatchesGivesAnEmptyObject() {
-            assertThat(apply(processor(Map.of("tool_post_processor_type", "filter_dict", "only_include_keys", List.of("x"))), Map.of("a", 1))).isEqualTo(Map
-                    .of());
+            assertThat(apply(
+                    processor(Map.of("tool_post_processor_type", "filter_dict", "only_include_keys", List.of("x"))),
+                    Map.of("a", 1))).isEqualTo(Map
+                            .of());
         }
 
         @Test
         void excludeIsAppliedBeforeOnlyInclude() {
-            Object result = apply(processor(Map.of("tool_post_processor_type", "filter_dict", "exclude_keys", List.of("secret"), "only_include_keys", List.of(
-                    "main"))), weather);
+            Object result = apply(processor(Map.of("tool_post_processor_type", "filter_dict", "exclude_keys",
+                    List.of("secret"), "only_include_keys", List.of(
+                            "main"))),
+                    weather);
 
             assertThat(result).isEqualTo(Map.of("main", Map.of("temp", 20)));
         }
 
         @Test
         void scalarsAndNullPassThrough() {
-            ToolPostProcessor processor = processor(Map.of("tool_post_processor_type", "filter_dict", "exclude_keys", List.of("a"), "only_include_keys", List
-                    .of("b")));
+            ToolPostProcessor processor = processor(Map.of("tool_post_processor_type", "filter_dict", "exclude_keys",
+                    List.of("a"), "only_include_keys", List
+                            .of("b")));
 
             assertThat(apply(processor, "text")).isEqualTo("text");
             assertThat(apply(processor, null)).isNull();
@@ -107,7 +120,9 @@ class PostProcessorsTest {
             input.put("drop", 1);
             input.put("nested", new ArrayList<>(Arrays.asList(null, "x")));
 
-            Object result = apply(processor(Map.of("tool_post_processor_type", "filter_dict", "exclude_keys", List.of("drop"))), input);
+            Object result = apply(
+                    processor(Map.of("tool_post_processor_type", "filter_dict", "exclude_keys", List.of("drop"))),
+                    input);
 
             assertThat(input).containsOnlyKeys("keep", "drop", "nested");
             assertThat(result).asInstanceOf(InstanceOfAssertFactories.MAP).containsOnlyKeys(
@@ -216,27 +231,35 @@ class PostProcessorsTest {
 
         @Test
         void stringsWithinTheLimitAreUnchanged() {
-            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 5)), "abcde")).isEqualTo("abcde");
-            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 0)), "abc")).isEqualTo("");
-            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 1)), null)).isNull();
+            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 5)), "abcde"))
+                    .isEqualTo("abcde");
+            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 0)), "abc"))
+                    .isEqualTo("");
+            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 1)), null))
+                    .isNull();
         }
 
         @Test
         void countsCodePointsSoSurrogatePairsAreNotSplit() {
-            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 2)), "a😀b")).isEqualTo("a😀");
+            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 2)), "a😀b"))
+                    .isEqualTo("a😀");
         }
 
         @Test
         void negativeLimitIsRejected() {
-            assertThatThrownBy(() -> processor(Map.of("tool_post_processor_type", "limit_strings", "limit", -1))).isInstanceOf(
-                    UtcpSerializerValidationException.class).hasMessage("post_processing.limit must not be negative");
+            assertThatThrownBy(() -> processor(Map.of("tool_post_processor_type", "limit_strings", "limit", -1)))
+                    .isInstanceOf(
+                            UtcpSerializerValidationException.class)
+                    .hasMessage("post_processing.limit must not be negative");
         }
 
         @Test
         void toolFiltersApply() {
-            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 1, "exclude_tools", List.of("weather.now"))), "abc"))
+            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 1, "exclude_tools",
+                    List.of("weather.now"))), "abc"))
                     .isEqualTo("abc");
-            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 1, "only_include_manuals", List.of("weather"))), "abc"))
+            assertThat(apply(processor(Map.of("tool_post_processor_type", "limit_strings", "limit", 1,
+                    "only_include_manuals", List.of("weather"))), "abc"))
                     .isEqualTo("a");
         }
     }

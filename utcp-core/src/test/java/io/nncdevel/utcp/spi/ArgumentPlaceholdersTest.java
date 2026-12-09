@@ -9,10 +9,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ArgumentPlaceholdersTest {
@@ -38,7 +40,7 @@ class ArgumentPlaceholdersTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"{\"q\": \"UTCP_ARG_q_UTCP_ARG\"}", "  {\"q\": \"UTCP_ARG_q_UTCP_ARG\"}",
-        "\n[\"UTCP_ARG_q_UTCP_ARG\"]"})
+            "\n[\"UTCP_ARG_q_UTCP_ARG\"]"})
     void replaceInTextWithJsonShapedTemplateEscapesStringsSoThatNoFieldCanBeAdded(String template) {
         String text = ArgumentPlaceholders.replaceInText(template, Map.of("q", "x\",\"admin\":true,\"y\":\""), codec);
 
@@ -68,11 +70,12 @@ class ArgumentPlaceholdersTest {
 
     @ParameterizedTest(name = "[{index}] ''{0}'' -> ''{1}''")
     @CsvSource(delimiter = '|', quoteCharacter = '"', value = {"\"\"|\"\"", "U|U", "UTCP_ARG_|UTCP_ARG_",
-        "UTCP_ARG_a|UTCP_ARG_a", "UTCP_ARG_a_UTCP_AR|UTCP_ARG_a_UTCP_AR", "UTCP_ARG__UTCP_ARG|UTCP_ARG__UTCP_ARG",
-        "UTCP_ARG___UTCP_ARG|U", "UTCP_ARG_a_UTCP_ARG|A", "xUTCP_ARG_a_UTCP_ARGy|xAy",
-        "UTCP_ARG_a_UTCP_ARGUTCP_ARG_b_UTCP_ARG|AB", "UTCP_ARG_a_UTCP_ARG_UTCP_ARG|A_UTCP_ARG",
-        "UTCP_ARG_UTCP_ARG_a_UTCP_ARG|UTCP_ARG_UTCP_ARG_a_UTCP_ARG", "UTCP_ARG_ä_UTCP_ARG|Ä", "UTCP_ARG_x y_UTCP_ARG|S",
-        "UTCP_ARG_missing_UTCP_ARG|UTCP_ARG_missing_UTCP_ARG", "UTCP_ARG_a_UTCP_ARG UTCP_ARG_|A UTCP_ARG_"})
+            "UTCP_ARG_a|UTCP_ARG_a", "UTCP_ARG_a_UTCP_AR|UTCP_ARG_a_UTCP_AR", "UTCP_ARG__UTCP_ARG|UTCP_ARG__UTCP_ARG",
+            "UTCP_ARG___UTCP_ARG|U", "UTCP_ARG_a_UTCP_ARG|A", "xUTCP_ARG_a_UTCP_ARGy|xAy",
+            "UTCP_ARG_a_UTCP_ARGUTCP_ARG_b_UTCP_ARG|AB", "UTCP_ARG_a_UTCP_ARG_UTCP_ARG|A_UTCP_ARG",
+            "UTCP_ARG_UTCP_ARG_a_UTCP_ARG|UTCP_ARG_UTCP_ARG_a_UTCP_ARG", "UTCP_ARG_ä_UTCP_ARG|Ä",
+            "UTCP_ARG_x y_UTCP_ARG|S",
+            "UTCP_ARG_missing_UTCP_ARG|UTCP_ARG_missing_UTCP_ARG", "UTCP_ARG_a_UTCP_ARG UTCP_ARG_|A UTCP_ARG_"})
     void replaceInTextReplacesPlaceholdersWithTheShortestNonEmptyName(String template, String expected) {
         String text = ArgumentPlaceholders.replaceInText(template, ARGS, codec);
 
@@ -80,9 +83,7 @@ class ArgumentPlaceholdersTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"UTCP_ARG_a\nb_UTCP_ARG", "UTCP_ARG_a\r_UTCP_ARG", "UTCP_ARG_\u0085_UTCP_ARG",
-        "UTCP_ARG_a _UTCP_ARG", "UTCP_ARG_ a_UTCP_ARG", "UTCP_ARG_\nUTCP_ARG_a_UTCP_ARG",
-        "UTCP_ARG_a\tb_UTCP_ARG"})
+    @MethodSource("templatesWithALineTerminatorInAName")
     void replaceInTextKeepsAPlaceholderWhoseNameHasALineTerminator(String template) {
         assertThat(ArgumentPlaceholders.replaceInText(template, ARGS, codec)).isEqualTo(replacedByOracle(template));
     }
@@ -113,5 +114,14 @@ class ArgumentPlaceholdersTest {
     private static String replacedByOracle(String text) {
         return ORACLE.matcher(text).replaceAll(m -> Matcher.quoteReplacement(ARGS.getOrDefault(m.group(1), m
                 .group())));
+    }
+
+    static Stream<String> templatesWithALineTerminatorInAName() {
+        String nextLine = Character.toString(0x85);
+        String lineSeparator = Character.toString(0x2028);
+        String paragraphSeparator = Character.toString(0x2029);
+        return Stream.of("UTCP_ARG_a\nb_UTCP_ARG", "UTCP_ARG_a\r_UTCP_ARG", "UTCP_ARG_" + nextLine + "_UTCP_ARG",
+                "UTCP_ARG_a" + lineSeparator + "_UTCP_ARG", "UTCP_ARG_" + paragraphSeparator + "a_UTCP_ARG",
+                "UTCP_ARG_\nUTCP_ARG_a_UTCP_ARG", "UTCP_ARG_a\tb_UTCP_ARG");
     }
 }

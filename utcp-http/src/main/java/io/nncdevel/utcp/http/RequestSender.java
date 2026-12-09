@@ -1,6 +1,5 @@
 package io.nncdevel.utcp.http;
 
-import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.registry.UtcpRegistry;
@@ -13,37 +12,25 @@ import java.time.Duration;
 import java.util.Map;
 
 /**
- * What the {@code http}, {@code sse}, and {@code streamable_http} protocols share: the JSON codec and HTTP client
- * factory of the registry, the client that enforces the trust boundary, and the request factory with its OAuth2 token
- * cache. Every request of the module is sent through {@link #send}, so the request-side rules and the handling of
- * rejected tokens are applied in one place. Instances are safe for concurrent use.
+ * Builds the requests of the {@code http}, {@code sse}, and {@code streamable_http} protocols and sends them through the
+ * client that enforces the trust boundary. Every request of the module goes through {@link #send}, so the request-side
+ * rules and the handling of rejected OAuth2 tokens are applied in one place. Instances are safe for concurrent use.
  */
-final class HttpProtocolSupport {
-
-    private final JsonCodec codec;
+final class RequestSender {
 
     private final SecureHttpClient client;
 
     private final RequestFactory requests;
 
     /**
-     * Creates the shared parts from a registry.
+     * Creates a sender from a registry.
      *
      * @param registry provides the JSON codec and the HTTP client factory
      */
-    HttpProtocolSupport(UtcpRegistry registry) {
-        this.codec = registry.jsonCodec();
+    RequestSender(UtcpRegistry registry) {
+        JsonCodec codec = registry.jsonCodec();
         this.client = SecureHttpClient.create(registry.httpClientFactory());
         this.requests = new RequestFactory(codec, new OAuth2TokenClient(client, codec));
-    }
-
-    /**
-     * Returns the JSON codec of the registry.
-     *
-     * @return the codec
-     */
-    JsonCodec codec() {
-        return codec;
     }
 
     /**
@@ -81,23 +68,5 @@ final class HttpProtocolSupport {
         String body = HttpResponses.readErrorBody(response.body());
         requests.tokenRejected(spec.auth(), response.statusCode());
         return HttpResponses.statusError(subject, response, body);
-    }
-
-    /**
-     * Returns a call template as the type a protocol needs.
-     *
-     * @param <T> the call template class
-     * @param template the call template
-     * @param type the call template class the protocol needs
-     * @param protocolType the protocol's {@code call_template_type}, for the error message
-     * @return the template
-     * @throws IllegalArgumentException if the template is of another class
-     */
-    static <T extends CallTemplate> T cast(CallTemplate template, Class<T> type, String protocolType) {
-        if (type.isInstance(template)) {
-            return type.cast(template);
-        }
-        throw new IllegalArgumentException("The " + protocolType + " protocol needs a " + type.getSimpleName()
-                + ", not " + template.getClass().getName());
     }
 }

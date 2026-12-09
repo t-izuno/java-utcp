@@ -24,7 +24,7 @@ class ManualNamesTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {"天気-api_2 v|天気_api_2_v", "ok_name|ok_name", "a.b/c@d|a_b_c_d", "Ⅻ½١|Ⅻ½١",
-        "é|é"})
+            "é|é"})
     void normalizeKeepsLettersNumbersAndUnderscoresAndReplacesTheRest(String name, String expected) {
         assertThat(ManualNames.normalize(name)).isEqualTo(expected);
     }
@@ -51,7 +51,7 @@ class ManualNamesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "a", "_", "-", "weather_api", "weather-api", "a.b c", " lead", "trail ", "天気", "𝐀",
-        "\uD800", "a\uDC00b", "--", "a/b\\c"})
+            "\uD800", "a\uDC00b", "--", "a/b\\c"})
     void normalizeAgreesWithTheDesignRuleOnMixedNames(String name) {
         assertThat(ManualNames.normalize(name)).isEqualTo(normalizedByOracle(name));
     }

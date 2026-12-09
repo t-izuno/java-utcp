@@ -14,8 +14,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -62,6 +62,33 @@ class OAuth2TokenClientTest {
         };
     }
 
+    /** Answers {@code 401} to Basic authentication and issues a token to credentials in the body. */
+    private static RecordingServer.Handler rejectingBasicAndIssuingForBodyCredentials(AtomicInteger counter) {
+        RecordingServer.Handler issue = issuing(counter, "");
+        return (exchange, body) -> {
+            if (exchange.getRequestHeaders().containsKey("Authorization")) {
+                RecordingServer.respond(exchange, 401, "{\"error\":\"invalid_client\"}");
+                return;
+            }
+            issue.handle(exchange, body);
+        };
+    }
+
+    /** Reports each arriving request on {@code arrived} and issues a token once {@code release} opens. */
+    private static RecordingServer.Handler issuingAfterRelease(AtomicInteger counter, CountDownLatch arrived,
+            CountDownLatch release) {
+        RecordingServer.Handler issue = issuing(counter, "");
+        return (exchange, body) -> {
+            arrived.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            issue.handle(exchange, body);
+        };
+    }
+
     @Nested
     class Request {
 
@@ -83,13 +110,7 @@ class OAuth2TokenClientTest {
         @Test
         void fallsBackToBodyCredentialsWhenBasicIsRejected() throws Exception {
             AtomicInteger issued = new AtomicInteger();
-            server.on("/token", (exchange, body) -> {
-                if (exchange.getRequestHeaders().containsKey("Authorization")) {
-                    RecordingServer.respond(exchange, 401, "{\"error\":\"invalid_client\"}");
-                } else {
-                    issuing(issued, "").handle(exchange, body);
-                }
-            });
+            server.on("/token", rejectingBasicAndIssuingForBodyCredentials(issued));
 
             assertThat(tokens.accessToken(auth("secret", null))).isEqualTo("token-1");
 
@@ -256,10 +277,8 @@ class OAuth2TokenClientTest {
             OAuth2Auth otherScope = auth("secret-a", "write");
             OAuth2Auth otherIssuer = new OAuth2Auth(other.url("/token").toString(), "client id", "secret-a", "read");
 
-            List<String> values = new ArrayList<>();
-            for (OAuth2Auth auth : List.of(base, otherSecret, otherScope, otherIssuer, base)) {
-                values.add(tokens.accessToken(auth));
-            }
+            List<String> values = List.of(tokens.accessToken(base), tokens.accessToken(otherSecret), tokens
+                    .accessToken(otherScope), tokens.accessToken(otherIssuer), tokens.accessToken(base));
 
             assertThat(values).containsExactly("token-1", "token-2", "token-3", "token-4", "token-1");
         }
@@ -267,29 +286,20 @@ class OAuth2TokenClientTest {
         @Test
         void concurrentFirstRequestsShareASingleFetch() throws Exception {
             AtomicInteger issued = new AtomicInteger();
+            CountDownLatch arrived = new CountDownLatch(1);
             CountDownLatch release = new CountDownLatch(1);
-            server.on("/token", (exchange, body) -> {
-                try {
-                    release.await(5, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-                issuing(issued, "").handle(exchange, body);
-            });
+            server.on("/token", issuingAfterRelease(issued, arrived, release));
             OAuth2Auth auth = auth("secret", null);
 
-            List<Future<String>> results = new ArrayList<>();
+            List<Future<String>> results;
             try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-                for (int i = 0; i < 8; i++) {
-                    results.add(executor.submit(() -> tokens.accessToken(auth)));
-                }
-                Thread.sleep(200);
+                results = Collections.nCopies(8, auth).stream().map(a -> executor.submit(() -> tokens.accessToken(a)))
+                        .toList();
+                assertThat(arrived.await(5, TimeUnit.SECONDS)).isTrue();
                 release.countDown();
             }
 
-            for (Future<String> result : results) {
-                assertThat(result.get()).isEqualTo("token-1");
-            }
+            assertThat(results).allSatisfy(result -> assertThat(result.get()).isEqualTo("token-1"));
             assertThat(server.requests()).hasSize(1);
         }
     }

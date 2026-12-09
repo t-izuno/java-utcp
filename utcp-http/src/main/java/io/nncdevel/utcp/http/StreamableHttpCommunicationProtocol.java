@@ -5,15 +5,15 @@ import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.exception.UtcpException;
+import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.io.Reader;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -42,6 +42,11 @@ import org.jspecify.annotations.Nullable;
  * </ul>
  *
  * <p>
+ * {@link #callTool} keeps the whole response in memory, so it also fails when the NDJSON lines together exceed 16 Mi
+ * characters or the binary chunks together exceed 16 MiB; {@link #callToolStreaming} delivers the parts one at a time
+ * and limits only each line.
+ *
+ * <p>
  * The template's {@code timeout} limits the wait for the response headers. Shared by every client of a registry;
  * instances are thread-safe.
  */
@@ -51,7 +56,12 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
 
     private static final String NDJSON = "application/x-ndjson";
 
-    private final HttpProtocolSupport support;
+    /** The total limit of a stream whose caller consumes the parts one at a time and keeps none. */
+    private static final long NO_TOTAL_LIMIT = Long.MAX_VALUE;
+
+    private final JsonCodec codec;
+
+    private final RequestSender sender;
 
     private final ManualDiscovery discovery;
 
@@ -63,8 +73,9 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
      */
     public StreamableHttpCommunicationProtocol(UtcpRegistry registry) {
         Objects.requireNonNull(registry, "registry");
-        this.support = new HttpProtocolSupport(registry);
-        this.discovery = new ManualDiscovery(support, registry);
+        this.codec = registry.jsonCodec();
+        this.sender = new RequestSender(registry);
+        this.discovery = new ManualDiscovery(sender, registry);
     }
 
     /**
@@ -102,12 +113,13 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
      * @return for JSON, the parsed value; for NDJSON, the list of line values; for binary content, all chunks joined
      * into one {@code byte[]}
      * @throws IllegalArgumentException if the call template is not a {@link StreamableHttpCallTemplate}
-     * @throws UtcpException if the call fails, as for {@link #callToolStreaming}
+     * @throws UtcpException if the call fails, as for {@link #callToolStreaming}, or the response does not fit in
+     *     memory: NDJSON lines of more than 16 Mi characters or binary chunks of more than 16 MiB in total
      */
     @Override
     public @Nullable Object callTool(UtcpClient caller, String toolName, Map<String, ?> toolArgs,
             CallTemplate toolCallTemplate) {
-        Opened opened = open(cast(toolCallTemplate), toolArgs, toolName);
+        Opened opened = open(cast(toolCallTemplate), toolArgs, toolName, HttpResponses.MAX_BODY_SIZE);
         List<@Nullable Object> values = new ArrayList<>();
         try (ToolStream stream = opened.stream()) {
             stream.forEachRemaining(values::add);
@@ -134,28 +146,35 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
     @Override
     public ToolStream callToolStreaming(UtcpClient caller, String toolName, Map<String, ?> toolArgs,
             CallTemplate toolCallTemplate) {
-        return open(cast(toolCallTemplate), toolArgs, toolName).stream();
+        return open(cast(toolCallTemplate), toolArgs, toolName, NO_TOTAL_LIMIT).stream();
     }
 
-    private Opened open(StreamableHttpCallTemplate template, Map<String, ?> toolArgs, String toolName) {
+    /**
+     * Sends the request and opens the response.
+     *
+     * @param maxTotal the most characters of NDJSON lines or bytes of binary chunks the whole response may hold: the
+     *     memory limit when every part is kept, {@link #NO_TOTAL_LIMIT} when the caller consumes them one at a time
+     */
+    private Opened open(StreamableHttpCallTemplate template, Map<String, ?> toolArgs, String toolName,
+            long maxTotal) {
         RequestSpec spec = template.requestSpec();
         try {
-            HttpResponse<InputStream> response = support.send(spec, toolArgs, Duration.ofMillis(template.timeout()),
+            HttpResponse<InputStream> response = sender.send(spec, toolArgs, Duration.ofMillis(template.timeout()),
                     CONTEXT);
             if (!HttpResponses.isSuccess(response.statusCode())) {
-                throw support.statusError(spec, "Call of tool '" + toolName + "'", response);
+                throw sender.statusError(spec, "Call of tool '" + toolName + "'", response);
             }
             String mediaType = HttpResponses.mediaType(response);
             InputStream body = response.body();
             if (mediaType.equals(NDJSON)) {
-                return new Opened(Kind.NDJSON, ToolStream.of(new LineIterator(body), () -> HttpResponses.closeQuietly(
-                        body)));
+                return new Opened(Kind.NDJSON, ToolStream.of(new LineIterator(HttpResponses.reader(response), maxTotal),
+                        () -> HttpResponses.closeQuietly(body)));
             }
             if (HttpResponses.isJson(mediaType)) {
                 return new Opened(Kind.JSON, ToolStream.of(Collections.singletonList(HttpResponses.parseJsonOrText(
-                        support.codec(), HttpResponses.readBody(body)))));
+                        codec, HttpResponses.readBody(response)))));
             }
-            return new Opened(Kind.BINARY, ToolStream.of(new ChunkIterator(body, template.chunkSize()),
+            return new Opened(Kind.BINARY, ToolStream.of(new ChunkIterator(body, template.chunkSize(), maxTotal),
                     () -> HttpResponses.closeQuietly(body)));
         } catch (IOException e) {
             throw new UtcpException("Call of tool '" + toolName + "' failed: " + e.getMessage(), e);
@@ -181,7 +200,7 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
     }
 
     private static StreamableHttpCallTemplate cast(CallTemplate template) {
-        return HttpProtocolSupport.cast(template, StreamableHttpCallTemplate.class, StreamableHttpCallTemplate.TYPE);
+        return CallTemplateTypes.require(template, StreamableHttpCallTemplate.class, StreamableHttpCallTemplate.TYPE);
     }
 
     /** How the response body is split. */
@@ -207,8 +226,11 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
 
         private boolean skipLineFeed;
 
-        LineIterator(InputStream body) {
-            this.reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
+        private long remaining;
+
+        LineIterator(Reader body, long maxTotal) {
+            this.reader = new BufferedReader(body);
+            this.remaining = maxTotal;
         }
 
         @Override
@@ -218,10 +240,25 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
                 if (line == null) {
                     done = true;
                 } else if (!line.isBlank()) {
-                    nextLine = line;
+                    keep(line);
                 }
             }
             return nextLine != null;
+        }
+
+        private void keep(String line) {
+            remaining -= line.length();
+            if (remaining < 0) {
+                fail("The NDJSON lines of the response are longer than " + HttpResponses.MAX_BODY_SIZE
+                        + " characters in total");
+            }
+            nextLine = line;
+        }
+
+        private void fail(String message) {
+            done = true;
+            HttpResponses.closeQuietly(reader);
+            throw new UtcpException(message);
         }
 
         @Override
@@ -231,7 +268,7 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
             }
             String line = Objects.requireNonNull(nextLine);
             nextLine = null;
-            return HttpResponses.parseJsonOrText(support.codec(), line);
+            return HttpResponses.parseJsonOrText(codec, line);
         }
 
         private @Nullable String readLine() {
@@ -255,10 +292,7 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
             StringBuilder line = new StringBuilder();
             while (c >= 0 && c != '\n' && c != '\r') {
                 if (line.length() == HttpResponses.MAX_BODY_SIZE) {
-                    done = true;
-                    HttpResponses.closeQuietly(reader);
-                    throw new UtcpException("An NDJSON line is longer than " + HttpResponses.MAX_BODY_SIZE
-                            + " characters");
+                    fail("An NDJSON line is longer than " + HttpResponses.MAX_BODY_SIZE + " characters");
                 }
                 line.append((char) c);
                 c = reader.read();
@@ -279,9 +313,12 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
 
         private boolean done;
 
-        ChunkIterator(InputStream body, int chunkSize) {
+        private long remaining;
+
+        ChunkIterator(InputStream body, int chunkSize, long maxTotal) {
             this.body = body;
             this.buffer = new byte[chunkSize];
+            this.remaining = maxTotal;
         }
 
         @Override
@@ -291,7 +328,7 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
                 if (read < 0) {
                     done = true;
                 } else {
-                    nextChunk = Arrays.copyOf(buffer, read);
+                    keep(read);
                 }
             }
             return nextChunk != null;
@@ -305,6 +342,17 @@ public final class StreamableHttpCommunicationProtocol implements CommunicationP
             byte[] chunk = nextChunk;
             nextChunk = null;
             return chunk;
+        }
+
+        private void keep(int read) {
+            remaining -= read;
+            if (remaining < 0) {
+                done = true;
+                HttpResponses.closeQuietly(body);
+                throw new UtcpException("The response is longer than " + HttpResponses.MAX_BODY_SIZE
+                        + " bytes in total");
+            }
+            nextChunk = Arrays.copyOf(buffer, read);
         }
 
         private int read() {

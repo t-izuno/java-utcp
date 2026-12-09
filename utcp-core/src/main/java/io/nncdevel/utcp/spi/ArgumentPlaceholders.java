@@ -28,6 +28,16 @@ public final class ArgumentPlaceholders {
 
     private static final String SUFFIX = "_UTCP_ARG";
 
+    /*
+     * Written as code points rather than Unicode escapes: the formatter replaces such escapes with the raw characters,
+     * which are invisible in the source.
+     */
+    private static final char NEXT_LINE = (char) 0x85;
+
+    private static final char LINE_SEPARATOR = (char) 0x2028;
+
+    private static final char PARAGRAPH_SEPARATOR = (char) 0x2029;
+
     private ArgumentPlaceholders() {
         throw new AssertionError("not instantiable");
     }
@@ -123,7 +133,7 @@ public final class ArgumentPlaceholders {
     }
 
     private static boolean isLineTerminator(char ch) {
-        return ch == '\n' || ch == '\r' || ch == '\u0085' || ch == ' ' || ch == ' ';
+        return ch == '\n' || ch == '\r' || ch == NEXT_LINE || ch == LINE_SEPARATOR || ch == PARAGRAPH_SEPARATOR;
     }
 
     private static String argumentText(@Nullable Object value, JsonCodec codec, boolean jsonStringContext) {

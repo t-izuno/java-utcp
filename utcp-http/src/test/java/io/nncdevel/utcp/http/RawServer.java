@@ -8,12 +8,15 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A loopback HTTP/1.1 server on a plain socket. Unlike the JDK server it can drop a connection in the middle of a
@@ -27,13 +30,49 @@ final class RawServer implements AutoCloseable {
         void respond(int index, Map<String, String> headers, Connection connection) throws IOException;
     }
 
+    /** Writes the response of one connection, whatever its index. */
+    @FunctionalInterface
+    interface Reply {
+        void write(Connection connection) throws IOException;
+    }
+
+    /** Answers the n-th connection with the n-th reply, and every later connection with the last one. */
+    static Script inTurn(Reply... replies) {
+        return (index, headers, connection) -> replies[Math.min(index, replies.length - 1)].write(connection);
+    }
+
     /** The response side of one connection. */
     static final class Connection {
 
+        private static final long PAUSE_MILLIS = 10;
+
+        private static final int MAX_CHUNKS = 500;
+
         private final OutputStream out;
 
-        Connection(OutputStream out) {
+        private final CountDownLatch clientClosed;
+
+        Connection(OutputStream out, CountDownLatch clientClosed) {
             this.out = out;
+            this.clientClosed = clientClosed;
+        }
+
+        /**
+         * Keeps sending the chunk until a write fails because the client closed the connection, then records that the
+         * client closed it. Gives up after {@value #MAX_CHUNKS} chunks, so a client that never closes cannot hang the
+         * server.
+         */
+        void chunkUntilClientCloses(String text) {
+            try {
+                for (int i = 0; i < MAX_CHUNKS; i++) {
+                    chunk(text);
+                    Thread.sleep(PAUSE_MILLIS);
+                }
+            } catch (IOException e) {
+                clientClosed.countDown();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         void head(int status, String contentType) throws IOException {
@@ -66,6 +105,8 @@ final class RawServer implements AutoCloseable {
 
     private final Thread acceptor;
 
+    private final CountDownLatch clientClosed = new CountDownLatch(1);
+
     RawServer(Script script) throws IOException {
         socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         acceptor = Thread.ofVirtual().start(() -> acceptAll(script));
@@ -77,7 +118,7 @@ final class RawServer implements AutoCloseable {
             try (Socket client = socket.accept()) {
                 Map<String, String> headers = readHead(client);
                 requests.add(headers);
-                script.respond(index++, headers, new Connection(client.getOutputStream()));
+                script.respond(index++, headers, new Connection(client.getOutputStream(), clientClosed));
             } catch (IOException e) {
                 // Closed socket or a client that went away; the next accept decides.
             }
@@ -119,6 +160,11 @@ final class RawServer implements AutoCloseable {
 
     List<Map<String, String>> requests() {
         return new ArrayList<>(requests);
+    }
+
+    /** Tells whether a client closed a connection that {@link Connection#chunkUntilClientCloses} kept writing to. */
+    boolean clientClosedWithin(Duration timeout) throws InterruptedException {
+        return clientClosed.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     @Override

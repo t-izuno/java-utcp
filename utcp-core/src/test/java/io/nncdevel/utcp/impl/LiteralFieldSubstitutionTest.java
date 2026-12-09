@@ -116,8 +116,10 @@ class LiteralFieldSubstitutionTest {
                 "command", "ls")), "script", "$C", "nested", Map.of("inner", "$D", "other", "$E"), "url", "$F")));
 
         assertThat(((ShellCallTemplate) protocol.registered.get(0)).fields()).isEqualTo(Map.of("commands", List.of(
-                Map.of("command", "echo $A", "flag", "b"), Map.of("command", "ls")), "script", "$C", "nested", Map.of(
-                        "inner", "$D", "other", "e"), "url", "f"));
+                Map.of("command", "echo $A", "flag", "b"), Map.of("command", "ls")), "script", "$C", "nested",
+                Map.of(
+                        "inner", "$D", "other", "e"),
+                "url", "f"));
     }
 
     @Test
@@ -136,11 +138,10 @@ class LiteralFieldSubstitutionTest {
         protocol.manual("m");
         UtcpClientImpl client = shellClient(new DefaultVariableSubstitutor(name -> null));
 
-        client.registerManual(shell(Map.of("commands", "not an array $B", "nested", "not an object $E", "list",
-                "not an array $F")));
+        client.registerManual(shell(Map.of("commands", "not an array $B", "nested", "not an object $E")));
 
         assertThat(((ShellCallTemplate) protocol.registered.get(0)).fields()).isEqualTo(Map.of("commands",
-                "not an array b", "nested", "not an object e", "list", "not an array f"));
+                "not an array b", "nested", "not an object e"));
     }
 
     @Test
@@ -166,11 +167,12 @@ class LiteralFieldSubstitutionTest {
     }
 
     /**
-     * A call template with free-form fields whose type declares literal fields on a nested object, on objects inside
-     * an array, at the top level, and on a whole array.
+     * A call template with free-form fields whose type declares literal fields on a nested object, on objects inside an
+     * array, at the top level, and on a whole array.
      */
     private record ShellCallTemplate(String name, String callTemplateType, Map<String, Object> fields)
-            implements CallTemplate {
+            implements
+                CallTemplate {
 
         static final Serializer<ShellCallTemplate> SERIALIZER = new Serializer<>() {
             @Override

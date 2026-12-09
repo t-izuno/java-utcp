@@ -122,15 +122,31 @@ class CallTemplateSerializersTest {
     }
 
     @Test
-    void constructorsCheckTheirContracts() {
+    void httpTemplateRejectsAMethodOutsideTheReference() {
         assertThatThrownBy(() -> new HttpCallTemplate("n", "HEAD", "https://x", "application/json", null, null, null,
                 null, null, null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void sseTemplateRejectsANegativeRetryTimeout() {
         assertThatThrownBy(() -> new SseCallTemplate("n", "https://x", null, true, -1, null, null, null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void streamableTemplateRejectsAMethodOtherThanGetOrPost() {
         assertThatThrownBy(() -> new StreamableHttpCallTemplate("n", "https://x", "DELETE", "a/b", 1, 1, null, null,
                 null, null, null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void streamableTemplateRejectsAChunkSizeOfZero() {
         assertThatThrownBy(() -> new StreamableHttpCallTemplate("n", "https://x", "GET", "a/b", 0, 1, null, null, null,
                 null, null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void streamableTemplateRejectsATimeoutOfZero() {
         assertThatThrownBy(() -> new StreamableHttpCallTemplate("n", "https://x", "GET", "a/b", 1, 0, null, null, null,
                 null, null)).isInstanceOf(IllegalArgumentException.class);
     }

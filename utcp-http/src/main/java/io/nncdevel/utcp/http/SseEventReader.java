@@ -24,7 +24,7 @@ final class SseEventReader implements Closeable {
     /** The largest event, in characters, before the stream is treated as malformed (16 MiB). */
     static final int MAX_EVENT_CHARS = HttpResponses.MAX_BODY_SIZE;
 
-    private static final char BYTE_ORDER_MARK = '\uFEFF';
+    private static final char BYTE_ORDER_MARK = (char) 0xFEFF;
 
     private static final String DEFAULT_EVENT_TYPE = "message";
 

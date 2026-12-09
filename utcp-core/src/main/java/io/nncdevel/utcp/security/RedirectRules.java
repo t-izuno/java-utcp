@@ -121,7 +121,7 @@ public final class RedirectRules {
      * @param uri the redirect target
      * @param credentials the credential locations of the request
      * @return the URL without the parameters named by {@link CredentialLocations#queryParameterNames()}; the same URL
-     *     when it has no query or no names are given
+     * when it has no query or no names are given
      */
     public static URI withoutCredentialQuery(URI uri, CredentialLocations credentials) {
         Set<String> names = credentials.queryParameterNames();

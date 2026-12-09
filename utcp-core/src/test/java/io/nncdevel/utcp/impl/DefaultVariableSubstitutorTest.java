@@ -154,8 +154,8 @@ class DefaultVariableSubstitutorTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "$", "$$", "a", "$a", "${a}", "${", "${}", "${a", "${a-b}", "$-", "$a$b", "${a}${b}",
-        "$a${b}", "${a}b", "$$a", "$${a}", "x$A_1.y", "${A_1}}", "{a}", "$ä", "${ä}", "$aä", "a$", "${a}$", "$_",
-        "${_}", "$9", "$ {a}", "${ a}", "$a}", "${{a}}", "prefix ${HOST}:${PORT}/path"})
+            "$a${b}", "${a}b", "$$a", "$${a}", "x$A_1.y", "${A_1}}", "{a}", "$ä", "${ä}", "$aä", "a$", "${a}$", "$_",
+            "${_}", "$9", "$ {a}", "${ a}", "$a}", "${{a}}", "prefix ${HOST}:${PORT}/path"})
     void substituteReplacesExactlyTheReferencesOfTheReferenceGrammar(String text) {
         DefaultVariableSubstitutor bracketing = new DefaultVariableSubstitutor(name -> "<" + name + ">");
 
@@ -165,8 +165,8 @@ class DefaultVariableSubstitutorTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {"a|true", "z|true", "A|true", "Z|true", "0|true", "9|true", "_|true",
-        "-|false", "{|false", "}|false", "`|false", "@|false", "[|false", "/|false", ":|false", "ä|false",
-        "١|false", "' '|false"})
+            "-|false", "{|false", "}|false", "`|false", "@|false", "[|false", "/|false", ":|false", "ä|false",
+            "١|false", "' '|false"})
     void findRequiredVariablesAcceptsOnlyAsciiLettersDigitsAndUnderscoreInNames(char c, boolean partOfName) {
         String expected = partOfName ? "x" + c : "x";
 
@@ -175,8 +175,8 @@ class DefaultVariableSubstitutorTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {"$ref|true", "{\"$ref\": \"#/a\"}|true", "$ref/x|true",
-        "$refresh_token|false", "${refresh}|false", "$ref1|false", "$ref_|false", "$refA $ref|true", "''|false",
-        "$re|false", "$ref١|true", "x$ref|true"})
+            "$refresh_token|false", "${refresh}|false", "$ref1|false", "$ref_|false", "$refA $ref|true", "''|false",
+            "$re|false", "$ref١|true", "x$ref|true"})
     void isSchemaReferenceTreatsRefAsAKeywordOnlyWithoutAFollowingNameCharacter(String text, boolean expected) {
         assertThat(DefaultVariableSubstitutor.isSchemaReference(text)).isEqualTo(expected);
     }

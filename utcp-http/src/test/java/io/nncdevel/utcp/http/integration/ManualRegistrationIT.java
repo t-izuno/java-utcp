@@ -10,6 +10,7 @@ import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.exception.UtcpException;
+import io.nncdevel.utcp.http.LoopbackServer;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.io.IOException;
 import java.nio.file.Path;

@@ -22,9 +22,9 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
  * The limits apply to both formats: the maximum nesting depth and the maximum string length are Jackson stream read
  * constraints, and the maximum document length bounds JSON input in characters and YAML input in code points. Without
  * an explicit document length, JSON input is unbounded (the Jackson default) and YAML input keeps the SnakeYAML Engine
- * default code point limit, which also protects against oversized documents. YAML alias expansion keeps the SnakeYAML
- * Engine limit on aliases per collection. Each instance creates its mappers once and holds no other state, so an
- * instance is safe for concurrent use.
+ * default code point limit, which also protects against oversized documents. Jackson does not expand YAML aliases: an
+ * alias is read as the name of its anchor, so an alias bomb cannot make a document grow. Each instance creates its
+ * mappers once and holds no other state, so an instance is safe for concurrent use.
  */
 public final class JacksonJsonCodec implements JsonCodec {
 

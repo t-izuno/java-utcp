@@ -146,6 +146,17 @@ public final class LoopbackServer implements AutoCloseable {
                 - 1)], "application/json", body);
     }
 
+    /** Answers with {@code granted} when the request carries the authorization, and with status 401 otherwise. */
+    public static Handler requiringAuthorization(String authorization, Handler granted) {
+        return (exchange, request) -> {
+            if (request.header("Authorization").filter(authorization::equals).isPresent()) {
+                granted.handle(exchange, request);
+            } else {
+                respond(exchange, 401, "text/plain", "denied");
+            }
+        };
+    }
+
     /** Answers with status 200 and a body of {@code size} copies of {@code fill}, after {@code prefix}. */
     public static Handler sized(String contentType, String prefix, char fill, int size) {
         return (exchange, request) -> respond(exchange, 200, contentType, prefix + String.valueOf(fill).repeat(size

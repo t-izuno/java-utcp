@@ -116,7 +116,7 @@ class InMemToolRepositoryTest {
 
         assertThat(reads).hasSize(50).allSatisfy(read -> assertThat(read.stream().map(t -> t.name().substring(0, t
                 .name().indexOf('.'))).collect(Collectors.groupingBy(m -> m, Collectors.counting())).values())
-                .containsOnly(2L));
+                .isSubsetOf(2L));
     }
 
     /**

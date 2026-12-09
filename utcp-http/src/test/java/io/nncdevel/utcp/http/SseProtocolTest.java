@@ -7,9 +7,11 @@ import io.nncdevel.utcp.client.ToolStream;
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 class SseProtocolTest {
@@ -32,22 +34,84 @@ class SseProtocolTest {
     }
 
     @Test
-    void eventDataIsParsedAsJsonOrReturnedAsText() throws Exception {
+    void jsonEventDataIsParsed() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
+            connection.chunk("data: {\"v\": 1}\n\n");
+            connection.end();
+        })) {
+            assertThat(call(template(server.url("/e"), Map.of()), Map.of())).containsExactly(Map.of("v", 1));
+        }
+    }
+
+    @Test
+    void eventDataThatIsNotJsonIsReturnedAsText() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
+            connection.chunk("data: plain text\n\n");
+            connection.end();
+        })) {
+            assertThat(call(template(server.url("/e"), Map.of()), Map.of())).containsExactly("plain text");
+        }
+    }
+
+    @Test
+    void dataLinesEndedByCarriageReturnsAreJoinedWithLineFeeds() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
+            connection.chunk("data: line1\rdata: line2\r\r");
+            connection.end();
+        })) {
+            assertThat(call(template(server.url("/e"), Map.of()), Map.of())).containsExactly("line1\nline2");
+        }
+    }
+
+    @Test
+    void leadingByteOrderMarkAndCommentsAreIgnoredAndCrlfEndsLines() throws Exception {
         try (RawServer server = new RawServer((index, headers, connection) -> {
             connection.head(200, "text/event-stream; charset=utf-8");
-            connection.chunk("﻿: comment\r\nevent: update\r\ndata: {\"v\": 1}\r\nid: 1\r\n\r\n");
-            connection.chunk("data: plain text\n\n");
-            connection.chunk("data: line1\rdata: line2\r\r");
+            connection.chunk("\uFEFF: comment\r\nevent: update\r\ndata: 1\r\nid: 1\r\n\r\n");
+            connection.end();
+        })) {
+            assertThat(call(template(server.url("/e"), Map.of()), Map.of())).containsExactly(1);
+        }
+    }
+
+    @Test
+    void dataFieldWithoutAValueGivesAnEmptyString() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
             connection.chunk("data\n\n");
             connection.end();
         })) {
-            List<Object> values = call(template(server.url("/events/{stream}"), Map.of()), Map.of("stream", "s1",
-                    "since", 5));
+            assertThat(call(template(server.url("/e"), Map.of()), Map.of())).containsExactly("");
+        }
+    }
 
-            assertThat(values).containsExactly(Map.of("v", 1), "plain text", "line1\nline2", "");
-            Map<String, String> request = server.requests().getFirst();
-            assertThat(request.get(":request")).startsWith("GET /events/s1?since=5 ");
-            assertThat(request.get("Accept")).isEqualTo("text/event-stream");
+    @Test
+    void requestFillsThePathSendsTheRestAsQueryAndAcceptsAnEventStream() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
+            connection.end();
+        })) {
+            call(template(server.url("/events/{stream}"), Map.of()), Map.of("stream", "s1", "since", 5));
+
+            assertThat(server.requests()).singleElement().satisfies(request -> {
+                assertThat(request.get(":request")).startsWith("GET /events/s1?since=5 ");
+                assertThat(request.get("Accept")).isEqualTo("text/event-stream");
+            });
+        }
+    }
+
+    @Test
+    void eventLongerThanSixteenMebiCharactersFailsTheCall() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
+            connection.chunk("data:" + "a".repeat(SseEventReader.MAX_EVENT_CHARS - 4) + "\n\n");
+            connection.end();
+        })) {
+            assertThatThrownBy(() -> call(template(server.url("/e"), Map.of()), Map.of())).isInstanceOf(
+                    UtcpException.class).hasMessageContaining("blank-line delimiter");
             assertThat(server.requests()).hasSize(1);
         }
     }
@@ -68,19 +132,17 @@ class SseProtocolTest {
 
     @Test
     void droppedStreamReconnectsWithLastEventIdAndServerRetry() throws Exception {
-        try (RawServer server = new RawServer((index, headers, connection) -> {
+        try (RawServer server = new RawServer(RawServer.inTurn(connection -> {
             connection.head(200, "text/event-stream");
-            if (index == 0) {
-                connection.chunk("retry: 5\nid: 41\ndata: \"first\"\n\nid: 42\n\n");
-                return;
-            }
-            if (index == 1) {
-                connection.chunk("id\n\n");
-                return;
-            }
+            connection.chunk("retry: 5\nid: 41\ndata: \"first\"\n\nid: 42\n\n");
+        }, connection -> {
+            connection.head(200, "text/event-stream");
+            connection.chunk("id\n\n");
+        }, connection -> {
+            connection.head(200, "text/event-stream");
             connection.chunk("data: \"second\"\n\n");
             connection.end();
-        })) {
+        }))) {
             // A retry_timeout of a minute would make the test hang if the server's retry value were ignored.
             List<Object> values = call(template(server.url("/e"), Map.of("retry_timeout", 60_000)), Map.of());
 
@@ -94,19 +156,18 @@ class SseProtocolTest {
 
     @Test
     void failedReconnectHandshakeCountsAsAnAttemptAndIsRetried() throws Exception {
-        try (RawServer server = new RawServer((index, headers, connection) -> {
-            if (index == 1) {
-                connection.head(503, "text/plain");
-                connection.chunk("busy");
-                connection.end();
-                return;
-            }
+        try (RawServer server = new RawServer(RawServer.inTurn(connection -> {
             connection.head(200, "text/event-stream");
-            connection.chunk("data: " + index + "\n\n");
-            if (index == 2) {
-                connection.end();
-            }
-        })) {
+            connection.chunk("data: 0\n\n");
+        }, connection -> {
+            connection.head(503, "text/plain");
+            connection.chunk("busy");
+            connection.end();
+        }, connection -> {
+            connection.head(200, "text/event-stream");
+            connection.chunk("data: 2\n\n");
+            connection.end();
+        }))) {
             assertThat(call(template(server.url("/e"), Map.of()), Map.of())).containsExactly(0, 2);
             assertThat(server.requests()).hasSize(3);
         }
@@ -122,9 +183,7 @@ class SseProtocolTest {
 
             try (ToolStream stream = protocol.callToolStreaming(TestSupport.client(), "events.tool", Map.of(),
                     template)) {
-                for (int i = 0; i <= SseEventStream.MAX_RECONNECT_ATTEMPTS; i++) {
-                    assertThat(stream.next()).isEqualTo(i);
-                }
+                assertThat(Stream.generate(stream::next).limit(6)).containsExactly(0, 1, 2, 3, 4, 5);
                 assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class).hasMessageContaining(
                         "5 reconnects failed");
             }
@@ -203,19 +262,36 @@ class SseProtocolTest {
     }
 
     @Test
-    void closingTheStreamEarlyStopsReading() throws Exception {
+    void closingTheStreamEarlyClosesTheConnection() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/event-stream");
+            connection.chunkUntilClientCloses("data: 1\n\n");
+        })) {
+            ToolStream stream = protocol.callToolStreaming(TestSupport.client(), "events.tool", Map.of(), template(
+                    server.url("/e"), Map.of()));
+            stream.next();
+
+            stream.close();
+
+            assertThat(server.clientClosedWithin(Duration.ofSeconds(5))).isTrue();
+            assertThat(server.requests()).hasSize(1);
+        }
+    }
+
+    @Test
+    void closedStreamHasNoMoreEventsAndMayBeClosedAgain() throws Exception {
         try (RawServer server = new RawServer((index, headers, connection) -> {
             connection.head(200, "text/event-stream");
             connection.chunk("data: 1\n\ndata: 2\n\n");
         })) {
             ToolStream stream = protocol.callToolStreaming(TestSupport.client(), "events.tool", Map.of(), template(
                     server.url("/e"), Map.of()));
-            assertThat(stream.next()).isEqualTo(1);
+            stream.next();
+
             stream.close();
             stream.close();
 
             assertThat(stream.hasNext()).isFalse();
-            assertThat(server.requests()).hasSize(1);
         }
     }
 

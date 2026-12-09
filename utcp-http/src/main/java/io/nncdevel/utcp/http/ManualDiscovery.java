@@ -41,18 +41,19 @@ final class ManualDiscovery {
 
     private static final String CONTEXT = "manual discovery";
 
-    private final HttpProtocolSupport support;
+    private final RequestSender sender;
 
     private final UtcpRegistry registry;
 
     /**
      * Creates a discovery helper.
      *
-     * @param support sends the discovery request and parses the fetched document
-     * @param registry converts the manual and the call templates of converted OpenAPI operations
+     * @param sender sends the discovery request
+     * @param registry parses the fetched document and converts the manual and the call templates of converted OpenAPI
+     *     operations
      */
-    ManualDiscovery(HttpProtocolSupport support, UtcpRegistry registry) {
-        this.support = support;
+    ManualDiscovery(RequestSender sender, UtcpRegistry registry) {
+        this.sender = sender;
         this.registry = registry;
     }
 
@@ -80,12 +81,12 @@ final class ManualDiscovery {
 
     private UtcpManual fetch(CallTemplate template, RequestSpec spec, boolean openApi, @Nullable Auth authTools)
             throws IOException, InterruptedException {
-        HttpResponse<InputStream> response = support.send(spec, Map.of(), TIMEOUT, CONTEXT);
+        HttpResponse<InputStream> response = sender.send(spec, Map.of(), TIMEOUT, CONTEXT);
         if (!HttpResponses.isSuccess(response.statusCode())) {
-            throw support.statusError(spec, CONTEXT, response);
+            throw sender.statusError(spec, CONTEXT, response);
         }
         URI finalUrl = response.uri();
-        Map<String, Object> document = parseDocument(HttpResponses.readBody(response.body()), isYaml(response,
+        Map<String, Object> document = parseDocument(HttpResponses.readBody(response), isYaml(response,
                 finalUrl));
         UtcpManual manual;
         if (openApi && OpenApiConverter.isOpenApiDocument(document)) {
@@ -101,9 +102,9 @@ final class ManualDiscovery {
 
     private Map<String, Object> parseDocument(String body, boolean yaml) {
         if (yaml) {
-            return support.codec().parseYamlObject(body);
+            return registry.jsonCodec().parseYamlObject(body);
         }
-        return support.codec().parseJsonObject(body);
+        return registry.jsonCodec().parseJsonObject(body);
     }
 
     private static boolean isYaml(HttpResponse<?> response, URI finalUrl) {

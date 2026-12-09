@@ -117,7 +117,15 @@ public final class DependencyRules {
         return DescribedPredicate.describe("are public members of public classes outside of .internal packages",
                 member -> member.getModifiers().contains(JavaModifier.PUBLIC)
                         && member.getOwner().getModifiers().contains(JavaModifier.PUBLIC)
-                        && !member.getOwner().getPackageName().contains(".internal"));
+                        && !isInInternalPackage(member.getOwner().getPackageName()));
+    }
+
+    /**
+     * Tests if a package is an {@code internal} package or below one. The name is matched as a whole segment, so that a
+     * package such as {@code internalized} stays public API.
+     */
+    private static boolean isInInternalPackage(String packageName) {
+        return (packageName + ".").contains(".internal.");
     }
 
     private static ArchCondition<JavaMember> notExposeJacksonTypes() {

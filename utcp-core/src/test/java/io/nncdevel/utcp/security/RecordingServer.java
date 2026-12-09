@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** A loopback HTTP server on an ephemeral port that records every request and answers from per-path handlers. */
 public final class RecordingServer implements AutoCloseable {
@@ -29,6 +31,8 @@ public final class RecordingServer implements AutoCloseable {
 
     private final HttpServer server;
 
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+
     private final List<Recorded> requests = new CopyOnWriteArrayList<>();
 
     private final Map<String, Handler> handlers = new ConcurrentHashMap<>();
@@ -40,7 +44,7 @@ public final class RecordingServer implements AutoCloseable {
             throw new UncheckedIOException(e);
         }
         server.createContext("/", this::dispatch);
-        server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+        server.setExecutor(executor);
         server.start();
     }
 
@@ -94,5 +98,6 @@ public final class RecordingServer implements AutoCloseable {
     @Override
     public void close() {
         server.stop(0);
+        executor.close();
     }
 }

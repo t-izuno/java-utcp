@@ -4,13 +4,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.nncdevel.utcp.data.UtcpManual;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
+import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.security.TrustBoundary.Transport;
+import io.nncdevel.utcp.testsupport.TestCallTemplate;
+import io.nncdevel.utcp.testsupport.TestTools;
 import java.net.URI;
 import java.util.List;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TrustBoundaryTest {
@@ -24,8 +29,7 @@ class TrustBoundaryTest {
                 "http://LOCALHOST:8080/v1/tool", "http://localhost./x", "http://127.0.0.1:9090/sensitive",
                 "http://127.255.255.254/x", "http://[::1]:9090/sensitive", "http://0.0.0.0:8080/",
                 "http://[::]/", "http://[::ffff:127.0.0.1]/", "HTTP://127.0.0.1/"})
-        void acceptsHttpsAnywhereAndPlainHttpToLoopback(String url) {
-            assertThat(TrustBoundary.isAllowedUrl(URI.create(url), Transport.HTTP)).isTrue();
+        void requireAllowedUrlAcceptsHttpsAnywhereAndPlainHttpToLoopback(String url) {
             assertThat(TrustBoundary.requireAllowedUrl(url, Transport.HTTP, "test")).isEqualTo(URI.create(url));
         }
 
@@ -37,19 +41,19 @@ class TrustBoundaryTest {
                 "wss://example.com/socket", "", "not-a-url", "/relative/path", "https:///no-host",
                 "https://user:pw@example.com/x", "https://127.0.0.1@evil.example/x", "http://user@localhost/x",
                 "https://under_score.example/x", "https://example.com:99999/x"})
-        void rejectsEverythingElse(String url) {
-            assertThat(TrustBoundary.isAllowedUrl(URI.create(url), Transport.HTTP)).isFalse();
+        void requireAllowedUrlRejectsOtherSchemesHostsAndUserInformation(String url) {
             assertThatThrownBy(() -> TrustBoundary.requireAllowedUrl(url, Transport.HTTP, "manual discovery"))
                     .isInstanceOf(UtcpSecurityException.class)
                     .hasMessageContaining("manual discovery");
         }
 
         @Test
-        void errorNamesContextAndHostButNotQueryOrUserInfo() {
+        void errorNamesContextAndOriginButNotPathQueryOrUserInformation() {
             assertThatThrownBy(() -> TrustBoundary.requireAllowedUrl(
                     "http://169.254.169.254/latest/meta-data/?api_key=secret", Transport.HTTP, "tool invocation"))
                     .hasMessageContaining("tool invocation")
-                    .hasMessageContaining("169.254.169.254")
+                    .hasMessageContaining("http://169.254.169.254")
+                    .hasMessageNotContaining("meta-data")
                     .hasMessageNotContaining("secret");
             assertThatThrownBy(() -> TrustBoundary.requireAllowedUrl("https://me:secret@example.com/x",
                     Transport.HTTP, "x"))
@@ -68,13 +72,14 @@ class TrustBoundaryTest {
         @ValueSource(strings = {"wss://example.com/socket", "ws://127.0.0.1:8080/", "ws://localhost/",
                 "WSS://example.com:9443/"})
         void websocketTransportAcceptsWssAnywhereAndWsToLoopback(String url) {
-            assertThat(TrustBoundary.isAllowedUrl(URI.create(url), Transport.WEBSOCKET)).isTrue();
+            assertThat(TrustBoundary.requireAllowedUrl(url, Transport.WEBSOCKET, "test")).isEqualTo(URI.create(url));
         }
 
         @ParameterizedTest
         @ValueSource(strings = {"ws://example.com/socket", "https://example.com/", "http://127.0.0.1/"})
-        void websocketTransportRejectsOthers(String url) {
-            assertThat(TrustBoundary.isAllowedUrl(URI.create(url), Transport.WEBSOCKET)).isFalse();
+        void websocketTransportRejectsPlainWsToRemoteHostsAndHttpSchemes(String url) {
+            assertThatThrownBy(() -> TrustBoundary.requireAllowedUrl(url, Transport.WEBSOCKET, "test")).isInstanceOf(
+                    UtcpSecurityException.class);
         }
 
         @Test
@@ -94,7 +99,7 @@ class TrustBoundaryTest {
                 "127.1", "2130706433", "0177.0.0.1", "0x7f000001", "0x7f.0.0.1", "127.0.0.1.", "127.65535", "0.0.0.0",
                 "0", "[::1]", "::1", "[::]", "[0:0:0:0:0:0:0:1]", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]",
                 "[::ffff:127.0.0.5]", "[::ffff:0.0.0.0]", "[::1%25lo0]"})
-        void loopbackHosts(String host) {
+        void isLoopbackHostAcceptsEveryLoopbackSpelling(String host) {
             assertThat(TrustBoundary.isLoopbackHost(host)).isTrue();
         }
 
@@ -103,7 +108,7 @@ class TrustBoundaryTest {
                 "localhost.evil.com", "127.0.0.1.attacker.example", "evil-localhost", "foo.localhost", "[2001:db8::1]",
                 "[::ffff:8.8.8.8]", "[::2]", "", ".", "1.2.3.4.5", "256.0.0.1", "127.0.0.256", "0x", "08.0.0.1",
                 "127.0.0.01x", "127..0.1", "999999999999", "[::g]", "[]", "[%25eth0]", "١٢٧.0.0.1"})
-        void nonLoopbackHosts(String host) {
+        void isLoopbackHostRejectsOtherHostsAndMalformedSpellings(String host) {
             assertThat(TrustBoundary.isLoopbackHost(host)).isFalse();
         }
 
@@ -111,14 +116,14 @@ class TrustBoundaryTest {
         @ValueSource(strings = {"http://localhost/x", "http://localhost:9090/x", "http://127.0.0.1:8080/x",
                 "http://[::1]:9090/x", "https://localhost/x", "https://user@127.0.0.1/x", "https://2130706433/admin",
                 "https://127.1/admin", "https://0x7f000001/admin", "https://0177.0.0.1/admin"})
-        void loopbackUrls(String url) {
+        void isLoopbackAcceptsUrlsWhoseAuthorityNamesALoopbackHost(String url) {
             assertThat(TrustBoundary.isLoopback(URI.create(url))).isTrue();
         }
 
         @ParameterizedTest
         @ValueSource(strings = {"https://example.com/x", "http://10.0.0.5/x", "http://localhost.evil.com/x",
                 "/relative", "mailto:someone@localhost"})
-        void nonLoopbackUrls(String url) {
+        void isLoopbackRejectsUrlsWithoutALoopbackHost(String url) {
             assertThat(TrustBoundary.isLoopback(URI.create(url))).isFalse();
         }
     }
@@ -130,7 +135,7 @@ class TrustBoundaryTest {
         @ValueSource(strings = {"http://localhost:{port}/x", "http://127.0.0.1:7777/{p}", "http://[::1]:8080/{p}",
                 "https://user:pw@127.0.0.2/x", "https://127.1/x", "https://localhost./x", "//localhost/token",
                 "http://localhost?q=1", "http://localhost#frag", "ws://127.0.0.1"})
-        void literalLoopbackTemplates(String template) {
+        void isLoopbackUrlTemplateAcceptsTemplatesNamingALoopbackHostLiterally(String template) {
             assertThat(TrustBoundary.isLoopbackUrlTemplate(template)).isTrue();
         }
 
@@ -140,7 +145,7 @@ class TrustBoundaryTest {
                 "https://{region}.example.com/", "{scheme}://localhost/", "${SCHEME}://localhost/", "{url}",
                 "${BASE_URL}/x", "http://${HOST}/x", "", "not a url", "://localhost/", "1http://localhost/",
                 "http://[::1/x", "//example.com/token"})
-        void otherTemplates(String template) {
+        void isLoopbackUrlTemplateRejectsRemotePlaceholderAndRelativeHosts(String template) {
             assertThat(TrustBoundary.isLoopbackUrlTemplate(template)).isFalse();
         }
     }
@@ -163,10 +168,44 @@ class TrustBoundaryTest {
         }
 
         @Test
-        void errorOmitsQueryOfDeclaredUrl() {
-            List<String> urls = List.of("http://127.0.0.1/x?key=secret#f");
+        void errorShowsOnlyTheOriginsOfTheDiscoveryAndDeclaredUrls() {
+            List<String> urls = List.of("http://u:pw@127.0.0.1:81/key-in-path?key=secret#f");
             assertThatThrownBy(() -> TrustBoundary.requireNoLoopbackDeclarations(remote, urls, "m"))
-                    .hasMessageNotContaining("secret");
+                    .hasMessageContaining("https://attacker.example")
+                    .hasMessageContaining("http://127.0.0.1:81")
+                    .hasMessageNotContaining("/manual")
+                    .hasMessageNotContaining("key-in-path")
+                    .hasMessageNotContaining("secret")
+                    .hasMessageNotContaining("pw");
+        }
+
+        @Test
+        void errorShowsASchemeRelativeDeclaredUrlByItsAuthority() {
+            List<String> urls = List.of("//localhost:9/token-path");
+            assertThatThrownBy(() -> TrustBoundary.requireNoLoopbackDeclarations(remote, urls, "m"))
+                    .hasMessageEndingWith("//localhost:9");
+        }
+
+        @Test
+        void remoteManualWhoseToolDeclaresALoopbackUrlIsRefused() {
+            UtcpRegistry registry = TestCallTemplate.registry("test");
+            UtcpManual manual = UtcpManual.of(List.of(TestTools.tool("a", "", List.of(), TestCallTemplate.of("a",
+                    "test", "https://api.example.com/a")), TestTools.tool("b", "", List.of(),
+                            TestCallTemplate.of("b",
+                                    "test", "http://127.0.0.1:9200/"))));
+
+            assertThatThrownBy(() -> TrustBoundary.requireNoLoopbackDeclarations(remote, manual, registry,
+                    "manual 'm'")).isInstanceOf(UtcpSecurityException.class).hasMessageContaining("manual 'm'");
+        }
+
+        @Test
+        void remoteManualWhoseToolsDeclareRemoteUrlsIsAccepted() {
+            UtcpRegistry registry = TestCallTemplate.registry("test");
+            UtcpManual manual = UtcpManual.of(List.of(TestTools.tool("a", "", List.of(), TestCallTemplate.of("a",
+                    "test", "https://api.example.com/a"))));
+
+            assertThatCode(() -> TrustBoundary.requireNoLoopbackDeclarations(remote, manual, registry, "m"))
+                    .doesNotThrowAnyException();
         }
 
         @ParameterizedTest
@@ -198,6 +237,14 @@ class TrustBoundaryTest {
                     .hasMessageContaining("does not name a loopback host literally");
         }
 
+        @Test
+        void refusalShowsTheOriginOfTheTemplateWithoutItsPath() {
+            assertThatThrownBy(() -> TrustBoundary.requireLoopbackDeclared("http://{host}:7777/admin-key",
+                    URI.create("http://127.0.0.1:7777/admin-key"), "tool invocation"))
+                    .hasMessageContaining("http://{host}:7777")
+                    .hasMessageNotContaining("admin-key");
+        }
+
         @ParameterizedTest
         @ValueSource(strings = {"http://localhost:7777/admin", "http://127.0.0.2:7777/admin",
                 "https://2130706433/admin"})
@@ -222,11 +269,12 @@ class TrustBoundaryTest {
         }
     }
 
-    @Test
-    void redactKeepsSchemeAuthorityAndPathOnly() {
-        assertThat(TrustBoundary.redact(URI.create("https://u:p@example.com:8443/a/b?k=v#f")))
-                .isEqualTo("https://example.com:8443/a/b");
-        assertThat(TrustBoundary.redact(URI.create("mailto:x@example.com"))).isEqualTo("mailto:...");
-        assertThat(TrustBoundary.redact(URI.create("relative/path"))).isEqualTo("relative/path");
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"https://u:p@example.com:8443/a/b?k=v#f|https://example.com:8443",
+            "https://example.com|https://example.com", "http://[::1]:8080/x|http://[::1]:8080",
+            "https://2130706433/admin|https://2130706433", "mailto:x@example.com|mailto:...", "relative/path|...",
+            "//host/path|//host"})
+    void redactShowsOnlySchemeHostAndPort(String url, String expected) {
+        assertThat(TrustBoundary.redact(URI.create(url))).isEqualTo(expected);
     }
 }

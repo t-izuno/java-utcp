@@ -6,21 +6,21 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Checks the hand-written scanners of the security package against the regular expressions they replace, which stay
- * here as the reference for the expected behavior.
+ * Checks the hand-written scanners of the security package against {@link String#split} and {@link String#matches},
+ * which serve as independent oracles for the expected behavior.
  */
 class TextScanningTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "&", "&&", "a", "a&b", "&a", "a&", "a&&b", "a=1&b=2", "ä&ö"})
-    void splitKeepsEveryPartLikeSplitWithANegativeLimit(String text) {
-        assertThat(TrustBoundary.split(text, '&')).containsExactly(text.split("&", -1));
+    void splitKeepingEmptyPartsReturnsEveryPartBetweenSeparators(String text) {
+        assertThat(TrustBoundary.splitKeepingEmptyParts(text, '&')).containsExactly(text.split("&", -1));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "=", "a", "a=", "=a", "a=b", "a=b=c", "a==b", "ä=ö"})
-    void beforeReturnsTheTextUpToTheFirstSeparator(String text) {
-        assertThat(TrustBoundary.before(text, '=')).isEqualTo(text.split("=", 2)[0]);
+    void textBeforeReturnsTheTextUpToTheFirstSeparator(String text) {
+        assertThat(TrustBoundary.textBefore(text, '=')).isEqualTo(text.split("=", 2)[0]);
     }
 
     @ParameterizedTest

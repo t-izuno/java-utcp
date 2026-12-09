@@ -8,6 +8,7 @@ import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,24 +54,91 @@ class StreamableHttpProtocolTest {
     }
 
     @Test
-    void jsonIsDeliveredAsOneValue() throws Exception {
+    void jsonSentInSeveralChunksIsDeliveredAsOneValue() throws Exception {
         try (RawServer server = new RawServer((index, headers, connection) -> {
-            connection.head(200, index == 0 ? "application/json" : "application/json; charset=utf-8");
-            connection.chunk(index == 0 ? "{\"big\":" : "{broken");
-            if (index == 0) {
-                connection.chunk("[1,2]}");
-            }
+            connection.head(200, "application/json");
+            connection.chunk("{\"big\":");
+            connection.chunk("[1,2]}");
             connection.end();
         })) {
             assertThat(call(template(server.url("/j"), Map.of()), Map.of())).isEqualTo(Map.of("big", List.of(1, 2)));
+        }
+    }
+
+    @Test
+    void jsonBodyThatDoesNotParseIsDeliveredAsText() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/json; charset=utf-8");
+            connection.chunk("{broken");
+            connection.end();
+        })) {
             assertThat(call(template(server.url("/j"), Map.of()), Map.of())).isEqualTo("{broken");
+        }
+    }
+
+    @Test
+    void jsonBodyOfExactlySixteenMebibytesIsDelivered() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/json");
+            connection.chunk("[1]" + " ".repeat(HttpResponses.MAX_BODY_SIZE - 3));
+            connection.end();
+        })) {
+            assertThat(call(template(server.url("/j"), Map.of()), Map.of())).isEqualTo(List.of(1));
+        }
+    }
+
+    @Test
+    void jsonBodyOneByteOverSixteenMebibytesFailsTheCall() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/json");
+            connection.chunk("[1]" + " ".repeat(HttpResponses.MAX_BODY_SIZE - 2));
+            connection.end();
+        })) {
+            assertThatThrownBy(() -> call(template(server.url("/j"), Map.of()), Map.of())).isInstanceOf(
+                    UtcpException.class).hasMessageContaining("longer than 16777216 bytes");
+        }
+    }
+
+    @Test
+    void ndjsonLineOfExactlySixteenMebiCharactersIsDelivered() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/x-ndjson");
+            connection.chunk("a".repeat(HttpResponses.MAX_BODY_SIZE) + "\r\n1\n");
+            connection.end();
+        })) {
+            List<?> values = (List<?>) call(template(server.url("/n"), Map.of()), Map.of());
+
+            assertThat(values).hasSize(2).last().isEqualTo(1);
+        }
+    }
+
+    @Test
+    void ndjsonLineOneCharacterOverSixteenMebiCharactersFailsTheCall() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/x-ndjson");
+            connection.chunk("a".repeat(HttpResponses.MAX_BODY_SIZE + 1) + "\n");
+            connection.end();
+        })) {
+            assertThatThrownBy(() -> call(template(server.url("/n"), Map.of()), Map.of())).isInstanceOf(
+                    UtcpException.class).hasMessageContaining("longer than 16777216 characters");
+        }
+    }
+
+    @Test
+    void ndjsonLinesEndAtLineFeedCarriageReturnOrBoth() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/x-ndjson");
+            connection.chunk("1\r2\r\n3\n4");
+            connection.end();
+        })) {
+            assertThat(call(template(server.url("/n"), Map.of()), Map.of())).isEqualTo(List.of(1, 2, 3, 4));
         }
     }
 
     @Test
     void binaryIsDeliveredInChunksOfAtMostTheChunkSize() throws Exception {
         try (RawServer server = new RawServer((index, headers, connection) -> {
-            connection.head(200, index == 0 ? "application/octet-stream" : "text/csv");
+            connection.head(200, "application/octet-stream");
             connection.chunk("abcdefghij");
             connection.end();
         })) {
@@ -84,9 +152,34 @@ class StreamableHttpProtocolTest {
             assertThat(chunks).allSatisfy(chunk -> assertThat(chunk.length).isBetween(1, 4));
             assertThat(String.join("", chunks.stream().map(c -> new String(c, StandardCharsets.UTF_8)).toList()))
                     .isEqualTo("abcdefghij");
-            // Any other content type is binary as well, and callTool joins the chunks.
-            assertThat((byte[]) call(template, Map.of())).asString(StandardCharsets.UTF_8).isEqualTo("abcdefghij");
         }
+    }
+
+    @Test
+    void otherContentTypeIsBinaryAndCallToolJoinsTheChunks() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "text/csv");
+            connection.chunk("abcdefghij");
+            connection.end();
+        })) {
+            Object result = call(template(server.url("/f"), Map.of("chunk_size", 4)), Map.of());
+
+            assertThat((byte[]) result).asString(StandardCharsets.UTF_8).isEqualTo("abcdefghij");
+        }
+    }
+
+    @Test
+    void toolCallWaitsForTheResponseHeadersAsLongAsTheTemplateTimeout() {
+        FakeHttpClient fake = new FakeHttpClient(request -> FakeHttpClient.Reply.of(200, "application/json", "{}"));
+        UtcpRegistry fakeRegistry = TestSupport.registry(fake.factory());
+        CallTemplate template = TestSupport.template(fakeRegistry, Map.of("name", "data", "call_template_type",
+                "streamable_http", "url", "https://api.example.com/x", "timeout", 1234));
+
+        new StreamableHttpCommunicationProtocol(fakeRegistry).callTool(TestSupport.client(), "data.tool", Map.of(),
+                template);
+
+        assertThat(fake.requests()).singleElement().extracting(request -> request.timeout().orElseThrow())
+                .isEqualTo(Duration.ofMillis(1234));
     }
 
     @Test
@@ -102,13 +195,22 @@ class StreamableHttpProtocolTest {
     }
 
     @Test
-    void droppedConnectionFailsWhileIterating() throws Exception {
+    void droppedNdjsonConnectionFailsWhileIterating() throws Exception {
         try (RawServer server = new RawServer((index, headers, connection) -> {
-            connection.head(200, index == 0 ? "application/x-ndjson" : "application/octet-stream");
+            connection.head(200, "application/x-ndjson");
             connection.chunk("1\n");
         })) {
             assertThatThrownBy(() -> call(template(server.url("/f"), Map.of()), Map.of())).isInstanceOf(
                     UtcpException.class).hasMessageContaining("NDJSON");
+        }
+    }
+
+    @Test
+    void droppedBinaryConnectionFailsWhileIterating() throws Exception {
+        try (RawServer server = new RawServer((index, headers, connection) -> {
+            connection.head(200, "application/octet-stream");
+            connection.chunk("1\n");
+        })) {
             assertThatThrownBy(() -> call(template(server.url("/f"), Map.of()), Map.of())).isInstanceOf(
                     UtcpException.class).hasMessageContaining("response stream");
         }
@@ -127,17 +229,18 @@ class StreamableHttpProtocolTest {
     }
 
     @Test
-    void closingEarlyReleasesTheConnection() throws Exception {
+    void closingEarlyClosesTheConnection() throws Exception {
         try (RawServer server = new RawServer((index, headers, connection) -> {
             connection.head(200, "application/x-ndjson");
-            connection.chunk("1\n2\n");
+            connection.chunkUntilClientCloses("1\n");
         })) {
             ToolStream stream = protocol.callToolStreaming(TestSupport.client(), "data.tool", Map.of(), template(server
                     .url("/f"), Map.of()));
-            assertThat(stream.next()).isEqualTo(1);
+            stream.next();
+
             stream.close();
 
-            assertThat(stream.hasNext()).isFalse();
+            assertThat(server.clientClosedWithin(Duration.ofSeconds(5))).isTrue();
         }
     }
 

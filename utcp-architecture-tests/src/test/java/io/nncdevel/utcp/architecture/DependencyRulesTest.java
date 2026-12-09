@@ -7,10 +7,14 @@ import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.EvaluationResult;
 import io.nncdevel.utcp.architecture.fixture.cycle.a.CycleA;
 import io.nncdevel.utcp.architecture.fixture.cycle.b.CycleB;
+import io.nncdevel.utcp.architecture.fixture.jackson.AcceptsJackson;
 import io.nncdevel.utcp.architecture.fixture.jackson.ExposesJackson;
+import io.nncdevel.utcp.architecture.fixture.jackson.ExposesJacksonField;
 import io.nncdevel.utcp.architecture.fixture.jackson.HidesJackson;
 import io.nncdevel.utcp.architecture.fixture.jackson.ThrowsJackson;
 import io.nncdevel.utcp.architecture.fixture.jackson.internal.InternalJackson;
+import io.nncdevel.utcp.architecture.fixture.jackson.internal.deeper.DeeperInternalJackson;
+import io.nncdevel.utcp.architecture.fixture.jackson.internalized.InternalizedJackson;
 import io.nncdevel.utcp.http.fixture.HttpTransport;
 import io.nncdevel.utcp.http.fixture.HttpUsesEntryPoint;
 import io.nncdevel.utcp.http.fixture.HttpUsesExamples;
@@ -98,5 +102,49 @@ class DependencyRulesTest {
                 .asString()
                 .contains("ThrowsJackson.read()")
                 .contains("tools.jackson.core.JacksonException");
+    }
+
+    @Test
+    void rejects_jackson_type_in_a_package_whose_name_only_starts_with_internal() {
+        EvaluationResult result = evaluate(DependencyRules.PUBLIC_API_DOES_NOT_EXPOSE_JACKSON,
+                InternalizedJackson.class);
+
+        assertThat(result.getFailureReport().getDetails()).singleElement().asString().contains(
+                "InternalizedJackson.parser()");
+    }
+
+    @Test
+    void accepts_jackson_type_in_a_subpackage_of_an_internal_package() {
+        EvaluationResult result = evaluate(DependencyRules.PUBLIC_API_DOES_NOT_EXPOSE_JACKSON,
+                DeeperInternalJackson.class);
+
+        assertThat(result.hasViolation()).isFalse();
+    }
+
+    @Test
+    void rejects_jackson_type_of_a_public_field() {
+        EvaluationResult result = evaluate(DependencyRules.PUBLIC_API_DOES_NOT_EXPOSE_JACKSON,
+                ExposesJacksonField.class);
+
+        assertThat(result.getFailureReport().getDetails()).singleElement().asString().contains(
+                "ExposesJacksonField.parser").contains("tools.jackson.core.JsonParser");
+    }
+
+    @Test
+    void rejects_jackson_type_as_type_argument_of_a_public_parameter() {
+        EvaluationResult result = evaluate(DependencyRules.PUBLIC_API_DOES_NOT_EXPOSE_JACKSON, AcceptsJackson.class);
+
+        assertThat(result.getFailureReport().getDetails()).singleElement().asString().contains(
+                "AcceptsJackson.read(java.util.List)").contains("tools.jackson.core.JsonParser");
+    }
+
+    @Test
+    void accepts_jackson_type_in_a_public_method_of_a_class_that_is_not_public() throws ClassNotFoundException {
+        Class<?> packagePrivate = Class.forName(InternalizedJackson.class.getPackageName().replace(".internalized",
+                ".PackagePrivateJackson"));
+
+        EvaluationResult result = evaluate(DependencyRules.PUBLIC_API_DOES_NOT_EXPOSE_JACKSON, packagePrivate);
+
+        assertThat(result.hasViolation()).isFalse();
     }
 }

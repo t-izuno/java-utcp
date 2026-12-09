@@ -9,6 +9,7 @@ import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -18,6 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class HttpToolCallTest {
 
@@ -25,11 +28,11 @@ class HttpToolCallTest {
 
     private final HttpCommunicationProtocol protocol = new HttpCommunicationProtocol(registry);
 
-    private LocalServer server;
+    private LoopbackServer server;
 
     @BeforeEach
     void startServer() throws Exception {
-        server = new LocalServer();
+        server = new LoopbackServer();
     }
 
     @AfterEach
@@ -50,7 +53,7 @@ class HttpToolCallTest {
 
     @Test
     void pathParametersArePercentEncodedAndTheRestBecomesTheQuery() {
-        server.on("/users", LocalServer.json("{\"ok\":true}"));
+        server.on("/users", LoopbackServer.json("{\"ok\":true}"));
         CallTemplate template = template(Map.of("url", server.url("/users/{id}/posts/{post}")));
 
         Object result = call(template, Map.of("id", "a/b c?", "post", 7, "limit", 10));
@@ -72,25 +75,25 @@ class HttpToolCallTest {
 
     @Test
     void bodyFieldIsSentAsJsonAndHeaderFieldsAsHeaders() {
-        server.on("/users", LocalServer.json("{}"));
+        server.on("/users", LoopbackServer.json("{}"));
         CallTemplate template = template(Map.of("url", server.url("/users"), "http_method", "POST", "body_field",
                 "user", "header_fields", List.of("X-Request-Id"), "headers", Map.of("X-Static", "s")));
 
         call(template, Map.of("user", Map.of("name", "Ann"), "X-Request-Id", 42, "dry_run", true));
 
-        LocalServer.Request request = server.lastRequest();
+        LoopbackServer.Request request = server.lastRequest();
         assertThat(request.method()).isEqualTo("POST");
         assertThat(request.body()).isEqualTo("{\"name\":\"Ann\"}");
-        assertThat(request.header("Content-Type")).isEqualTo("application/json");
-        assertThat(request.header("X-Request-Id")).isEqualTo("42");
-        assertThat(request.header("X-Static")).isEqualTo("s");
+        assertThat(request.header("Content-Type")).contains("application/json");
+        assertThat(request.header("X-Request-Id")).contains("42");
+        assertThat(request.header("X-Static")).contains("s");
         // Remaining arguments are query parameters for every method (docs/protocols/http.md, Parameter Handling).
         assertThat(request.rawQuery()).isEqualTo("dry_run=true");
     }
 
     @Test
     void withoutBodyFieldAPostSendsNoBody() {
-        server.on("/x", LocalServer.json("{}"));
+        server.on("/x", LoopbackServer.json("{}"));
         CallTemplate template = template(Map.of("url", server.url("/x"), "http_method", "POST"));
 
         call(template, Map.of("a", "1"));
@@ -99,29 +102,77 @@ class HttpToolCallTest {
         assertThat(server.lastRequest().rawQuery()).isEqualTo("a=1");
     }
 
+    @ParameterizedTest
+    @CsvSource({".,%2E", "..,%2E%2E", "...,...", ".a,.a", "a.,a."})
+    void pathArgumentThatIsADotSegmentIsSentAsALiteralSegment(String argument, String segment) {
+        server.on("/files", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/files/{name}/meta")));
+
+        call(template, Map.of("name", argument));
+
+        assertThat(server.lastRequest().path()).isEqualTo("/files/" + segment + "/meta");
+    }
+
     @Test
-    void textBodyFormBodyAndListQueryParameters() {
-        server.on("/x", LocalServer.json("{}"));
-        CallTemplate text = template(Map.of("url", server.url("/x"), "http_method", "PUT", "body_field", "b",
+    void stringBodyIsSentAsItIsForATextContentType() {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/x"), "http_method", "PUT", "body_field", "b",
                 "content_type", "text/plain"));
-        call(text, Map.of("b", "hello", "tag", List.of("a", "b c")));
+
+        call(template, Map.of("b", "hello"));
+
         assertThat(server.lastRequest().body()).isEqualTo("hello");
+    }
+
+    @Test
+    void listArgumentBecomesOneQueryParameterPerElement() {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/x")));
+
+        call(template, Map.of("tag", List.of("a", "b c")));
+
         assertThat(server.lastRequest().rawQuery()).isEqualTo("tag=a&tag=b%20c");
+    }
 
-        CallTemplate form = template(Map.of("url", server.url("/x"), "http_method", "PATCH", "body_field", "b",
+    @Test
+    void objectBodyIsFormEncodedForTheFormContentType() {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/x"), "http_method", "PATCH", "body_field", "b",
                 "content_type", "application/x-www-form-urlencoded"));
-        call(form, Map.of("b", Map.of("k", "v w")));
-        assertThat(server.lastRequest().body()).isEqualTo("k=v+w");
 
-        CallTemplate structured = template(Map.of("url", server.url("/x"), "http_method", "DELETE", "body_field",
-                "b", "content_type", "application/xml"));
-        call(structured, Map.of("b", List.of(1, 2)));
-        assertThat(server.lastRequest().body()).isEqualTo("[1,2]");
+        call(template, Map.of("b", Map.of("k", "v w")));
+
+        assertThat(server.lastRequest().body()).isEqualTo("k=v+w");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"application/xml|[1, 2]", "text/plain|{\"k\": 1}",
+            "application/x-www-form-urlencoded|[1, 2]"})
+    void structuredBodyWithAContentTypeThatIsNeitherJsonNorFormIsNotSent(String contentType, String bodyJson) {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/x"), "http_method", "POST", "body_field", "b",
+                "content_type", contentType));
+        Object body = registry.jsonCodec().parseJson(bodyJson);
+
+        assertThatThrownBy(() -> call(template, Map.of("b", body))).isInstanceOf(UtcpException.class)
+                .hasMessageContaining(contentType);
+        assertThat(server.requests()).isEmpty();
+    }
+
+    @Test
+    void numberBodyIsSentAsJsonTextForAnyContentType() {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/x"), "http_method", "POST", "body_field", "b",
+                "content_type", "text/plain"));
+
+        call(template, Map.of("b", 42));
+
+        assertThat(server.lastRequest().body()).isEqualTo("42");
     }
 
     @Test
     void nullArgumentsAreLeftOut() {
-        server.on("/x", LocalServer.json("{}"));
+        server.on("/x", LoopbackServer.json("{}"));
         Map<String, Object> args = new HashMap<>();
         args.put("a", null);
         args.put("h", null);
@@ -129,69 +180,95 @@ class HttpToolCallTest {
 
         call(template, args);
 
-        assertThat(server.lastRequest().rawQuery()).isNull();
-        assertThat(server.lastRequest().header("h")).isNull();
+        assertThat(server.lastRequest().rawQuery()).isEmpty();
+        assertThat(server.lastRequest().header("h")).isEmpty();
     }
 
     @Test
-    void apiKeyInHeaderQueryAndCookie() {
-        server.on("/x", LocalServer.json("{}"));
+    void apiKeyInTheHeaderLocationIsSentAsThatHeader() {
+        server.on("/x", LoopbackServer.json("{}"));
+
         call(template(Map.of("url", server.url("/x"), "auth", Map.of("auth_type", "api_key", "api_key", "Bearer k",
                 "var_name", "Authorization", "location", "header"))), Map.of());
-        assertThat(server.lastRequest().header("Authorization")).isEqualTo("Bearer k");
+
+        assertThat(server.lastRequest().header("Authorization")).contains("Bearer k");
+    }
+
+    @Test
+    void apiKeyInTheQueryLocationIsAppendedToTheQueryOfTheUrl() {
+        server.on("/x", LoopbackServer.json("{}"));
 
         call(template(Map.of("url", server.url("/x?fixed=1"), "auth", Map.of("auth_type", "api_key", "api_key",
                 "k&1", "var_name", "appid", "location", "query"))), Map.of());
+
         assertThat(server.lastRequest().rawQuery()).isEqualTo("fixed=1&appid=k%261");
+    }
+
+    @Test
+    void apiKeyInTheCookieLocationIsSentAsACookie() {
+        server.on("/x", LoopbackServer.json("{}"));
 
         call(template(Map.of("url", server.url("/x"), "auth", Map.of("auth_type", "api_key", "api_key", "c1",
                 "var_name", "session", "location", "cookie"))), Map.of());
-        assertThat(server.lastRequest().header("Cookie")).isEqualTo("session=c1");
+
+        assertThat(server.lastRequest().header("Cookie")).contains("session=c1");
     }
 
     @Test
     void basicAuthorization() {
-        server.on("/x", LocalServer.json("{}"));
+        server.on("/x", LoopbackServer.json("{}"));
         call(template(Map.of("url", server.url("/x"), "auth", Map.of("auth_type", "basic", "username", "user",
                 "password", "p:w"))), Map.of());
 
         String expected = Base64.getEncoder().encodeToString("user:p:w".getBytes(StandardCharsets.UTF_8));
-        assertThat(server.lastRequest().header("Authorization")).isEqualTo("Basic " + expected);
+        assertThat(server.lastRequest().header("Authorization")).contains("Basic " + expected);
     }
 
     @Test
     void oauth2TokenIsFetchedOnceAndRefetchedAfterARejection() {
         AtomicInteger tokens = new AtomicInteger();
-        AtomicInteger calls = new AtomicInteger();
-        server.on("/token", (exchange, request) -> LocalServer.respond(exchange, 200, "application/json",
+        server.on("/token", (exchange, request) -> LoopbackServer.respond(exchange, 200, "application/json",
                 "{\"access_token\":\"t" + tokens.incrementAndGet() + "\"}"));
-        server.on("/x", (exchange, request) -> LocalServer.respond(exchange, calls.incrementAndGet() == 2 ? 401 : 200,
-                "application/json", "{}"));
+        server.on("/x", LoopbackServer.statusesInTurn("{}", 200, 401, 200));
         CallTemplate template = template(Map.of("url", server.url("/x"), "auth", Map.of("auth_type", "oauth2",
                 "token_url", server.url("/token"), "client_id", "id", "client_secret", "secret", "scope", "read")));
 
         call(template, Map.of());
-        assertThat(server.lastRequest().header("Authorization")).isEqualTo("Bearer t1");
+        assertThat(server.lastRequest().header("Authorization")).contains("Bearer t1");
         assertThatThrownBy(() -> call(template, Map.of())).isInstanceOf(UtcpException.class).hasMessageContaining(
                 "401");
         call(template, Map.of());
 
-        assertThat(server.lastRequest().header("Authorization")).isEqualTo("Bearer t2");
+        assertThat(server.lastRequest().header("Authorization")).contains("Bearer t2");
         assertThat(tokens).hasValue(2);
     }
 
     @Test
-    void headerValuesWithLineBreaksAreRefused() {
-        server.on("/x", LocalServer.json("{}"));
+    void headerArgumentWithALineBreakIsRefusedBeforeSending() {
+        server.on("/x", LoopbackServer.json("{}"));
         CallTemplate template = template(Map.of("url", server.url("/x"), "header_fields", List.of("X-Note")));
 
         assertThatThrownBy(() -> call(template, Map.of("X-Note", "a\r\nInjected: 1"))).isInstanceOf(
                 UtcpSecurityException.class);
-        CallTemplate badName = template(Map.of("url", server.url("/x"), "header_fields", List.of("Bad\nName")));
-        assertThatThrownBy(() -> call(badName, Map.of("Bad\nName", "v"))).isInstanceOf(UtcpSecurityException.class);
-        CallTemplate badKey = template(Map.of("url", server.url("/x"), "auth", Map.of("auth_type", "api_key",
+        assertThat(server.requests()).isEmpty();
+    }
+
+    @Test
+    void headerNameWithALineBreakIsRefusedBeforeSending() {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/x"), "header_fields", List.of("Bad\nName")));
+
+        assertThatThrownBy(() -> call(template, Map.of("Bad\nName", "v"))).isInstanceOf(UtcpSecurityException.class);
+        assertThat(server.requests()).isEmpty();
+    }
+
+    @Test
+    void apiKeyWithALineBreakIsRefusedBeforeSending() {
+        server.on("/x", LoopbackServer.json("{}"));
+        CallTemplate template = template(Map.of("url", server.url("/x"), "auth", Map.of("auth_type", "api_key",
                 "api_key", "k\n", "var_name", "X-Key", "location", "header")));
-        assertThatThrownBy(() -> call(badKey, Map.of())).isInstanceOf(UtcpSecurityException.class);
+
+        assertThatThrownBy(() -> call(template, Map.of())).isInstanceOf(UtcpSecurityException.class);
         assertThat(server.requests()).isEmpty();
     }
 
@@ -220,7 +297,7 @@ class HttpToolCallTest {
 
     @Test
     void errorStatusFailsWithTheStatusAndTheStartOfTheBody() {
-        server.on("/x", (exchange, request) -> LocalServer.respond(exchange, 500, "text/plain", "boom\nmore"));
+        server.on("/x", (exchange, request) -> LoopbackServer.respond(exchange, 500, "text/plain", "boom\nmore"));
         CallTemplate template = template(Map.of("url", server.url("/x")));
 
         assertThatThrownBy(() -> call(template, Map.of())).isInstanceOf(UtcpException.class).hasMessageContaining(
@@ -229,9 +306,9 @@ class HttpToolCallTest {
 
     @Test
     void responseBodyIsParsedByContentType() {
-        server.on("/text", (exchange, request) -> LocalServer.respond(exchange, 200, "text/plain", "plain"));
-        server.on("/broken", (exchange, request) -> LocalServer.respond(exchange, 200, "application/json", "{nope"));
-        server.on("/problem", (exchange, request) -> LocalServer.respond(exchange, 200,
+        server.on("/text", (exchange, request) -> LoopbackServer.respond(exchange, 200, "text/plain", "plain"));
+        server.on("/broken", (exchange, request) -> LoopbackServer.respond(exchange, 200, "application/json", "{nope"));
+        server.on("/problem", (exchange, request) -> LoopbackServer.respond(exchange, 200,
                 "application/problem+json; charset=utf-8", "[1]"));
 
         assertThat(call(template(Map.of("url", server.url("/text"))), Map.of())).isEqualTo("plain");
@@ -240,19 +317,49 @@ class HttpToolCallTest {
     }
 
     @Test
+    void responseBodyOfExactlySixteenMebibytesIsReturned() {
+        server.on("/x", LoopbackServer.sized("text/plain", "", 'a', HttpResponses.MAX_BODY_SIZE));
+
+        Object result = call(template(Map.of("url", server.url("/x"))), Map.of());
+
+        assertThat(result).asString().hasSize(16 * 1024 * 1024);
+    }
+
+    @Test
+    void responseBodyOneByteOverSixteenMebibytesFailsTheCall() {
+        server.on("/x", LoopbackServer.sized("text/plain", "", 'a', HttpResponses.MAX_BODY_SIZE + 1));
+
+        assertThatThrownBy(() -> call(template(Map.of("url", server.url("/x"))), Map.of())).isInstanceOf(
+                UtcpException.class).hasMessageContaining("longer than 16777216 bytes");
+    }
+
+    @Test
+    void toolCallWaitsThirtySecondsForTheResponseHeaders() {
+        FakeHttpClient fake = new FakeHttpClient(request -> FakeHttpClient.Reply.of(200, "application/json", "{}"));
+        UtcpRegistry fakeRegistry = TestSupport.registry(fake.factory());
+        CallTemplate template = TestSupport.template(fakeRegistry, Map.of("name", "api", "call_template_type", "http",
+                "url", "https://api.example.com/x"));
+
+        new HttpCommunicationProtocol(fakeRegistry).callTool(TestSupport.client(), "api.tool", Map.of(), template);
+
+        assertThat(fake.requests()).singleElement().extracting(request -> request.timeout().orElseThrow())
+                .isEqualTo(Duration.ofSeconds(30));
+    }
+
+    @Test
     void redirectsAreFollowedWithinLoopback() {
         server.on("/old", (exchange, request) -> {
             exchange.getResponseHeaders().set("Location", "/new");
-            LocalServer.respond(exchange, 302, null, "");
+            LoopbackServer.respond(exchange, 302, null, "");
         });
-        server.on("/new", LocalServer.json("{\"moved\":1}"));
+        server.on("/new", LoopbackServer.json("{\"moved\":1}"));
 
         assertThat(call(template(Map.of("url", server.url("/old"))), Map.of())).isEqualTo(Map.of("moved", 1));
     }
 
     @Test
     void streamingReturnsTheSingleResult() {
-        server.on("/x", LocalServer.json("null"));
+        server.on("/x", LoopbackServer.json("null"));
 
         try (ToolStream stream = protocol.callToolStreaming(TestSupport.client(), "api.tool", Map.of(), template(Map
                 .of("url", server.url("/x"))))) {
@@ -265,7 +372,7 @@ class HttpToolCallTest {
     @Test
     void connectionFailureIsReportedAsUtcpException() throws Exception {
         String url;
-        try (LocalServer closed = new LocalServer()) {
+        try (LoopbackServer closed = new LoopbackServer()) {
             url = closed.url("/x");
         }
         CallTemplate template = template(Map.of("url", url));

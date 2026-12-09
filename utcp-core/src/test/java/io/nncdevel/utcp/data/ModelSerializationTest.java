@@ -8,8 +8,10 @@ import io.nncdevel.utcp.data.variable.DotEnvVariableLoader;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.testsupport.TestCallTemplate;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -103,6 +105,33 @@ class ModelSerializationTest {
         void invalidToolReportsItsIndex() {
             assertThatThrownBy(() -> registry.manualFromMap(Map.of("tools", List.of(toolMap("a"), Map.of(
                     "description", "x"))))).hasMessage("tools[1].name is required");
+        }
+
+        @Test
+        void discoveredManualGivesToolsWithoutACallTemplateTheDefaultOne() {
+            CallTemplate discovery = TestCallTemplate.of("ws", "test", "wss://example.com/m");
+            Map<String, @Nullable Object> withNull = new HashMap<>(Map.of("name", "b"));
+            withNull.put("tool_call_template", null);
+
+            UtcpManual manual = registry.manualFromMap(Map.of("tools", List.of(Map.of("name", "a"), withNull)),
+                    discovery);
+
+            assertThat(manual.tools()).extracting(Tool::toolCallTemplate).containsExactly(discovery, discovery);
+        }
+
+        @Test
+        void discoveredManualKeepsTheCallTemplateAToolDeclares() {
+            UtcpManual manual = registry.manualFromMap(Map.of("tools", List.of(toolMap("a"))), TestCallTemplate.of(
+                    "ws", "test", null));
+
+            assertThat(manual.tools()).singleElement().extracting(Tool::toolCallTemplate).isEqualTo(TestCallTemplate
+                    .of("t", "http", "https://api/weather"));
+        }
+
+        @Test
+        void discoveredManualWithoutToolsIsRejected() {
+            assertThatThrownBy(() -> registry.manualFromMap(Map.of("tools", "none"), TestCallTemplate.of("ws", "test",
+                    null))).hasMessage("tools must be an array");
         }
 
         @Test

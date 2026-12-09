@@ -19,8 +19,8 @@ import org.jspecify.annotations.Nullable;
  * The file is read on every lookup so that edits take effect without recreating the client. Supported syntax:
  * {@code KEY=value} lines, an optional {@code export} prefix, {@code #} comment lines, inline comments after unquoted
  * values, single-quoted literal values, and double-quoted values with {@code \n}, {@code \r}, {@code \t}, {@code \"}
- * and {@code \\} escapes, which may span several lines. A quoted value that is never closed is an error rather than
- * the rest of the file, so that a missing quote does not silently swallow the following variables. Variable references
+ * and {@code \\} escapes, which may span several lines. A quoted value that is never closed is an error rather than the
+ * rest of the file, so that a missing quote does not silently swallow the following variables. Variable references
  * inside values are not expanded.
  *
  * @param envFilePath the path of the file; a relative path is resolved against the client's root directory

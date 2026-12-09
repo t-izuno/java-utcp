@@ -5,6 +5,7 @@ import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.exception.UtcpException;
+import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
 import java.io.IOException;
@@ -46,7 +47,9 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
 
     private static final String CONTEXT = "SSE tool invocation";
 
-    private final HttpProtocolSupport support;
+    private final JsonCodec codec;
+
+    private final RequestSender sender;
 
     private final ManualDiscovery discovery;
 
@@ -58,8 +61,9 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
      */
     public SseCommunicationProtocol(UtcpRegistry registry) {
         Objects.requireNonNull(registry, "registry");
-        this.support = new HttpProtocolSupport(registry);
-        this.discovery = new ManualDiscovery(support, registry);
+        this.codec = registry.jsonCodec();
+        this.sender = new RequestSender(registry);
+        this.discovery = new ManualDiscovery(sender, registry);
     }
 
     /**
@@ -96,13 +100,14 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
      * @param toolCallTemplate the tool call template; must be an {@link SseCallTemplate}
      * @return the list of event data values, in arrival order
      * @throws IllegalArgumentException if the call template is not an {@link SseCallTemplate}
-     * @throws UtcpException if the stream cannot be opened or fails, as for {@link #callToolStreaming}
+     * @throws UtcpException if the stream cannot be opened or fails, as for {@link #callToolStreaming}, or the data of
+     *     the collected events is longer than 16 Mi characters in total
      */
     @Override
     public List<@Nullable Object> callTool(UtcpClient caller, String toolName, Map<String, ?> toolArgs,
             CallTemplate toolCallTemplate) {
         List<@Nullable Object> events = new ArrayList<>();
-        try (ToolStream stream = callToolStreaming(caller, toolName, toolArgs, toolCallTemplate)) {
+        try (ToolStream stream = open(cast(toolCallTemplate), toolArgs, toolName, HttpResponses.MAX_BODY_SIZE)) {
             stream.forEachRemaining(events::add);
         }
         return events;
@@ -124,14 +129,17 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
     @Override
     public ToolStream callToolStreaming(UtcpClient caller, String toolName, Map<String, ?> toolArgs,
             CallTemplate toolCallTemplate) {
-        SseCallTemplate template = cast(toolCallTemplate);
+        return open(cast(toolCallTemplate), toolArgs, toolName, SseEventStream.NO_TOTAL_LIMIT);
+    }
+
+    private ToolStream open(SseCallTemplate template, Map<String, ?> toolArgs, String toolName, long maxTotalChars) {
         String bodyField = template.bodyField();
         boolean hasBody = bodyField != null && toolArgs.get(bodyField) != null;
         String method = method(hasBody);
         try {
             return new SseEventStream(lastEventId -> connect(template, method, toolArgs, lastEventId, toolName),
-                    support.codec(), template.eventType(), template.reconnect() && !hasBody, template.retryTimeout(),
-                    Thread::sleep);
+                    codec, template.eventType(), template.reconnect() && !hasBody, template.retryTimeout(),
+                    Thread::sleep, maxTotalChars);
         } catch (IOException e) {
             throw new UtcpException("Call of tool '" + toolName + "' failed: " + e.getMessage(), e);
         } catch (InterruptedException e) {
@@ -157,27 +165,25 @@ public final class SseCommunicationProtocol implements CommunicationProtocol {
             extra.put("Last-Event-ID", lastEventId);
         }
         RequestSpec spec = template.requestSpec(method, extra);
-        HttpResponse<InputStream> response = support.send(spec, toolArgs, HANDSHAKE_TIMEOUT, CONTEXT);
+        HttpResponse<InputStream> response = sender.send(spec, toolArgs, HANDSHAKE_TIMEOUT, CONTEXT);
         if (!HttpResponses.isSuccess(response.statusCode())) {
-            throw new SseEventStream.HandshakeStatusException(support.statusError(spec, "Call of tool '" + toolName
+            throw new SseEventStream.HandshakeStatusException(sender.statusError(spec, "Call of tool '" + toolName
                     + "'", response));
         }
         String mediaType = HttpResponses.mediaType(response);
         if (!mediaType.equals(EVENT_STREAM)) {
-            UtcpException error = new UtcpException("Call of tool '" + toolName
-                    + "' expected a text/event-stream response but got '" + mediaType + "'");
-            try {
-                response.body().close();
-            } catch (IOException e) {
-                // The refusal is what the caller needs to know; the failed close is kept as context.
-                error.addSuppressed(e);
+            // Closing through try-with-resources keeps a failed close as a suppressed exception of the refusal.
+            InputStream body = response.body();
+            try (body) {
+                throw new UtcpException("Call of tool '" + toolName + "' expected a text/event-stream response but got '"
+                        + mediaType + "'");
             }
-            throw error;
         }
+        // Event streams are always UTF-8 (HTML Living Standard, section 9.2.6); a charset parameter is ignored.
         return response.body();
     }
 
     private static SseCallTemplate cast(CallTemplate template) {
-        return HttpProtocolSupport.cast(template, SseCallTemplate.class, SseCallTemplate.TYPE);
+        return CallTemplateTypes.require(template, SseCallTemplate.class, SseCallTemplate.TYPE);
     }
 }

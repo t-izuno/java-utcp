@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.nncdevel.utcp.Utcp;
 import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.exception.UtcpException;
+import io.nncdevel.utcp.http.LoopbackServer;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -47,18 +48,31 @@ class AuthIT {
     }
 
     @Test
-    void sendsApiKeyInHeaderQueryAndCookie() {
+    void sendsApiKeyInAHeader() {
         try (UtcpClient client = createClient()) {
             client.callTool("secure.header_key", Map.of());
-            assertThat(server.lastRequest("/resource").header("X-Api-Key")).contains("key-123");
-
-            client.callTool("secure.query_key", Map.of("q", "x"));
-            assertThat(server.lastRequest("/resource").query()).containsExactly(Map.entry("q", "x"), Map.entry(
-                    "api_key", "key-123"));
-
-            client.callTool("secure.cookie_key", Map.of());
-            assertThat(server.lastRequest("/resource").header("Cookie")).contains("session=key-123");
         }
+
+        assertThat(server.lastRequest("/resource").header("X-Api-Key")).contains("key-123");
+    }
+
+    @Test
+    void sendsApiKeyAfterTheQueryArguments() {
+        try (UtcpClient client = createClient()) {
+            client.callTool("secure.query_key", Map.of("q", "x"));
+        }
+
+        assertThat(server.lastRequest("/resource").query()).containsExactly(Map.entry("q", "x"), Map.entry(
+                "api_key", "key-123"));
+    }
+
+    @Test
+    void sendsApiKeyInACookie() {
+        try (UtcpClient client = createClient()) {
+            client.callTool("secure.cookie_key", Map.of());
+        }
+
+        assertThat(server.lastRequest("/resource").header("Cookie")).contains("session=key-123");
     }
 
     @Test
@@ -90,14 +104,7 @@ class AuthIT {
 
     @Test
     void fetchesNewOauth2TokenAfterRejection() {
-        AtomicInteger calls = new AtomicInteger();
-        server.on("/rejecting", (exchange, request) -> {
-            if (calls.incrementAndGet() == 1) {
-                LoopbackServer.respond(exchange, 401, "text/plain", "expired");
-                return;
-            }
-            LoopbackServer.respond(exchange, 200, "application/json", "{\"ok\":true}");
-        });
+        server.on("/rejecting", LoopbackServer.statusesInTurn("{\"ok\":true}", 401, 200));
 
         try (UtcpClient client = createClient()) {
             assertThatThrownBy(() -> client.callTool("secure.oauth_rejected", Map.of())).isInstanceOf(
@@ -111,13 +118,8 @@ class AuthIT {
 
     @Test
     void authenticatesManualDiscovery() {
-        server.on("/protected-utcp", (exchange, request) -> {
-            if (!request.header("Authorization").orElse("").equals("Basic " + base64("reader:manual-secret"))) {
-                LoopbackServer.respond(exchange, 401, "text/plain", "denied");
-                return;
-            }
-            LoopbackServer.respond(exchange, 200, "application/json", manual());
-        });
+        server.on("/protected-utcp", LoopbackServer.requiringAuthorization("Basic " + base64("reader:manual-secret"),
+                LoopbackServer.json(manual())));
         Map<String, Object> template = Map.of("name", "guarded", "call_template_type", "http", "url", server.url(
                 "/protected-utcp"), "auth",
                 Map.of("auth_type", "basic", "username", "reader", "password",

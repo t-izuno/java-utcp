@@ -191,12 +191,17 @@ class BashDialectTest {
             "for ((i = 0; i < UTCP_ARG_x_UTCP_END; i++)); do :; done", "[[ \"UTCP_ARG_x_UTCP_END\" -eq 1 ]]",
             "[[ -n 'UTCP_ARG_x_UTCP_END' ]]", "let n=UTCP_ARG_x_UTCP_END", "let \"n = UTCP_ARG_x_UTCP_END\"",
             "let\tm=1 n=UTCP_ARG_x_UTCP_END", "x=1; let n=UTCP_ARG_x_UTCP_END",
-            "echo `let n=UTCP_ARG_x_UTCP_END`"})
+            "echo `let n=UTCP_ARG_x_UTCP_END`", "echo $[UTCP_ARG_x_UTCP_END + 1]",
+            "echo \"$[ \"UTCP_ARG_x_UTCP_END\" ]\"", "echo $[ $(echo UTCP_ARG_x_UTCP_END) ]",
+            "echo ${a[UTCP_ARG_x_UTCP_END]}", "echo \"${a[\"UTCP_ARG_x_UTCP_END\"]}\"",
+            "echo ${#a[UTCP_ARG_x_UTCP_END]}",
+            "echo ${a[ b[1] + UTCP_ARG_x_UTCP_END ]}", "echo ${a[$(echo UTCP_ARG_x_UTCP_END)]}",
+            "a[UTCP_ARG_x_UTCP_END]=1", "a[\"UTCP_ARG_x_UTCP_END\"]+=1", "x=1; a[UTCP_ARG_x_UTCP_END]=2"})
     void placeholderInArithmeticContextIsRejected(String command) {
         assertThatThrownBy(() -> substitute(command))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageStartingWith("Placeholder UTCP_ARG_x_UTCP_END appears inside $((...)), ((...)), [[...]]"
-                        + " or the arguments of let");
+                .hasMessageStartingWith("Placeholder UTCP_ARG_x_UTCP_END appears inside $((...)), $[...], ((...)),"
+                        + " [[...]], an array subscript or the arguments of let");
     }
 
     @Test
@@ -240,7 +245,41 @@ class BashDialectTest {
 
     @Test
     void doubleBracketInsideAWordIsNotAConditionalCommand() {
-        assertThat(substitute("echo a[[ UTCP_ARG_x_UTCP_END")).isEqualTo("echo a[[ \"$" + VAR + "\"");
+        assertThat(substitute("echo 1[[ UTCP_ARG_x_UTCP_END")).isEqualTo("echo 1[[ \"$" + VAR + "\"");
+    }
+
+    @Test
+    void placeholderAfterLegacyArithmeticExpansionIsAccepted() {
+        assertThat(substitute("echo $[ (1 + 2) * 3 ] UTCP_ARG_x_UTCP_END"))
+                .isEqualTo("echo $[ (1 + 2) * 3 ] \"$" + VAR + "\"");
+    }
+
+    @Test
+    void placeholderAfterASubscriptInDoubleQuotesIsAccepted() {
+        assertThat(substitute("echo \"${a[ b[1] ]} UTCP_ARG_x_UTCP_END\""))
+                .isEqualTo("echo \"${a[ b[1] ]} ${" + VAR + "}\"");
+    }
+
+    @Test
+    void placeholderAfterAnAssignmentWithASubscriptIsAccepted() {
+        assertThat(substitute("a[1]=x; echo UTCP_ARG_x_UTCP_END")).isEqualTo("a[1]=x; echo \"$" + VAR + "\"");
+    }
+
+    @Test
+    void placeholderInAParameterExpansionWithoutSubscriptIsAccepted() {
+        assertThat(substitute("echo \"${HOME}/UTCP_ARG_x_UTCP_END\"")).isEqualTo("echo \"${HOME}/${" + VAR + "}\"");
+    }
+
+    // A word that starts with a name followed by [ counts as a subscript even when Bash reads it as a glob.
+    @Test
+    void placeholderInsideAGlobThatStartsWithANameIsRejected() {
+        assertThatThrownBy(() -> substitute("ls file[UTCP_ARG_x_UTCP_END]"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void bracketAfterAVariableIsNotASubscript() {
+        assertThat(substitute("echo $a[UTCP_ARG_x_UTCP_END]")).isEqualTo("echo $a[\"$" + VAR + "\"]");
     }
 
     // Bash reads $((cmd) ) as a command substitution holding a subshell, not as arithmetic.

@@ -12,9 +12,9 @@ import io.nncdevel.utcp.exception.UtcpProtocolCloseException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
 import io.nncdevel.utcp.spi.ConcurrentToolRepository;
+import io.nncdevel.utcp.spi.ManualNames;
 import io.nncdevel.utcp.spi.ToolPostProcessor;
 import io.nncdevel.utcp.spi.ToolSearchStrategy;
-import io.nncdevel.utcp.spi.ManualNames;
 import io.nncdevel.utcp.spi.VariableSubstitutor;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
@@ -58,9 +58,9 @@ import org.slf4j.LoggerFactory;
  * first use for this client and closed by {@link #close()}. After {@link #close()}, registering manuals, calling tools,
  * and anything else that needs a protocol created from a factory throw {@link IllegalStateException} instead of
  * creating protocols that nothing would close.</li>
- * <li>A {@link UtcpException} or {@link UncheckedIOException} thrown by a protocol while fetching a manual is logged and
- * reported as a failed result, as the protocol contract asks protocols to do themselves. Other runtime exceptions are
- * programming errors and propagate.</li>
+ * <li>A {@link UtcpException} or {@link UncheckedIOException} thrown by a protocol while fetching a manual is logged
+ * and reported as a failed result, as the protocol contract asks protocols to do themselves. Other runtime exceptions
+ * are programming errors and propagate.</li>
  * </ul>
  */
 public final class UtcpClientImpl implements UtcpClient {
@@ -255,8 +255,8 @@ public final class UtcpClientImpl implements UtcpClient {
 
     /**
      * Asks the protocol for the manual. Only the failures a protocol meets while fetching (transport, format, security)
-     * become a failed result; any other exception is a bug in the protocol and propagates rather than being reported
-     * as if the server had failed.
+     * become a failed result; any other exception is a bug in the protocol and propagates rather than being reported as
+     * if the server had failed.
      */
     private RegisterManualResult fetchManual(CommunicationProtocol protocol, CallTemplate template) {
         try {

@@ -9,13 +9,12 @@ import io.nncdevel.utcp.data.auth.BasicAuth;
 import io.nncdevel.utcp.data.variable.DotEnvVariableLoader;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import io.nncdevel.utcp.impl.CorePlugin;
+import io.nncdevel.utcp.impl.InMemToolRepository;
 import io.nncdevel.utcp.json.JacksonJsonCodec;
 import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
-import io.nncdevel.utcp.spi.ConcurrentToolRepository;
 import io.nncdevel.utcp.spi.DefaultHttpClientFactory;
 import io.nncdevel.utcp.spi.HttpClientFactory;
-import io.nncdevel.utcp.spi.ToolPostProcessor;
 import io.nncdevel.utcp.spi.ToolSearchStrategy;
 import io.nncdevel.utcp.testsupport.FakeProtocol;
 import io.nncdevel.utcp.testsupport.TestCallTemplate;
@@ -23,9 +22,14 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class UtcpRegistryTest {
 
@@ -70,48 +74,14 @@ class UtcpRegistryTest {
             assertThatThrownBy(() -> registry.install(new CorePlugin())).isInstanceOf(IllegalStateException.class);
         }
 
-        @Test
-        void duplicateRegistrationsOfEveryKindAreRejected() {
-            UtcpRegistry registry = TestCallTemplate.registry("test");
-            ComponentFactory<ConcurrentToolRepository> repository = c -> {
-                throw new UnsupportedOperationException();
-            };
-            ComponentFactory<ToolSearchStrategy> strategy = c -> {
-                throw new UnsupportedOperationException();
-            };
-            ComponentFactory<ToolPostProcessor> processor = c -> {
-                throw new UnsupportedOperationException();
-            };
-            registry.registerToolRepository("r", repository, false);
-            registry.registerToolSearchStrategy("s", strategy, false);
-            registry.registerToolPostProcessor("p", processor, false);
-            registry.registerCommunicationProtocol("shared", new FakeProtocol(), false);
-            registry.registerCommunicationProtocolFactory("factory", FakeProtocol::new, false);
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("io.nncdevel.utcp.registry.UtcpRegistryTest#registrationsOfEveryKind")
+        void secondRegistrationOfATypeNameWithoutReplaceIsRejected(String kind, Consumer<UtcpRegistry> register) {
+            UtcpRegistry registry = UtcpRegistry.empty();
+            register.accept(registry);
 
-            assertThatThrownBy(() -> registry.registerCallTemplate("test", TestCallTemplate.class,
-                    TestCallTemplate.SERIALIZER, false)).isInstanceOf(IllegalStateException.class);
-            assertThatThrownBy(() -> registry.registerVariableLoader(DotEnvVariableLoader.TYPE,
-                    DotEnvVariableLoader.class, new Serializer<>() {
-                        @Override
-                        public DotEnvVariableLoader fromMap(MapReader map) {
-                            return new DotEnvVariableLoader("x");
-                        }
-
-                        @Override
-                        public Map<String, Object> toMap(DotEnvVariableLoader value, UtcpRegistry r) {
-                            return Map.of();
-                        }
-                    }, false)).isInstanceOf(IllegalStateException.class);
-            assertThatThrownBy(() -> registry.registerToolRepository("r", repository, false)).isInstanceOf(
-                    IllegalStateException.class);
-            assertThatThrownBy(() -> registry.registerToolSearchStrategy("s", strategy, false)).isInstanceOf(
-                    IllegalStateException.class);
-            assertThatThrownBy(() -> registry.registerToolPostProcessor("p", processor, false)).isInstanceOf(
-                    IllegalStateException.class);
-            assertThatThrownBy(() -> registry.registerCommunicationProtocol("shared", new FakeProtocol(), false))
-                    .isInstanceOf(IllegalStateException.class);
-            assertThatThrownBy(() -> registry.registerCommunicationProtocolFactory("factory", FakeProtocol::new,
-                    false)).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> register.accept(registry)).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("'x'");
         }
 
         @Test
@@ -328,5 +298,39 @@ class UtcpRegistryTest {
             assertThatThrownBy(() -> registry.authFromMap(Map.of("auth_type", "basic"))).hasMessage(
                     "auth_type has the unknown value 'basic'; registered values: []");
         }
+    }
+
+    /** One registration of the type name {@code x} for each kind the registry holds. */
+    static Stream<Arguments> registrationsOfEveryKind() {
+        Consumer<UtcpRegistry> callTemplate = r -> r.registerCallTemplate("x", TestCallTemplate.class,
+                TestCallTemplate.SERIALIZER, false);
+        Consumer<UtcpRegistry> auth = r -> r.registerAuth("x", BasicAuth.class, OTHER_BASIC, false);
+        Consumer<UtcpRegistry> variableLoader = r -> r.registerVariableLoader("x", DotEnvVariableLoader.class,
+                new Serializer<>() {
+                    @Override
+                    public DotEnvVariableLoader fromMap(MapReader map) {
+                        return new DotEnvVariableLoader("x");
+                    }
+
+                    @Override
+                    public Map<String, Object> toMap(DotEnvVariableLoader value, UtcpRegistry registry) {
+                        return Map.of();
+                    }
+                }, false);
+        Consumer<UtcpRegistry> repository = r -> r.registerToolRepository("x", c -> new InMemToolRepository(), false);
+        Consumer<UtcpRegistry> strategy = r -> r.registerToolSearchStrategy("x", c -> (repo, query, limit,
+                tags) -> List.of(), false);
+        Consumer<UtcpRegistry> processor = r -> r.registerToolPostProcessor("x", c -> (caller, tool, manual,
+                result) -> result, false);
+        Consumer<UtcpRegistry> sharedProtocol = r -> r.registerCommunicationProtocol("x", new FakeProtocol(), false);
+        Consumer<UtcpRegistry> protocolFactory = r -> r.registerCommunicationProtocolFactory("x", FakeProtocol::new,
+                false);
+        return Stream.of(Arguments.of("call template", callTemplate), Arguments.of("auth", auth), Arguments.of(
+                "variable loader", variableLoader), Arguments.of("tool repository", repository),
+                Arguments.of(
+                        "search strategy", strategy),
+                Arguments.of("post-processor", processor), Arguments.of(
+                        "shared protocol", sharedProtocol),
+                Arguments.of("protocol factory", protocolFactory));
     }
 }

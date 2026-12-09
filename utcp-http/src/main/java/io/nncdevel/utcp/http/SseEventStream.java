@@ -25,6 +25,9 @@ final class SseEventStream implements ToolStream {
     /** Reconnects allowed per call. */
     static final int MAX_RECONNECT_ATTEMPTS = 5;
 
+    /** The total limit of a stream whose caller consumes the events one at a time and keeps none. */
+    static final long NO_TOTAL_LIMIT = Long.MAX_VALUE;
+
     /** The longest wait before a reconnect, in milliseconds. */
     static final long MAX_RECONNECT_DELAY_MS = 60_000;
 
@@ -37,6 +40,8 @@ final class SseEventStream implements ToolStream {
     private final boolean reconnect;
 
     private final Sleeper sleeper;
+
+    private long remainingChars;
 
     private SseEventReader reader;
 
@@ -59,18 +64,21 @@ final class SseEventStream implements ToolStream {
      * @param reconnect whether a dropped stream is reopened
      * @param retryDelayMs the initial reconnection time in milliseconds
      * @param sleeper waits before a reconnect
+     * @param maxTotalChars the most characters of event data the delivered events may hold together: the memory limit
+     *     when the caller keeps every event, {@link #NO_TOTAL_LIMIT} when it consumes them one at a time
      * @throws IOException if the connection cannot be opened
      * @throws InterruptedException if the thread is interrupted
      * @throws UtcpException if the server refuses the request or does not send an event stream
      */
     SseEventStream(Connector connector, JsonCodec codec, @Nullable String eventType, boolean reconnect,
-            long retryDelayMs, Sleeper sleeper) throws IOException, InterruptedException {
+            long retryDelayMs, Sleeper sleeper, long maxTotalChars) throws IOException, InterruptedException {
         this.connector = connector;
         this.codec = codec;
         this.eventType = eventType;
         this.reconnect = reconnect;
         this.retryDelayMs = retryDelayMs;
         this.sleeper = sleeper;
+        this.remainingChars = maxTotalChars;
         this.reader = new SseEventReader(connector.connect(null), null);
     }
 
@@ -125,9 +133,19 @@ final class SseEventStream implements ToolStream {
             return;
         }
         if (eventType == null || eventType.equals(event.type())) {
-            pendingValue = HttpResponses.parseJsonOrText(codec, event.data());
-            pending = true;
+            deliver(event.data());
         }
+    }
+
+    private void deliver(String data) {
+        remainingChars -= data.length();
+        if (remainingChars < 0) {
+            close();
+            throw new UtcpException("The data of the SSE events is longer than " + HttpResponses.MAX_BODY_SIZE
+                    + " characters in total");
+        }
+        pendingValue = HttpResponses.parseJsonOrText(codec, data);
+        pending = true;
     }
 
     private void reconnectAfter(IOException cause) {

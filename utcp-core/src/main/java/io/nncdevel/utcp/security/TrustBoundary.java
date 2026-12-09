@@ -274,8 +274,8 @@ public final class TrustBoundary {
      * Refuses loopback endpoints declared by the tools of a manual that was discovered remotely.
      *
      * <p>
-     * The declared endpoints of each tool call template are those of {@link #declaredEndpoints}; the rule is the one
-     * of {@link #requireNoLoopbackDeclarations(URI, Iterable, String)}.
+     * The declared endpoints of each tool call template are those of {@link #declaredEndpoints}; the rule is the one of
+     * {@link #requireNoLoopbackDeclarations(URI, Iterable, String)}.
      *
      * @param discoveryUrl the final URL the manual was fetched from
      * @param manual the manual
@@ -379,7 +379,7 @@ public final class TrustBoundary {
      *
      * @param uri the URL
      * @return {@code scheme://host[:port]}; for a URL without an authority, the scheme followed by {@code :...}, or
-     *     {@code ...} when there is no scheme either
+     * {@code ...} when there is no scheme either
      */
     public static String redact(URI uri) {
         return redacted(uri.getScheme(), uri.getRawAuthority());

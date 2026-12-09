@@ -135,13 +135,26 @@ class SecureHttpClientTest {
         }
 
         @Test
-        void queryThatOnlyHeldTheKeyIsRemovedWithFragmentKept() throws Exception {
+        void queryThatOnlyHeldTheKeyIsRemovedEntirely() throws Exception {
             second.on("/target", RecordingServer.ok("done"));
             first.on("/start", RecordingServer.redirect(302, second.url("/target?api_key=1").toString()));
 
             send(HttpRequest.newBuilder(first.url("/start")).build(), API_KEYS);
 
             assertThat(second.requests().getFirst().uri().getRawQuery()).isNull();
+        }
+
+        @Test
+        void fragmentOfTheRedirectTargetIsKeptWhenTheKeyIsRemoved() throws Exception {
+            URI start = URI.create("https://api.example.com/start");
+            URI stripped = URI.create("https://other.example.com/target#frag");
+            ScriptedHttpClient scripted = new ScriptedHttpClient(Map.of(start, ScriptedHttpClient.redirect(302,
+                    "https://other.example.com/target?api_key=1#frag"), stripped, ScriptedHttpClient.ok("done")));
+
+            new SecureHttpClient(scripted).send(HttpRequest.newBuilder(start).build(), HttpResponse.BodyHandlers
+                    .ofString(), API_KEYS, "tool invocation");
+
+            assertThat(scripted.sent).extracting(HttpRequest::uri).containsExactly(start, stripped);
         }
     }
 
@@ -294,7 +307,7 @@ class SecureHttpClientTest {
         }
 
         @Test
-        void redirectLoopIsCapped() {
+        void redirectLoopIsCappedAtTheConfiguredLimit() {
             first.on("/loop", RecordingServer.redirect(302, "/loop"));
 
             assertThatThrownBy(() -> send(HttpRequest.newBuilder(first.url("/loop")).build(),

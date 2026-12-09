@@ -7,12 +7,15 @@ import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.data.auth.ApiKeyAuth;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ManualDiscoveryTest {
 
@@ -20,11 +23,11 @@ class ManualDiscoveryTest {
 
     private final UtcpRegistry registry = TestSupport.registry();
 
-    private LocalServer server;
+    private LoopbackServer server;
 
     @BeforeEach
     void startServer() throws Exception {
-        server = new LocalServer();
+        server = new LoopbackServer();
     }
 
     @AfterEach
@@ -53,9 +56,15 @@ class ManualDiscoveryTest {
         return protocol.registerManual(TestSupport.client(), template);
     }
 
+    /** Answers requests to {@code host} with a redirect to {@code location}, and other requests with {@code reply}. */
+    private static FakeHttpClient redirectingFrom(String host, String location, FakeHttpClient.Reply reply) {
+        FakeHttpClient.Reply redirect = new FakeHttpClient.Reply(302, Map.of("Location", List.of(location)), "");
+        return new FakeHttpClient(request -> request.uri().getHost().equals(host) ? redirect : reply);
+    }
+
     @Test
     void utcpManualIsRegisteredWithTheTemplateMethodHeadersAndAuth() {
-        server.on("/utcp", LocalServer.json(manual("http://127.0.0.1:9/w")));
+        server.on("/utcp", LoopbackServer.json(manual("http://127.0.0.1:9/w")));
         CallTemplate template = template(registry, "http", server.url("/utcp"), Map.of("http_method", "POST",
                 "headers", Map.of("X-Client", "java"), "auth", Map.of("auth_type", "api_key", "api_key", "k",
                         "var_name", "X-Key", "location", "header")));
@@ -67,8 +76,8 @@ class ManualDiscoveryTest {
         assertThat(result.manual().manualVersion()).isEqualTo("2.0.0");
         assertThat(result.manual().tools()).extracting(t -> t.name()).containsExactly("weather");
         assertThat(server.lastRequest().method()).isEqualTo("POST");
-        assertThat(server.lastRequest().header("X-Client")).isEqualTo("java");
-        assertThat(server.lastRequest().header("X-Key")).isEqualTo("k");
+        assertThat(server.lastRequest().header("X-Client")).contains("java");
+        assertThat(server.lastRequest().header("X-Key")).contains("k");
     }
 
     @Test
@@ -81,8 +90,8 @@ class ManualDiscoveryTest {
                       call_template_type: http
                       url: https://api.example.com/y
                 """;
-        server.on("/m.yaml", (exchange, request) -> LocalServer.respond(exchange, 200, "text/plain", yaml));
-        server.on("/m", (exchange, request) -> LocalServer.respond(exchange, 200, "application/yaml", yaml));
+        server.on("/m.yaml", (exchange, request) -> LoopbackServer.respond(exchange, 200, "text/plain", yaml));
+        server.on("/m", (exchange, request) -> LoopbackServer.respond(exchange, 200, "application/yaml", yaml));
 
         assertThat(register(registry, template(registry, "http", server.url("/m.yaml"), Map.of())).manual().tools())
                 .hasSize(1);
@@ -98,7 +107,7 @@ class ManualDiscoveryTest {
                  "components": {"securitySchemes": {"key": {"type": "apiKey", "in": "query", "name": "appid"}}},
                  "paths": {"/weather": {"get": {"operationId": "current", "security": [{"key": []}],
                    "parameters": [{"name": "q", "in": "query", "schema": {"type": "string"}}]}}}}""";
-        server.on("/openapi.json", LocalServer.json(openApi));
+        server.on("/openapi.json", LoopbackServer.json(openApi));
         CallTemplate template = template(registry, "http", server.url("/openapi.json"), Map.of("auth_tools", Map.of(
                 "auth_type", "api_key", "api_key", "secret", "var_name", "appid", "location", "query")));
 
@@ -113,21 +122,81 @@ class ManualDiscoveryTest {
     }
 
     @Test
-    void errorStatusInvalidDocumentAndUnreachableServerGiveFailedResults() throws Exception {
-        server.on("/missing", (exchange, request) -> LocalServer.respond(exchange, 404, "text/plain", "nope"));
-        server.on("/garbage", (exchange, request) -> LocalServer.respond(exchange, 200, "application/json", "[1"));
-        server.on("/no-tools", LocalServer.json("{\"name\": \"x\"}"));
+    void errorStatusGivesAFailedResultNamingTheManual() {
+        server.on("/missing", (exchange, request) -> LoopbackServer.respond(exchange, 404, "text/plain", "nope"));
+
+        RegisterManualResult result = register(registry, template(registry, "http", server.url("/missing"), Map.of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors()).singleElement().asString().contains("weather_api").contains("404");
+    }
+
+    @Test
+    void invalidJsonGivesAFailedResultNamingTheManual() {
+        server.on("/garbage", (exchange, request) -> LoopbackServer.respond(exchange, 200, "application/json", "[1"));
+
+        RegisterManualResult result = register(registry, template(registry, "http", server.url("/garbage"), Map.of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors()).singleElement().asString().contains("weather_api");
+    }
+
+    @Test
+    void documentThatIsNotAManualGivesAFailedResultNamingTheManual() {
+        server.on("/no-tools", LoopbackServer.json("{\"name\": \"x\"}"));
+
+        RegisterManualResult result = register(registry, template(registry, "http", server.url("/no-tools"), Map
+                .of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors()).singleElement().asString().contains("weather_api");
+    }
+
+    @Test
+    void unreachableServerGivesAFailedResultNamingTheManual() throws Exception {
         String unreachable;
-        try (LocalServer closed = new LocalServer()) {
+        try (LoopbackServer closed = new LoopbackServer()) {
             unreachable = closed.url("/m");
         }
 
-        for (String url : List.of(server.url("/missing"), server.url("/garbage"), server.url("/no-tools"),
-                unreachable)) {
-            RegisterManualResult result = register(registry, template(registry, "http", url, Map.of()));
-            assertThat(result.success()).as(url).isFalse();
-            assertThat(result.errors()).as(url).singleElement().asString().contains("weather_api");
-        }
+        RegisterManualResult result = register(registry, template(registry, "http", unreachable, Map.of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors()).singleElement().asString().contains("weather_api");
+    }
+
+    @Test
+    void manualOfExactlySixteenMebibytesIsAccepted() {
+        server.on("/big", LoopbackServer.sized("application/json", manual("https://api.example.com/w"), ' ',
+                HttpResponses.MAX_BODY_SIZE));
+
+        RegisterManualResult result = register(registry, template(registry, "http", server.url("/big"), Map.of()));
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.manual().tools()).hasSize(1);
+    }
+
+    @Test
+    void manualOneByteOverSixteenMebibytesGivesAFailedResult() {
+        server.on("/big", LoopbackServer.sized("application/json", manual("https://api.example.com/w"), ' ',
+                HttpResponses.MAX_BODY_SIZE + 1));
+
+        RegisterManualResult result = register(registry, template(registry, "http", server.url("/big"), Map.of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors()).singleElement().asString().contains("longer than 16777216 bytes");
+    }
+
+    @Test
+    void discoveryWaitsTenSecondsForTheResponseHeaders() {
+        FakeHttpClient fake = new FakeHttpClient(request -> FakeHttpClient.Reply.of(200, "application/json", manual(
+                "https://api.example.com/w")));
+        UtcpRegistry remote = TestSupport.registry(fake.factory());
+
+        register(remote, template(remote, "http", REMOTE_MANUAL, Map.of()));
+
+        assertThat(fake.requests()).singleElement().extracting(request -> request.timeout().orElseThrow())
+                .isEqualTo(Duration.ofSeconds(10));
     }
 
     @Test
@@ -196,9 +265,8 @@ class ManualDiscoveryTest {
     @Test
     void loopbackDiscoveryThatRedirectsToARemoteOriginLosesTheExemption() {
         // The final URL decides: a loopback manual URL that redirects to a remote origin serves remote content.
-        FakeHttpClient fake = new FakeHttpClient(request -> request.uri().getHost().equals("127.0.0.1")
-                ? new FakeHttpClient.Reply(302, Map.of("Location", List.of(REMOTE_MANUAL)), "")
-                : FakeHttpClient.Reply.of(200, "application/json", manual("http://127.0.0.1:9/x")));
+        FakeHttpClient fake = redirectingFrom("127.0.0.1", REMOTE_MANUAL, FakeHttpClient.Reply.of(200,
+                "application/json", manual("http://127.0.0.1:9/x")));
         UtcpRegistry remote = TestSupport.registry(fake.factory());
 
         RegisterManualResult result = register(remote, template(remote, "http", "http://127.0.0.1:8000/utcp", Map
@@ -223,10 +291,8 @@ class ManualDiscoveryTest {
 
     @Test
     void crossOriginRedirectDropsTheCredentials() {
-        FakeHttpClient fake = new FakeHttpClient(request -> request.uri().getHost().equals("tools.example.com")
-                ? new FakeHttpClient.Reply(302, Map.of("Location", List.of("https://cdn.example.net/m?appid=k")),
-                        "")
-                : FakeHttpClient.Reply.of(200, "application/json", manual("https://api.example.com/w")));
+        FakeHttpClient fake = redirectingFrom("tools.example.com", "https://cdn.example.net/m?appid=k",
+                FakeHttpClient.Reply.of(200, "application/json", manual("https://api.example.com/w")));
         UtcpRegistry remote = TestSupport.registry(fake.factory());
         CallTemplate template = template(remote, "http", REMOTE_MANUAL + "?appid=k", Map.of("auth", Map.of(
                 "auth_type", "api_key", "api_key", "k", "var_name", "appid", "location", "query"), "headers",
@@ -243,23 +309,24 @@ class ManualDiscoveryTest {
 
     @Test
     void sseAndStreamableDiscoveryAcceptUtcpManualsOnly() {
-        server.on("/utcp", LocalServer.json(manual("https://api.example.com/w")));
-        server.on("/openapi", LocalServer.json("{\"openapi\": \"3.0.0\", \"paths\": {}}"));
+        server.on("/utcp", LoopbackServer.json(manual("https://api.example.com/w")));
+        server.on("/openapi", LoopbackServer.json("{\"openapi\": \"3.0.0\", \"paths\": {}}"));
 
         assertThat(register(registry, template(registry, "sse", server.url("/utcp"), Map.of())).success()).isTrue();
         assertThat(register(registry, template(registry, "streamable_http", server.url("/utcp"), Map.of()))
                 .success()).isTrue();
         assertThat(register(registry, template(registry, "sse", server.url("/openapi"), Map.of())).success())
                 .isFalse();
-        assertThat(server.requests()).extracting(LocalServer.Request::method).containsOnly("GET");
+        assertThat(server.requests()).extracting(LoopbackServer.Request::method).containsOnly("GET");
     }
 
-    @Test
-    void deregisterIsANoOp() {
+    @ParameterizedTest
+    @ValueSource(strings = {"http", "sse", "streamable_http"})
+    void deregisterSendsNoRequest(String type) {
         CallTemplate template = template(registry, "http", server.url("/utcp"), Map.of());
-        for (String type : List.of("http", "sse", "streamable_http")) {
-            registry.communicationProtocol(type).orElseThrow().deregisterManual(TestSupport.client(), template);
-        }
+
+        registry.communicationProtocol(type).orElseThrow().deregisterManual(TestSupport.client(), template);
+
         assertThat(server.requests()).isEmpty();
     }
 }

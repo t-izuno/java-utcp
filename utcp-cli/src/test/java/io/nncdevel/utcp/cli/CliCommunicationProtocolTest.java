@@ -311,7 +311,8 @@ class CliCommunicationProtocolTest {
     // Bash evaluates a variable's value as an arithmetic expression in these contexts, even when it is quoted.
     @ParameterizedTest
     @ValueSource(strings = {"echo $(( \"UTCP_ARG_x_UTCP_END\" + 1 ))", "(( \"UTCP_ARG_x_UTCP_END\" > 0 ))",
-            "[[ \"UTCP_ARG_x_UTCP_END\" -eq 1 ]]", "let \"n = UTCP_ARG_x_UTCP_END\""})
+            "[[ \"UTCP_ARG_x_UTCP_END\" -eq 1 ]]", "let \"n = UTCP_ARG_x_UTCP_END\"",
+            "echo $[ \"UTCP_ARG_x_UTCP_END\" + 1 ]", "a=(1 2); echo \"${a[UTCP_ARG_x_UTCP_END]}\""})
     void placeholderInArithmeticContextIsRejectedBeforeAnythingRuns(String command) {
         Path marker = dir.resolve("pwned");
         String payload = "a[$(touch " + marker + ")]";

@@ -118,4 +118,54 @@ class JacksonJsonCodecTest {
         assertThatThrownBy(() -> builder.maxStringLength(-1)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> builder.maxDocumentLength(0)).isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void jsonDocumentOfExactlyTheMaximumLengthIsRead() {
+        JsonCodec limited = JacksonJsonCodec.builder().maxDocumentLength(20).build();
+
+        assertThat(limited.parseJson("{\"a\":\"" + "x".repeat(12) + "\"}")).isEqualTo(Map.of("a", "x".repeat(12)));
+    }
+
+    @Test
+    void jsonDocumentOneCharacterOverTheMaximumLengthIsRejected() {
+        JsonCodec limited = JacksonJsonCodec.builder().maxDocumentLength(20).build();
+
+        assertThatThrownBy(() -> limited.parseJson("{\"a\":\"" + "x".repeat(13) + "\"}")).isInstanceOf(
+                UtcpSerializerValidationException.class);
+    }
+
+    @Test
+    void yamlDocumentOfExactlyTheMaximumLengthIsRead() {
+        JsonCodec limited = JacksonJsonCodec.builder().maxDocumentLength(20).build();
+
+        assertThat(limited.parseYaml("a: " + "x".repeat(17))).isEqualTo(Map.of("a", "x".repeat(17)));
+    }
+
+    @Test
+    void yamlDocumentOneCodePointOverTheMaximumLengthIsRejected() {
+        JsonCodec limited = JacksonJsonCodec.builder().maxDocumentLength(20).build();
+
+        assertThatThrownBy(() -> limited.parseYaml("a: " + "x".repeat(18))).isInstanceOf(
+                UtcpSerializerValidationException.class);
+    }
+
+    @Test
+    void yamlAliasBombStaysSmallBecauseAnAliasIsReadAsTheNameOfItsAnchor() {
+        String bomb = """
+                a: &a ["lol","lol","lol","lol","lol","lol","lol","lol","lol"]
+                b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]
+                c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]
+                d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c]
+                e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d]
+                f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e]
+                g: &g [*f,*f,*f,*f,*f,*f,*f,*f,*f]
+                h: &h [*g,*g,*g,*g,*g,*g,*g,*g,*g]
+                i: &i [*h,*h,*h,*h,*h,*h,*h,*h,*h]
+                """;
+
+        Map<String, Object> document = codec.parseYamlObject(bomb);
+
+        assertThat(document).hasSize(9).containsEntry("b", List.of("a", "a", "a", "a", "a", "a", "a", "a", "a"))
+                .containsEntry("i", List.of("h", "h", "h", "h", "h", "h", "h", "h", "h"));
+    }
 }

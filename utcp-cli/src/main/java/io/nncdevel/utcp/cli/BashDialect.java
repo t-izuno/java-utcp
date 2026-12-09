@@ -23,13 +23,15 @@ import java.util.List;
  * <p>
  * Limitations:
  * <ul>
- * <li>A placeholder where Bash evaluates arithmetic is rejected: inside {@code $((...))}, {@code ((...))} (also in
- * {@code for ((...))}), {@code [[...]]}, among the arguments of {@code let}, and in command substitutions nested in
- * them. There Bash evaluates the value of a variable as an arithmetic expression even when it is quoted, and a value
- * such as {@code a[$(cmd)]} runs {@code cmd}. A word {@code let} or {@code [[} counts wherever it starts a word, also
- * where it is not a command.</li>
- * <li>Other places where Bash evaluates arithmetic are not detected: {@code $[...]}, array subscripts, and assignments
- * to variables declared with {@code -i}.</li>
+ * <li>A placeholder where Bash evaluates arithmetic is rejected: inside {@code $((...))}, {@code $[...]},
+ * {@code ((...))} (also in {@code for ((...))}), {@code [[...]]}, array subscripts ({@code ${a[...]}} and
+ * {@code a[...]=}), among the arguments of {@code let}, and in command substitutions nested in them. There Bash
+ * evaluates the value of a variable as an arithmetic expression even when it is quoted, and a value such as
+ * {@code a[$(cmd)]} runs {@code cmd}. A word {@code let} or {@code [[}, and a word that starts with a name followed by
+ * {@code [}, count wherever they start a word, also where they are not a command or an assignment (such as the glob
+ * {@code file[ab]}).</li>
+ * <li>Assignments to variables declared with {@code -i} also evaluate arithmetic and are not detected: whether a
+ * variable has that attribute is known only when the script runs.</li>
  * <li>Here-documents and {@code case} patterns inside command substitutions are not modeled; a placeholder there is
  * still never parsed as shell syntax, but may expand with quotes around it or not at all.</li>
  * </ul>
@@ -43,6 +45,8 @@ final class BashDialect implements ShellDialect {
     private static final String ARITHMETIC_EXPANSION = "$((";
     private static final String ARITHMETIC_COMMAND = "((";
     private static final String ARITHMETIC_END = "))";
+    private static final String LEGACY_ARITHMETIC_EXPANSION = "$[";
+    private static final String PARAMETER_EXPANSION = "${";
     private static final String CONDITIONAL_COMMAND = "[[";
     private static final String CONDITIONAL_END = "]]";
     private static final String LET_COMMAND = "let";
@@ -96,9 +100,9 @@ final class BashDialect implements ShellDialect {
 
     private static void requireOutsideArithmetic(Deque<Frame> frames, String placeholder) {
         if (frames.stream().anyMatch(frame -> frame.closer.evaluatesArithmetic)) {
-            throw new IllegalArgumentException("Placeholder " + placeholder + " appears inside $((...)), ((...)),"
-                    + " [[...]] or the arguments of let, where Bash evaluates the value as an arithmetic expression"
-                    + " even when it is quoted, so the value could run commands");
+            throw new IllegalArgumentException("Placeholder " + placeholder + " appears inside $((...)), $[...],"
+                    + " ((...)), [[...]], an array subscript or the arguments of let, where Bash evaluates the value as"
+                    + " an arithmetic expression even when it is quoted, so the value could run commands");
         }
     }
     @Override
@@ -175,11 +179,9 @@ final class BashDialect implements ShellDialect {
         if (ch == '\\') {
             return copy(command, i, ESCAPE_SEQUENCE_LENGTH, out);
         }
-        if (command.startsWith(ARITHMETIC_EXPANSION, i)) {
-            return open(Closer.ARITHMETIC_EXPANSION, ARITHMETIC_EXPANSION, command, i, frames, out);
-        }
-        if (command.startsWith(COMMAND_SUBSTITUTION, i)) {
-            return open(Closer.PAREN, COMMAND_SUBSTITUTION, command, i, frames, out);
+        int next = openExpansion(command, i, frames, out);
+        if (next > i) {
+            return next;
         }
         if (ch == '"') {
             frame.quote = Quote.NONE;
@@ -224,6 +226,10 @@ final class BashDialect implements ShellDialect {
                 }
             }
             case '(' -> frame.parenDepth++;
+            case '[' -> frame.bracketDepth++;
+            case ']' -> {
+                return closeBracket(command, i, frames, out);
+            }
             case ')' -> {
                 return closeParen(command, i, frames, out);
             }
@@ -244,17 +250,83 @@ final class BashDialect implements ShellDialect {
             frames.element().quote = Quote.ANSI_C;
             return copy(command, i, ANSI_C_QUOTE.length(), out);
         }
-        if (command.startsWith(ARITHMETIC_EXPANSION, i)) {
-            return open(Closer.ARITHMETIC_EXPANSION, ARITHMETIC_EXPANSION, command, i, frames, out);
-        }
-        if (command.startsWith(COMMAND_SUBSTITUTION, i)) {
-            return open(Closer.PAREN, COMMAND_SUBSTITUTION, command, i, frames, out);
+        int next = openExpansion(command, i, frames, out);
+        if (next > i) {
+            return next;
         }
         return copy(command, i, 1, out);
     }
 
     /**
-     * Opens the context of {@code ((}, {@code [[} or {@code let} when one starts the word at {@code i}.
+     * Opens the context of an expansion that starts at {@code i}: {@code $((}, {@code $[}, {@code $(}, or a parameter
+     * expansion with a subscript such as <code>${a[</code>, which expand alike outside and inside double quotes.
+     *
+     * @return the index after the opening token, or {@code i} when none starts there
+     */
+    private static int openExpansion(String command, int i, Deque<Frame> frames, StringBuilder out) {
+        if (command.startsWith(ARITHMETIC_EXPANSION, i)) {
+            return open(Closer.ARITHMETIC_EXPANSION, ARITHMETIC_EXPANSION, command, i, frames, out);
+        }
+        if (command.startsWith(LEGACY_ARITHMETIC_EXPANSION, i)) {
+            return open(Closer.BRACKET, LEGACY_ARITHMETIC_EXPANSION, command, i, frames, out);
+        }
+        if (command.startsWith(COMMAND_SUBSTITUTION, i)) {
+            return open(Closer.PAREN, COMMAND_SUBSTITUTION, command, i, frames, out);
+        }
+        if (command.startsWith(PARAMETER_EXPANSION, i)) {
+            int subscript = subscriptStart(command, i + PARAMETER_EXPANSION.length());
+            if (subscript > 0) {
+                frames.push(new Frame(Closer.BRACKET));
+                return copy(command, i, subscript - i, out);
+            }
+        }
+        return i;
+    }
+
+    /**
+     * Finds the subscript of a parameter expansion that starts at {@code i} after <code>${</code>: an optional
+     * {@code !} or {@code #}, a name, and {@code [}.
+     *
+     * @return the index after the {@code [}, or {@code -1} when there is no subscript
+     */
+    private static int subscriptStart(String command, int i) {
+        int nameStart = i;
+        if (nameStart < command.length() && "!#".indexOf(command.charAt(nameStart)) >= 0) {
+            nameStart++;
+        }
+        return afterNameAndBracket(command, nameStart);
+    }
+
+    /**
+     * Reads a name ({@code [A-Za-z_][A-Za-z0-9_]*}) at {@code i} followed by {@code [}.
+     *
+     * @return the index after the {@code [}, or {@code -1} when there is none
+     */
+    private static int afterNameAndBracket(String command, int i) {
+        if (i >= command.length() || !isNameStart(command.charAt(i))) {
+            return -1;
+        }
+        int end = i + 1;
+        while (end < command.length() && isNamePart(command.charAt(end))) {
+            end++;
+        }
+        if (end < command.length() && command.charAt(end) == '[') {
+            return end + 1;
+        }
+        return -1;
+    }
+
+    private static boolean isNameStart(char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+    }
+
+    private static boolean isNamePart(char ch) {
+        return isNameStart(ch) || (ch >= '0' && ch <= '9');
+    }
+
+    /**
+     * Opens the context of {@code ((}, {@code [[}, {@code let}, or the subscript of an assignment such as
+     * {@code a[...]=} when one starts the word at {@code i}.
      *
      * @return the index after the opening token, or {@code i} when none starts there
      */
@@ -267,6 +339,11 @@ final class BashDialect implements ShellDialect {
         }
         if (startsKeyword(command, i, LET_COMMAND)) {
             return open(Closer.LET, LET_COMMAND, command, i, frames, out);
+        }
+        int subscript = afterNameAndBracket(command, i);
+        if (subscript > 0) {
+            frames.push(new Frame(Closer.BRACKET));
+            return copy(command, i, subscript - i, out);
         }
         return i;
     }
@@ -299,6 +376,17 @@ final class BashDialect implements ShellDialect {
             default -> {
                 // A stray parenthesis does not change the context.
             }
+        }
+        return copy(command, i, 1, out);
+    }
+
+    /** Handles a {@code ]} outside quotes: it closes a nested bracket, or {@code $[...]} and a subscript. */
+    private static int closeBracket(String command, int i, Deque<Frame> frames, StringBuilder out) {
+        Frame frame = frames.element();
+        if (frame.bracketDepth > 0) {
+            frame.bracketDepth--;
+        } else if (frame.closer == Closer.BRACKET) {
+            frames.pop();
         }
         return copy(command, i, 1, out);
     }
@@ -350,8 +438,9 @@ final class BashDialect implements ShellDialect {
 
     /** What ends a nested context, and whether Bash evaluates arithmetic inside it. */
     private enum Closer {
-        NONE(false), PAREN(false), BACKTICK(false), ARITHMETIC_EXPANSION(true), ARITHMETIC_COMMAND(true), CONDITIONAL(
-                true), LET(true);
+        NONE(false), PAREN(false), BACKTICK(false), ARITHMETIC_EXPANSION(true), ARITHMETIC_COMMAND(true), BRACKET(
+                true), CONDITIONAL(
+                        true), LET(true);
 
         private final boolean evaluatesArithmetic;
 
@@ -360,11 +449,15 @@ final class BashDialect implements ShellDialect {
         }
     }
 
-    /** One context: the top level, a command substitution, or an arithmetic context. */
+    /**
+     * One context: the top level, a command substitution, or an arithmetic context ({@link Closer#BRACKET} is
+     * {@code $[...]} or an array subscript, closed by {@code ]}).
+     */
     private static final class Frame {
         private final Closer closer;
         private Quote quote = Quote.NONE;
         private int parenDepth;
+        private int bracketDepth;
 
         Frame(Closer closer) {
             this.closer = closer;

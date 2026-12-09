@@ -10,7 +10,8 @@ import java.util.List;
  * The registry, the plugins, and the serializers, factories, codec, and HTTP client factory it holds are shared by
  * every client created from it. Protocols, repositories, search strategies, post-processors, and the variable
  * substitutor are shared by the concurrent calls of a client, including the protocols created per client (MCP,
- * WebSocket), and so is the client itself.
+ * WebSocket), and so is the client itself. An OAuth 2.0 token client is shared by the calls of the protocol that holds
+ * it.
  */
 public final class UtcpSharedStateRules {
 
@@ -24,7 +25,7 @@ public final class UtcpSharedStateRules {
             UtcpPackages.ROOT + ".spi.HttpClientFactory", UtcpPackages.ROOT + ".registry.Serializer",
             UtcpPackages.ROOT + ".registry.UtcpPlugin", UtcpPackages.ROOT + ".registry.ComponentFactory",
             UtcpPackages.ROOT + ".registry.UtcpRegistry", UtcpPackages.ROOT + ".client.UtcpClient",
-            UtcpPackages.ROOT + ".json.JsonCodec");
+            UtcpPackages.ROOT + ".json.JsonCodec", UtcpPackages.ROOT + ".security.OAuth2TokenClient");
 
     private static final SharedStateRules RULES = new SharedStateRules(SHARED_MUTABLE_STATE, SHARED_TYPES,
             SharedStateRules.DEFAULT_CANDIDATE_TYPE_NAMES);

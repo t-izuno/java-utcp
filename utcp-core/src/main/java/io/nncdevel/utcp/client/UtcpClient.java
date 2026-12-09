@@ -73,8 +73,8 @@ public interface UtcpClient extends AutoCloseable {
      * @param toolArgs the arguments
      * @return the result after post-processing
      * @throws IllegalArgumentException if the tool is not registered or its protocol is not allowed
-     * @throws io.nncdevel.utcp.exception.UtcpVariableNotFoundException if a variable of the tool call template cannot be
-     *     resolved
+     * @throws io.nncdevel.utcp.exception.UtcpVariableNotFoundException if a variable of the tool call template cannot
+     *     be resolved
      * @throws IllegalStateException if the client is closed
      */
     @Nullable
@@ -87,8 +87,8 @@ public interface UtcpClient extends AutoCloseable {
      * @param toolArgs the arguments
      * @return the stream; every element is post-processed
      * @throws IllegalArgumentException if the tool is not registered or its protocol is not allowed
-     * @throws io.nncdevel.utcp.exception.UtcpVariableNotFoundException if a variable of the tool call template cannot be
-     *     resolved
+     * @throws io.nncdevel.utcp.exception.UtcpVariableNotFoundException if a variable of the tool call template cannot
+     *     be resolved
      * @throws IllegalStateException if the client is closed
      */
     ToolStream callToolStreaming(String toolName, Map<String, ?> toolArgs);
