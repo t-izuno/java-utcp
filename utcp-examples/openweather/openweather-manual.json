@@ -4,7 +4,7 @@
   "tools": [
     {
       "name": "direct_geocoding",
-      "description": "Finds the coordinates of a place by its name (OpenWeatherMap direct geocoding)",
+      "description": "Finds the latitude and longitude of a place by its name (OpenWeatherMap direct geocoding). Call it first when a question names a place, then pass lat and lon to current_weather or forecast",
       "tags": [
         "geocoding",
         "location"
@@ -14,11 +14,11 @@
         "properties": {
           "q": {
             "type": "string",
-            "description": "City name, state code (only for the US) and ISO 3166 country code, separated by commas, such as London,GB"
+            "description": "City name, optionally followed by the two-letter ISO 3166-1 alpha-2 country code, separated by a comma, such as London,GB (GB, not UK, is the code of the United Kingdom) or Tokyo,JP. For a city in the US, a state code may come between them, such as New York,NY,US"
           },
           "limit": {
             "type": "integer",
-            "description": "Maximum number of places to return, up to 5",
+            "description": "Maximum number of places to return, up to 5. Use 1 for the best match only",
             "minimum": 1,
             "maximum": 5
           }
@@ -68,7 +68,7 @@
     },
     {
       "name": "reverse_geocoding",
-      "description": "Finds the names of places near coordinates (OpenWeatherMap reverse geocoding)",
+      "description": "Finds the names of places near a latitude and longitude, such as the city at given coordinates (OpenWeatherMap reverse geocoding)",
       "tags": [
         "geocoding",
         "location"
@@ -140,7 +140,7 @@
     },
     {
       "name": "current_weather",
-      "description": "Gets the current weather at coordinates (OpenWeatherMap current weather data)",
+      "description": "Gets the current weather at a latitude and longitude: conditions, temperature, feels-like temperature, humidity, pressure and wind (OpenWeatherMap current weather data). For a place name, get the coordinates with direct_geocoding first",
       "tags": [
         "weather",
         "current"
@@ -162,7 +162,7 @@
           },
           "units": {
             "type": "string",
-            "description": "Units of measurement; standard (Kelvin) when omitted",
+            "description": "Units of temperature and wind speed: metric for Celsius and m/s, imperial for Fahrenheit and miles/hour, standard for Kelvin and m/s. standard when omitted",
             "enum": [
               "standard",
               "metric",
@@ -254,7 +254,7 @@
     },
     {
       "name": "forecast",
-      "description": "Gets the 5 day weather forecast in 3 hour steps at coordinates (OpenWeatherMap 5 day / 3 hour forecast)",
+      "description": "Gets the weather forecast for the next 5 days in 3 hour steps at a latitude and longitude: conditions, temperature, humidity, wind and the probability of precipitation (pop, 0 to 1) per step (OpenWeatherMap 5 day / 3 hour forecast). For a place name, get the coordinates with direct_geocoding first",
       "tags": [
         "weather",
         "forecast"
@@ -276,7 +276,7 @@
           },
           "units": {
             "type": "string",
-            "description": "Units of measurement; standard (Kelvin) when omitted",
+            "description": "Units of temperature and wind speed: metric for Celsius and m/s, imperial for Fahrenheit and miles/hour, standard for Kelvin and m/s. standard when omitted",
             "enum": [
               "standard",
               "metric",
@@ -285,7 +285,7 @@
           },
           "cnt": {
             "type": "integer",
-            "description": "Number of 3 hour steps to return",
+            "description": "Number of 3 hour steps to return, starting with the next one; 8 steps cover 24 hours, and 40 steps the whole 5 days",
             "minimum": 1
           },
           "lang": {

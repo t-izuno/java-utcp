@@ -6,7 +6,6 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -37,9 +36,8 @@ public final class SampleFixture implements AutoCloseable {
         stub.start();
         try {
             Files.createDirectories(tempDir.resolve(SampleSetup.DEFINITIONS_DIRECTORY));
-            for (String file : List.of(SampleSetup.MANUAL_FILE, SampleSetup.OPENAPI_FILE)) {
-                Files.copy(Path.of(file), tempDir.resolve(file));
-            }
+            Files.copy(Path.of(SampleSetup.MANUAL_FILE), tempDir.resolve(SampleSetup.MANUAL_FILE));
+            Files.copy(Path.of(SampleSetup.OPENAPI_FILE), tempDir.resolve(SampleSetup.OPENAPI_FILE));
             Files.writeString(tempDir.resolve(SampleSetup.ENV_FILE), SampleSetup.API_KEY_VARIABLE + "=" + API_KEY
                     + "\n" + SampleSetup.BASE_URL_VARIABLE + "=" + stub.baseUrl() + "\n", StandardCharsets.UTF_8);
         } catch (IOException e) {

@@ -23,9 +23,9 @@ import org.jspecify.annotations.Nullable;
  * close of the connection, and errors are handed to the reader through a blocking queue.
  *
  * <p>
- * Reading is demand driven: the session asks the JDK for the next message only when the reader has taken (or
- * discarded) the one before, so at most {@value #QUEUED_MESSAGES} complete message waits in the queue, besides the one
- * being assembled from its fragments. A message, counted in characters for text and in bytes for binary, may be at most
+ * Reading is demand driven: the session asks the JDK for the next message only when the reader has taken (or discarded)
+ * the one before, so at most {@value #QUEUED_MESSAGES} complete message waits in the queue, besides the one being
+ * assembled from its fragments. A message, counted in characters for text and in bytes for binary, may be at most
  * {@value #MAX_MESSAGE_SIZE} long (16 MiB, the limit of the other protocols); a longer one fails the session and aborts
  * the connection instead of being buffered. Requesting every frame as it arrives would let a server that sends faster
  * than the caller reads fill the memory of the client.
@@ -111,6 +111,8 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
 
     private volatile boolean ended;
 
+    private volatile boolean abandoned;
+
     /** Set once the event that ends the connection is queued, so that a second one cannot overflow the queue. */
     private boolean terminated;
 
@@ -122,7 +124,24 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
     @Override
     public void onOpen(WebSocket socket) {
         webSocket = socket;
+        if (abandoned) {
+            socket.abort();
+            return;
+        }
         socket.request(QUEUED_MESSAGES);
+    }
+
+    /**
+     * Gives up a handshake that timed out or was interrupted. Cancelling the future of the handshake does not stop the
+     * JDK from completing it, so a connection that opens afterwards is aborted here rather than left open with nobody
+     * reading it.
+     */
+    void abandon() {
+        abandoned = true;
+        WebSocket socket = webSocket;
+        if (socket != null) {
+            socket.abort();
+        }
     }
 
     @Override

@@ -150,7 +150,8 @@ final class WebSocketConnector {
             session.opened(future.get(timeout.toMillis(), TimeUnit.MILLISECONDS), uri);
             return Optional.empty();
         } catch (InterruptedException e) {
-            abandon(future);
+            session.abandon();
+            future.cancel(true);
             throw e;
         } catch (ExecutionException e) {
             Throwable cause = Objects.requireNonNullElse(e.getCause(), e);
@@ -166,19 +167,11 @@ final class WebSocketConnector {
             throw new UtcpException("Could not open the WebSocket connection for " + context + " to "
                     + TrustBoundary.redact(uri), cause);
         } catch (TimeoutException e) {
-            abandon(future);
+            session.abandon();
+            future.cancel(true);
             throw new UtcpException("WebSocket handshake for " + context + " to " + TrustBoundary.redact(uri)
                     + " timed out after " + timeout.toSeconds() + " s", e);
         }
-    }
-
-    /**
-     * Gives up a handshake that is still running. Cancelling does not stop a handshake the JDK is about to complete, so
-     * a connection that opens anyway is aborted rather than left open with nobody reading it.
-     */
-    private static void abandon(CompletableFuture<WebSocket> future) {
-        future.thenAccept(WebSocket::abort);
-        future.cancel(true);
     }
 
     /**

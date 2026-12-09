@@ -3,6 +3,7 @@ package io.nncdevel.utcp.mcp;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
+import io.nncdevel.utcp.annotation.SharedMutableState;
 import io.nncdevel.utcp.client.ToolStream;
 import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.CallTemplate;
@@ -25,8 +26,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,14 +41,16 @@ import tools.jackson.databind.json.JsonMapper;
  * Registering a manual opens a persistent session with each server of its {@link McpCallTemplate} and lists the
  * server's tools, named {@code server.tool}. With {@code register_resources_as_tools}, each resource becomes a tool
  * named {@code server.resource_<name>} without inputs that reads it; a resource whose tool name equals a tool of the
- * same server is skipped. Registration fails as a whole when a server cannot be listed, and the sessions already opened
- * for the manual are closed.
+ * same server is skipped. Registration fails as a whole when a server cannot be listed or when two tools of different
+ * servers get the same name (server and tool names may contain dots), and the sessions already opened for the manual
+ * are closed.
  *
  * <p>
- * Calling {@code manual.server.tool} calls the tool on that server and converts the result: structured output when
- * present, otherwise the content, with JSON and numbers in text parsed. A result flagged {@code isError} and an MCP
- * error response are thrown as {@link UtcpException}. MCP has no streaming results, so {@link #callToolStreaming}
- * yields the single result.
+ * Calling {@code manual.server.tool} calls the tool or reads the resource that the name was registered for, on the
+ * server that listed it; a name this protocol did not register for the manual is rejected. The result is converted:
+ * structured output when present, otherwise the content, with JSON and numbers in text parsed. A result flagged
+ * {@code isError} and an MCP error response are thrown as {@link UtcpException}. MCP has no streaming results, so
+ * {@link #callToolStreaming} yields the single result.
  *
  * <p>
  * The manual's OAuth2 client credentials are sent as the bearer token to HTTP servers that carry no credentials of
@@ -77,6 +80,11 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
     private final McpSessions sessions;
 
     private final McpResultConverter converter;
+
+    @SharedMutableState(reason = "The tools of the owning client's manuals, keyed by manual name, each mapping the"
+            + " exposed name to its server and MCP name. Written by registration and deregistration, read by calls;"
+            + " each value is immutable, so a call sees either the old or the new manual.")
+    private final ConcurrentHashMap<String, Map<String, McpToolTarget>> registeredTools = new ConcurrentHashMap<>();
 
     /**
      * Creates a protocol with {@link #DEFAULT_REQUEST_TIMEOUT}.
@@ -115,40 +123,65 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
     }
 
     /**
-     * Lists the tools of every server of the manual.
+     * Lists the tools of every server of the manual and remembers which server and MCP name each exposed tool name
+     * stands for.
      *
-     * @return the tools, or a failed result naming each server that could not be listed
+     * @return the tools, or a failed result naming each server that could not be listed and each exposed tool name that
+     * two tools share
      * @throws IllegalArgumentException if the call template is not an {@link McpCallTemplate}
      */
     @Override
     public RegisterManualResult registerManual(UtcpClient caller, CallTemplate manualCallTemplate) {
         McpCallTemplate template = mcpTemplate(manualCallTemplate);
-        List<Tool> tools = new ArrayList<>();
+        Map<String, ExposedTool> exposed = new LinkedHashMap<>();
         List<String> errors = new ArrayList<>();
         template.mcpServers().forEach((serverName, server) -> {
             McpSessions.Target target = target(caller, template, serverName, server);
             try {
-                tools.addAll(serverTools(template, target));
+                serverTools(template, target).forEach(tool -> expose(exposed, tool, errors));
             } catch (RuntimeException e) {
                 LOG.warn("Listing the tools of MCP server '{}' of manual '{}' failed", serverName, template.name(), e);
                 errors.add("MCP server '" + serverName + "': " + e);
             }
         });
         if (!errors.isEmpty()) {
+            registeredTools.remove(template.name());
             sessions.release(template.name());
             return RegisterManualResult.failure(template, errors);
         }
-        return RegisterManualResult.success(template, UtcpManual.of(tools));
+        Map<String, McpToolTarget> targets = new LinkedHashMap<>();
+        exposed.forEach((name, tool) -> targets.put(name, tool.target()));
+        registeredTools.put(template.name(), Map.copyOf(targets));
+        return RegisterManualResult.success(template, UtcpManual.of(exposed.values().stream()
+                .map(ExposedTool::tool)
+                .toList()));
     }
 
-    private List<Tool> serverTools(McpCallTemplate template, McpSessions.Target target) {
-        String prefix = target.serverName() + NAME_SEPARATOR;
-        List<Tool> tools = new ArrayList<>();
+    /**
+     * Adds a tool unless another server already exposes the same name. Server and tool names may both contain dots, so
+     * {@code a} with tool {@code b.c} and {@code a.b} with tool {@code c} are both {@code a.b.c}; registering either
+     * would let a call meant for one reach the other.
+     */
+    private static void expose(Map<String, ExposedTool> exposed, ExposedTool tool, List<String> errors) {
+        String name = tool.tool().name();
+        ExposedTool existing = exposed.putIfAbsent(name, tool);
+        if (existing != null) {
+            errors.add("Tool name '" + name + "' stands for '" + existing.target().localName() + "' of MCP server '"
+                    + existing.target().serverName() + "' and for '" + tool.target().localName()
+                    + "' of MCP server '" + tool.target().serverName() + "'");
+        }
+    }
+
+    private List<ExposedTool> serverTools(McpCallTemplate template, McpSessions.Target target) {
+        String serverName = target.serverName();
+        String prefix = serverName + NAME_SEPARATOR;
+        List<ExposedTool> tools = new ArrayList<>();
         Set<String> toolNames = new HashSet<>();
         for (McpSchema.Tool tool : sessions.call(target, true, client -> client.listTools().tools())) {
             toolNames.add(tool.name());
-            tools.add(new Tool(prefix + tool.name(), Objects.requireNonNullElse(tool.description(), ""), schema(tool
-                    .inputSchema()), schema(tool.outputSchema()), List.of(), null, template));
+            tools.add(new ExposedTool(new Tool(prefix + tool.name(), Objects.requireNonNullElse(tool.description(), ""),
+                    schema(tool.inputSchema()), schema(tool.outputSchema()), List.of(), null, template),
+                    new McpToolTarget(serverName, tool.name(), null)));
         }
         if (!template.registerResourcesAsTools()) {
             return tools;
@@ -157,11 +190,12 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
             String name = RESOURCE_PREFIX + resource.name();
             if (toolNames.contains(name)) {
                 LOG.warn("Resource '{}' of MCP server '{}' is not registered because the server has a tool named '{}'",
-                        resource.name(), target.serverName(), name);
+                        resource.name(), serverName, name);
                 continue;
             }
-            tools.add(new Tool(prefix + name, resourceDescription(resource), JsonSchema.of(Map.of("type", "object",
-                    "properties", Map.of())), JsonSchema.empty(), List.of(), null, template));
+            tools.add(new ExposedTool(new Tool(prefix + name, resourceDescription(resource), JsonSchema.of(Map.of(
+                    "type", "object", "properties", Map.of())), JsonSchema.empty(), List.of(), null, template),
+                    new McpToolTarget(serverName, name, resource)));
         }
         return tools;
     }
@@ -169,33 +203,37 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
     /** Releases the sessions of the manual. */
     @Override
     public void deregisterManual(UtcpClient caller, CallTemplate manualCallTemplate) {
+        registeredTools.remove(manualCallTemplate.name());
         sessions.release(manualCallTemplate.name());
     }
 
     /**
-     * Calls a tool, or reads a resource registered as a tool.
+     * Calls a tool, or reads a resource registered as a tool, on the server that listed it when the manual was
+     * registered.
      *
      * @return the converted result
-     * @throws IllegalArgumentException if the call template is not an {@link McpCallTemplate}, or the tool name does
-     *     not name a server of the template or a resource of the server
+     * @throws IllegalArgumentException if the call template is not an {@link McpCallTemplate}, the tool name is not one
+     *     this protocol registered for the manual, or the template no longer has the tool's server
      * @throws UtcpException if the server answers with an error, the tool reports a failure, or the session fails
      */
     @Override
     public @Nullable Object callTool(UtcpClient caller, String toolName, Map<String, ?> toolArgs,
             CallTemplate toolCallTemplate) {
         McpCallTemplate template = mcpTemplate(toolCallTemplate);
-        String qualified = withoutManualPrefix(toolName, template.name());
-        String serverName = serverName(template, qualified, toolName);
-        String localName = qualified.substring(serverName.length() + 1);
-        McpSessions.Target target = target(caller, template, serverName, Objects.requireNonNull(template
-                .mcpServers().get(serverName)));
+        McpToolTarget registered = registeredTarget(template, toolName);
+        String serverName = registered.serverName();
+        McpServerConfig server = template.mcpServers().get(serverName);
+        if (server == null) {
+            throw new IllegalArgumentException("Tool '" + toolName + "' belongs to MCP server '" + serverName
+                    + "', which manual '" + template.name() + "' no longer configures");
+        }
+        McpSessions.Target target = target(caller, template, serverName, server);
         try {
-            Optional<McpSchema.Resource> resource = resourceFor(template, target, localName);
-            if (resource.isPresent()) {
-                McpSchema.Resource readTarget = resource.get();
-                return converter.resourceResult(sessions.call(target, true, client -> client.readResource(readTarget)));
+            McpSchema.Resource resource = registered.resource();
+            if (resource != null) {
+                return converter.resourceResult(sessions.call(target, true, client -> client.readResource(resource)));
             }
-            McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder(localName)
+            McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder(registered.localName())
                     .arguments(arguments(toolArgs))
                     .build();
             return converter.toolResult(sessions.call(target, false, client -> client.callTool(request)), toolName);
@@ -223,42 +261,11 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
         sessions.close();
     }
 
-    /** Returns the resource a tool name refers to when the template registers resources as tools. */
-    private Optional<McpSchema.Resource> resourceFor(McpCallTemplate template, McpSessions.Target target,
-            String localName) {
-        if (!template.registerResourcesAsTools() || !localName.startsWith(RESOURCE_PREFIX)) {
-            return Optional.empty();
-        }
-        return resourceTarget(target, localName);
-    }
-
     private static String withoutManualPrefix(String toolName, String manualName) {
         if (!toolName.startsWith(manualName + NAME_SEPARATOR)) {
             return toolName;
         }
         return toolName.substring(manualName.length() + 1);
-    }
-
-    /**
-     * Finds the resource a {@code resource_} tool name refers to. A tool of the server with exactly that name takes
-     * precedence, because registration skipped the resource in that case.
-     */
-    private Optional<McpSchema.Resource> resourceTarget(McpSessions.Target target, String localName) {
-        String resourceName = localName.substring(RESOURCE_PREFIX.length());
-        Optional<McpSchema.Resource> resource = sessions.call(target, true, McpCommunicationProtocol::resources)
-                .stream()
-                .filter(candidate -> resourceName.equals(candidate.name()))
-                .findFirst();
-        if (resource.isEmpty()) {
-            return resource;
-        }
-        boolean shadowed = sessions.call(target, true, client -> client.listTools().tools())
-                .stream()
-                .anyMatch(tool -> localName.equals(tool.name()));
-        if (shadowed) {
-            return Optional.empty();
-        }
-        return resource;
     }
 
     private static List<McpSchema.Resource> resources(McpSyncClient client) {
@@ -284,24 +291,17 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
     }
 
     /**
-     * Returns the server a tool name starts with. Server and tool names may both contain dots, so the longest
-     * configured server name followed by a dot wins.
+     * Returns what a tool name was registered for. The client passes {@code manual.server.tool}; the server is not
+     * re-derived from the name, because a server name can be a dot-prefix of another.
      */
-    private static String serverName(McpCallTemplate template, String qualified, String toolName) {
-        String match = null;
-        for (String candidate : template.mcpServers().keySet()) {
-            boolean prefix = qualified.startsWith(candidate + NAME_SEPARATOR)
-                    && qualified.length() > candidate.length() + 1;
-            if (prefix && (match == null || candidate.length() > match.length())) {
-                match = candidate;
-            }
+    private McpToolTarget registeredTarget(McpCallTemplate template, String toolName) {
+        String exposedName = withoutManualPrefix(toolName, template.name());
+        McpToolTarget registered = registeredTools.getOrDefault(template.name(), Map.of()).get(exposedName);
+        if (registered == null) {
+            throw new IllegalArgumentException("Tool '" + toolName + "' is not a registered tool of manual '"
+                    + template.name() + "'");
         }
-        if (match == null) {
-            throw new IllegalArgumentException("Tool '" + toolName + "' does not name a server of manual '"
-                    + template.name() + "'; expected 'server.tool' with a server in " + template.mcpServers()
-                            .keySet());
-        }
-        return match;
+        return registered;
     }
 
     private static McpCallTemplate mcpTemplate(CallTemplate callTemplate) {
@@ -329,6 +329,20 @@ public final class McpCommunicationProtocol implements CommunicationProtocol {
 
     private static Map<String, Object> arguments(Map<String, ?> toolArgs) {
         return new LinkedHashMap<>(toolArgs);
+    }
+
+    /**
+     * The server and the MCP name an exposed tool name stands for.
+     *
+     * @param serverName the configured server name
+     * @param localName the tool name on the server, or {@code resource_<name>} for a resource
+     * @param resource the resource to read, or {@code null} for a tool
+     */
+    private record McpToolTarget(String serverName, String localName, McpSchema.@Nullable Resource resource) {
+    }
+
+    /** A tool to register and what its name stands for. */
+    private record ExposedTool(Tool tool, McpToolTarget target) {
     }
 
     private static String errorCode(McpError error) {

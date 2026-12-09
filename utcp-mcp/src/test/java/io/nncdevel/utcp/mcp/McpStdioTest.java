@@ -196,12 +196,14 @@ class McpStdioTest {
     }
 
     @Test
-    void callTool_concurrentFirstCalls_shareOneSession() throws Exception {
+    void callTool_concurrentFirstCallsWithANewConfiguration_shareOneSession() throws Exception {
         McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(), REGISTRY
                 .jsonCodec());
-        McpCallTemplate template = template(manual("parallel", "test", false, Map.of()));
+        protocol.registerManual(client, template(manual("parallel", "test", false, Map.of())));
+        McpCallTemplate reconfigured = template(manual("parallel", "test", false, Map.of("env", Map.of("CONFIGURED",
+                "changed"))));
         try {
-            assertThat(processIdsOfConcurrentCalls(protocol, template, 6)).hasSize(1);
+            assertThat(processIdsOfConcurrentCalls(protocol, reconfigured, 6)).hasSize(1);
         } finally {
             protocol.close();
         }
@@ -212,9 +214,11 @@ class McpStdioTest {
             throws Exception {
         McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(), REGISTRY
                 .jsonCodec());
+        McpCallTemplate original = template(manual("reconf", "test", false, Map.of("env", Map.of("CONFIGURED",
+                "before"))));
+        protocol.registerManual(client, original);
         try {
-            Map<?, ?> before = process(protocol, template(manual("reconf", "test", false, Map.of("env", Map.of(
-                    "CONFIGURED", "before")))));
+            Map<?, ?> before = process(protocol, original);
             Map<?, ?> after = process(protocol, template(manual("reconf", "test", false, Map.of("env", Map.of(
                     "CONFIGURED", "after")))));
 
@@ -270,6 +274,7 @@ class McpStdioTest {
                 .jsonCodec());
         McpCallTemplate template = (McpCallTemplate) REGISTRY.callTemplateFromMap(manual("local", "test", false, Map
                 .of()));
+        protocol.registerManual(client, template);
 
         protocol.close();
 
@@ -306,15 +311,76 @@ class McpStdioTest {
     }
 
     @Test
-    void callTool_unknownServer_isRejected() {
+    void callTool_nameNotRegisteredByTheProtocol_isRejected() {
         McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(), REGISTRY
                 .jsonCodec());
         McpCallTemplate template = (McpCallTemplate) REGISTRY.callTemplateFromMap(manual("local", "test", false, Map
                 .of()));
-        assertThatThrownBy(() -> protocol.callTool(client, "local.other.echo", Map.of(), template))
+        assertThatThrownBy(() -> protocol.callTool(client, "local.test.echo", Map.of(), template))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("does not name a server");
+                .hasMessage("Tool 'local.test.echo' is not a registered tool of manual 'local'");
         protocol.close();
+    }
+
+    @Test
+    void callTool_afterDeregistration_isRejected() {
+        try (UtcpClient own = Utcp.createClient(rootDir, UtcpClientConfig.defaults(), REGISTRY);
+                McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(),
+                        REGISTRY.jsonCodec())) {
+            McpCallTemplate template = template(manual("gone", "test", false, Map.of()));
+            protocol.registerManual(own, template);
+
+            protocol.deregisterManual(own, template);
+
+            assertThatThrownBy(() -> protocol.callTool(own, "gone.test.echo", Map.of("message", "x"), template))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Tool 'gone.test.echo' is not a registered tool of manual 'gone'");
+        }
+    }
+
+    @Test
+    void callTool_serverRemovedFromTheTemplateAfterRegistration_isRejected() {
+        try (McpCommunicationProtocol protocol = new McpCommunicationProtocol(REGISTRY.httpClientFactory(), REGISTRY
+                .jsonCodec())) {
+            protocol.registerManual(client, template(manual("moved", "test", false, Map.of())));
+            McpCallTemplate renamedServer = template(manual("moved", "renamed", false, Map.of()));
+
+            assertThatThrownBy(() -> protocol.callTool(client, "moved.test.echo", Map.of("message", "x"),
+                    renamedServer))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Tool 'moved.test.echo' belongs to MCP server 'test', which manual 'moved' no longer"
+                            + " configures");
+        }
+    }
+
+    @Test
+    void callTool_toolWhoseNameStartsWithAnotherServerName_callsTheServerThatListedIt() {
+        try (UtcpClient own = Utcp.createClient(rootDir, UtcpClientConfig.defaults(), REGISTRY)) {
+            RegisterManualResult result = own.registerManual(REGISTRY.callTemplateFromMap(manualWithServers("prefix",
+                    Map.of("a", serverEntry(DottedToolTestServer.class, "server a"), "a.b", serverEntry(
+                            StdioTestServer.class, "server a.b")))));
+            assertThat(result.success()).as(String.valueOf(result.errors())).isTrue();
+
+            assertThat(own.callTool("prefix.a.b.identify", Map.of())).isEqualTo("server a");
+        }
+    }
+
+    @Test
+    void registerManual_twoServersExposingTheSameToolName_failsNamingBothTools() {
+        try (UtcpClient own = Utcp.createClient(rootDir, UtcpClientConfig.defaults(), REGISTRY)) {
+            Map<String, Object> servers = new LinkedHashMap<>();
+            servers.put("a", serverEntry(DottedToolTestServer.class, "server a"));
+            servers.put("a.b", serverEntry(DottedToolTestServer.class, "server a.b"));
+
+            RegisterManualResult result = own.registerManual(REGISTRY.callTemplateFromMap(manualWithServers(
+                    "colliding", servers)));
+
+            assertThat(result.success()).isFalse();
+            assertThat(result.errors()).containsExactly("Tool name 'a.b.identify' stands for 'b.identify' of MCP"
+                    + " server 'a' and for 'identify' of MCP server 'a.b'");
+            assertThatThrownBy(() -> own.callTool("colliding.a.b.identify", Map.of()))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     private static UtcpRegistry registryWithTimeout(Duration timeout) {
@@ -377,6 +443,23 @@ class McpStdioTest {
 
     private static Map<?, ?> serversOf(Map<String, Object> manual) {
         return (Map<?, ?>) ((Map<?, ?>) manual.get("config")).get("mcpServers");
+    }
+
+    /** Returns a manual call template with the given servers and without resources as tools. */
+    private static Map<String, Object> manualWithServers(String name, Map<String, Object> servers) {
+        Map<String, Object> manual = new LinkedHashMap<>();
+        manual.put("name", name);
+        manual.put("call_template_type", "mcp");
+        manual.put("config", Map.of("mcpServers", servers));
+        return manual;
+    }
+
+    /** Returns a server entry running the main class with {@code CONFIGURED} set to the given value. */
+    private static Map<String, Object> serverEntry(Class<?> mainClass, String configured) {
+        return Map.of("command", Path.of(System.getProperty("java.home"), "bin", "java").toString(), "args", List.of(
+                "-cp", System.getProperty("java.class.path"), mainClass.getName()), "env",
+                Map.of("CONFIGURED",
+                        configured));
     }
 
     /**

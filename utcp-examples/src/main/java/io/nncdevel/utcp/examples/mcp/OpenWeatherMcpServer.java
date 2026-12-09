@@ -9,6 +9,7 @@ import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.nncdevel.utcp.examples.owm.OpenWeatherApiException;
 import io.nncdevel.utcp.examples.owm.OpenWeatherClient;
+import io.nncdevel.utcp.exception.UtcpSecurityException;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.util.List;
@@ -124,7 +125,8 @@ public final class OpenWeatherMcpServer {
         try {
             String json = call.apply(Objects.requireNonNullElse(arguments, Map.of()));
             return McpSchema.CallToolResult.builder().addContent(McpSchema.TextContent.builder(json).build()).build();
-        } catch (IllegalArgumentException | OpenWeatherApiException | UncheckedIOException e) {
+        } catch (IllegalArgumentException | OpenWeatherApiException | UncheckedIOException
+                | UtcpSecurityException e) {
             return McpSchema.CallToolResult.builder()
                     .addContent(McpSchema.TextContent.builder(String.valueOf(e.getMessage())).build())
                     .isError(true)

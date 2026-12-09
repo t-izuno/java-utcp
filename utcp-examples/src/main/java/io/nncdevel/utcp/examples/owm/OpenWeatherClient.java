@@ -5,6 +5,7 @@ import io.nncdevel.utcp.security.SecureHttpClient;
 import io.nncdevel.utcp.security.TrustBoundary;
 import io.nncdevel.utcp.spi.DefaultHttpClientFactory;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -41,6 +42,9 @@ public final class OpenWeatherClient {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
     private static final int STATUS_OK_MIN = 200;
     private static final int STATUS_OK_MAX = 299;
+
+    /** The longest response body read, in bytes; the library caps HTTP responses at the same 16 MiB. */
+    private static final int MAX_BODY_SIZE = 16 * 1024 * 1024;
 
     private final SecureHttpClient http;
     private final String baseUrl;
@@ -87,7 +91,7 @@ public final class OpenWeatherClient {
      *     ({@code standard})
      * @return the JSON response body
      * @throws OpenWeatherApiException if the API answers with a status other than 2xx
-     * @throws UncheckedIOException if the request cannot be sent
+     * @throws UncheckedIOException if the request cannot be sent or the response is longer than 16 MiB
      */
     public String currentWeather(String lat, String lon, @Nullable String units) {
         return get("/data/2.5/weather", "lat", lat, "lon", lon, "units", units);
@@ -103,7 +107,7 @@ public final class OpenWeatherClient {
      * @param count the number of 3 hour steps, or {@code null} for all of them
      * @return the JSON response body
      * @throws OpenWeatherApiException if the API answers with a status other than 2xx
-     * @throws UncheckedIOException if the request cannot be sent
+     * @throws UncheckedIOException if the request cannot be sent or the response is longer than 16 MiB
      */
     public String forecast(String lat, String lon, @Nullable String units, @Nullable String count) {
         return get("/data/2.5/forecast", "lat", lat, "lon", lon, "units", units, "cnt", count);
@@ -116,7 +120,7 @@ public final class OpenWeatherClient {
      * @param limit the maximum number of places, or {@code null} for the API default
      * @return the JSON response body, an array
      * @throws OpenWeatherApiException if the API answers with a status other than 2xx
-     * @throws UncheckedIOException if the request cannot be sent
+     * @throws UncheckedIOException if the request cannot be sent or the response is longer than 16 MiB
      */
     public String directGeocoding(String query, @Nullable String limit) {
         return get("/geo/1.0/direct", "q", query, "limit", limit);
@@ -130,7 +134,7 @@ public final class OpenWeatherClient {
      * @param limit the maximum number of places, or {@code null} for the API default
      * @return the JSON response body, an array
      * @throws OpenWeatherApiException if the API answers with a status other than 2xx
-     * @throws UncheckedIOException if the request cannot be sent
+     * @throws UncheckedIOException if the request cannot be sent or the response is longer than 16 MiB
      */
     public String reverseGeocoding(String lat, String lon, @Nullable String limit) {
         return get("/geo/1.0/reverse", "lat", lat, "lon", lon, "limit", limit);
@@ -154,16 +158,36 @@ public final class OpenWeatherClient {
                 .header("Accept", "application/json")
                 .GET()
                 .build();
-        HttpResponse<String> response = send(request, path);
+        HttpResponse<InputStream> response = send(request, path);
+        String body = readBody(response, path);
         if (response.statusCode() < STATUS_OK_MIN || response.statusCode() > STATUS_OK_MAX) {
-            throw new OpenWeatherApiException(response.statusCode(), response.body());
+            throw new OpenWeatherApiException(response.statusCode(), body);
         }
-        return response.body();
+        return body;
     }
 
-    private HttpResponse<String> send(HttpRequest request, String path) {
+    /**
+     * Reads at most {@value #MAX_BODY_SIZE} bytes of the body; reading it whole into a string, as
+     * {@code BodyHandlers.ofString} does, would let a server make the client buffer any amount.
+     */
+    private static String readBody(HttpResponse<InputStream> response, String path) {
+        byte[] bytes;
+        try (InputStream in = response.body()) {
+            bytes = in.readNBytes(MAX_BODY_SIZE + 1);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read the response of OpenWeatherMap " + path + ": "
+                    + e.getMessage(), e);
+        }
+        if (bytes.length > MAX_BODY_SIZE) {
+            String message = "The response of OpenWeatherMap " + path + " is longer than " + MAX_BODY_SIZE + " bytes";
+            throw new UncheckedIOException(message, new IOException(message));
+        }
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    private HttpResponse<InputStream> send(HttpRequest request, String path) {
         try {
-            return http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8),
+            return http.send(request, HttpResponse.BodyHandlers.ofInputStream(),
                     new CredentialLocations(Set.of(), Set.of(API_KEY_PARAMETER)), "OpenWeatherMap " + path);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot call OpenWeatherMap " + path + ": " + e.getMessage(), e);

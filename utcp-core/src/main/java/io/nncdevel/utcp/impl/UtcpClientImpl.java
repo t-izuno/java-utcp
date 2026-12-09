@@ -10,6 +10,7 @@ import io.nncdevel.utcp.data.UtcpClientConfig;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.exception.UtcpProtocolCloseException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
+import io.nncdevel.utcp.security.TrustBoundary;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
 import io.nncdevel.utcp.spi.ConcurrentToolRepository;
 import io.nncdevel.utcp.spi.ManualNames;
@@ -17,6 +18,7 @@ import io.nncdevel.utcp.spi.ToolPostProcessor;
 import io.nncdevel.utcp.spi.ToolSearchStrategy;
 import io.nncdevel.utcp.spi.VariableSubstitutor;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -58,6 +60,10 @@ import org.slf4j.LoggerFactory;
  * first use for this client and closed by {@link #close()}. After {@link #close()}, registering manuals, calling tools,
  * and anything else that needs a protocol created from a factory throw {@link IllegalStateException} instead of
  * creating protocols that nothing would close.</li>
+ * <li>For a manual whose {@linkplain RegisterManualResult#discoveryUrl() discovery URL} is not loopback, a tool call
+ * whose call template names a loopback endpoint after variable substitution is refused with
+ * {@link io.nncdevel.utcp.exception.UtcpSecurityException} before the protocol is asked: the registration check of
+ * the protocol sees the variable references only. Endpoints that arguments complete are the protocol's to check.</li>
  * <li>A {@link UtcpException} or {@link UncheckedIOException} thrown by a protocol while fetching a manual is logged
  * and reported as a failed result, as the protocol contract asks protocols to do themselves. Other runtime exceptions
  * are programming errors and propagate.</li>
@@ -84,6 +90,11 @@ public final class UtcpClientImpl implements UtcpClient {
     @SharedMutableState(reason = "Names of manuals being registered by this client, a concurrent set so that concurrent "
             + "registrations of the same name are rejected.")
     private final Set<String> manualsInRegistration = ConcurrentHashMap.newKeySet();
+    @SharedMutableState(reason = "The discovery URL of each manual fetched over the network, by manual name, read on "
+            + "every tool call. A concurrent map because registrations and calls run on several threads. An entry is "
+            + "written before the manual's tools are saved and dropped only when a manual of the same name is saved "
+            + "without one, so a call never sees a remote manual's tools without its URL.")
+    private final Map<String, URI> discoveryUrls = new ConcurrentHashMap<>();
     @SharedMutableState(reason = "Set once by close(); protocol creation checks it so that a tool call racing with "
             + "close() cannot leave an unclosed protocol behind.")
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -229,9 +240,16 @@ public final class UtcpClientImpl implements UtcpClient {
                 return result;
             }
             List<Tool> tools = allowedTools(template, result.manual().tools(), manualName);
+            URI discoveryUrl = result.discoveryUrl();
             RegisterManualResult registered = new RegisterManualResult(template, result.manual().withTools(tools),
-                    true, result.errors());
+                    true, result.errors(), discoveryUrl);
+            if (discoveryUrl != null) {
+                discoveryUrls.put(manualName, discoveryUrl);
+            }
             repository.saveManual(template, registered.manual());
+            if (discoveryUrl == null) {
+                discoveryUrls.remove(manualName);
+            }
             return registered;
         } finally {
             manualsInRegistration.remove(manualName);
@@ -328,6 +346,8 @@ public final class UtcpClientImpl implements UtcpClient {
             return false;
         }
         boolean removed = repository.removeManual(normalized);
+        // The discovery URL stays: dropping it here would let a call that read a tool just before the removal skip the
+        // loopback check. The next registration of the name replaces it.
         protocol(template.get().callTemplateType()).deregisterManual(this, template.get());
         return removed;
     }
@@ -372,6 +392,11 @@ public final class UtcpClientImpl implements UtcpClient {
         }
         CallTemplate toolCallTemplate = substituteCallTemplate(registry.callTemplateToMap(tool.toolCallTemplate()),
                 manualName);
+        URI discoveryUrl = discoveryUrls.get(manualName);
+        if (discoveryUrl != null) {
+            TrustBoundary.requireNoLoopbackDeclarations(discoveryUrl, TrustBoundary.declaredEndpoints(registry
+                    .callTemplateToMap(toolCallTemplate)), "tool '" + toolName + "' after variable substitution");
+        }
         return new PreparedCall(tool, manualCallTemplate, toolCallTemplate, protocol(toolType));
     }
 

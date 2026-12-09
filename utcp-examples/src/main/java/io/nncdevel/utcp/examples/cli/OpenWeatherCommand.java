@@ -2,7 +2,9 @@ package io.nncdevel.utcp.examples.cli;
 
 import io.nncdevel.utcp.examples.owm.OpenWeatherApiException;
 import io.nncdevel.utcp.examples.owm.OpenWeatherClient;
+import io.nncdevel.utcp.data.UtcpVersion;
 import io.nncdevel.utcp.examples.support.SampleSetup;
+import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.json.JacksonJsonCodec;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
@@ -23,17 +25,15 @@ import java.util.Objects;
  * Usage: {@code OpenWeatherCommand <subcommand> <arguments...>}
  * <ul>
  * <li>{@code manual}: writes the UTCP manual that describes the subcommands below as {@code cli} tools.</li>
- * <li>{@code direct_geocoding 
- * 
-<q> <limit>}</li>
+ * <li>{@code direct_geocoding <q> <limit>}</li>
  * <li>{@code reverse_geocoding <lat> <lon> <limit>}</li>
  * <li>{@code current_weather <lat> <lon> <units>}</li>
  * <li>{@code forecast <lat> <lon> <units> <cnt>}</li>
  * </ul>
  * The API key and the base URL are read from the environment variables {@value OpenWeatherClient#API_KEY_ENV} and
  * {@value OpenWeatherClient#BASE_URL_ENV}, never from the arguments, so they do not appear in the process list. The
- * exit status is 0 on success, 1 when OpenWeatherMap answers with an error or cannot be reached, and 2 for a usage
- * error; errors are written to standard error, which the {@code cli} protocol returns as the tool result.
+ * exit status is 0 on success, 1 when OpenWeatherMap answers with an error, cannot be reached, or redirects outside the
+ * trust boundary, and 2 for a usage error, a missing setting, or a base URL outside the trust boundary; errors are written to standard error, which the {@code cli} protocol returns as the tool result.
  *
  * <p>
  * The command is a Java program rather than a shell script around {@code curl}, so it needs nothing beyond the JDK that
@@ -110,20 +110,29 @@ public final class OpenWeatherCommand {
             err.println(usage());
             return EXIT_USAGE;
         }
-        List<String> values = args.subList(1, args.size());
+        OpenWeatherClient client;
         try {
-            OpenWeatherClient client = OpenWeatherClient.fromEnvironment(environment);
-            out.println(switch (args.get(0)) {
+            client = OpenWeatherClient.fromEnvironment(environment);
+        } catch (IllegalArgumentException | UtcpSecurityException e) {
+            // A missing variable or a base URL outside the trust boundary is a mistake in the settings.
+            err.println(e.getMessage());
+            return EXIT_USAGE;
+        }
+        return call(client, args.get(0), args.subList(1, args.size()), out, err);
+    }
+
+    private static int call(OpenWeatherClient client, String subcommand, List<String> values, PrintStream out,
+            PrintStream err) {
+        try {
+            out.println(switch (subcommand) {
                 case "direct_geocoding" -> client.directGeocoding(values.get(0), values.get(1));
                 case "reverse_geocoding" -> client.reverseGeocoding(values.get(0), values.get(1), values.get(2));
                 case "current_weather" -> client.currentWeather(values.get(0), values.get(1), values.get(2));
                 default -> client.forecast(values.get(0), values.get(1), values.get(2), values.get(3));
             });
             return EXIT_OK;
-        } catch (IllegalArgumentException e) {
-            err.println(e.getMessage());
-            return EXIT_USAGE;
-        } catch (OpenWeatherApiException | UncheckedIOException e) {
+        } catch (OpenWeatherApiException | UncheckedIOException | UtcpSecurityException e) {
+            // UtcpSecurityException here is a redirect the trust boundary refused: the server's doing, not a usage error.
             err.println(e.getMessage());
             return EXIT_API_ERROR;
         }
@@ -173,7 +182,7 @@ public final class OpenWeatherCommand {
                         Map.of("lat", numberProperty("Latitude"), "lon", numberProperty("Longitude"), "units",
                                 unitsProperty(), "cnt", integerProperty("Number of 3 hour steps")),
                         toolEnvironment));
-        return Map.of("utcp_version", "1.1.0", "manual_version", "1.0.0", "tools", tools);
+        return Map.of("utcp_version", UtcpVersion.SPEC_VERSION, "manual_version", "1.0.0", "tools", tools);
     }
 
     private static Map<String, Object> tool(String name, String description, List<String> tags,

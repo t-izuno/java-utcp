@@ -125,3 +125,54 @@ The tests start a stub of the four OpenWeatherMap APIs on `127.0.0.1` and run ev
 ```bash
 ./mvnw verify -pl utcp-examples -am
 ```
+
+## Let a local LLM call the tools
+
+`io.nncdevel.utcp.examples.agent.OllamaAgentSample` lets a local LLM served by [Ollama](https://ollama.com) answer a weather question with the tools of the UTCP manual `openweather/openweather-manual.json`.
+The tools are the manual's `http` tools, as in the file manual sample.
+It shows how an application hands UTCP tools to a model (`ToolCallingAgent`):
+
+- It searches the registered tools with the question (`searchTools`) and passes each tool's name, description, and `inputs` JSON schema to the Ollama [`/api/chat`](https://github.com/ollama/ollama/blob/main/docs/api.md) endpoint as a tool definition.
+- While the model answers with `tool_calls`, it runs each call with `callTool` and sends the result back as a `tool` message, until the model gives a final answer.
+- Tool names are passed unchanged: Ollama accepts names with a dot such as `openweather.current_weather`.
+
+### Prerequisites for the LLM sample
+
+- Ollama installed and running (`ollama serve`, or the desktop app), listening on `http://127.0.0.1:11434`
+- A model that supports tool calling, pulled once; the default is `qwen3:14b`:
+
+  ```bash
+  ollama pull qwen3:14b
+  ```
+
+- The library modules installed (see [Build](#build))
+
+### Run the LLM sample
+
+Pass the question as the arguments; leave out apostrophes, which `exec.args` treats as quotes.
+With `--stub` first, the tools call a local stub that knows only Tokyo, London, and New York, and no API key is needed:
+
+```bash
+./mvnw -q -pl utcp-examples exec:java \
+    -Dexec.mainClass=io.nncdevel.utcp.examples.agent.OllamaAgentSample \
+    -Dexec.args="--stub Will it rain in London tomorrow?"
+```
+
+Without `--stub`, the tools call the real OpenWeatherMap API with the key from `utcp-examples/.env`, like the other samples.
+`OLLAMA_MODEL` selects another model, and `OLLAMA_BASE_URL` another Ollama server (`https`, or `http` to a loopback address only):
+
+```bash
+OLLAMA_MODEL=gpt-oss:20b ./mvnw -q -pl utcp-examples exec:java \
+    -Dexec.mainClass=io.nncdevel.utcp.examples.agent.OllamaAgentSample \
+    -Dexec.args="--stub 東京の今の天気は？"
+```
+
+The sample prints the tool calls and the answer:
+
+```text
+Model: qwen3:14b
+Question: Will it rain in London tomorrow?
+Tool call: openweather.direct_geocoding {q=London,GB, limit=1}
+Tool call: openweather.forecast {lat=51.5085, lon=-0.1257, units=metric}
+Answer: ...
+```

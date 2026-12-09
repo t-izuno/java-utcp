@@ -34,7 +34,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -58,19 +57,18 @@ import org.jspecify.annotations.Nullable;
  * UTCP manual. Tools without a {@code tool_call_template} use the manual call template. The connection is closed
  * afterwards. A manual discovered from a non-loopback origin may not declare loopback tool or token URLs
  * ({@code docs/security.md}).
- * <li><b>Tool calls</b> send one message built from the {@code message} template and return the next message,
- * converted by {@code response_format}. Without a template the arguments are sent as one JSON object; a string
- * template is filled by {@link ArgumentPlaceholders#replaceInText}, and an object template by
+ * <li><b>Tool calls</b> send one message built from the {@code message} template and return the next message, converted
+ * by {@code response_format}. Without a template the arguments are sent as one JSON object; a string template is filled
+ * by {@link ArgumentPlaceholders#replaceInText}, and an object template by
  * {@link ArgumentPlaceholders#replaceInJsonValue} and then written as JSON, so the JSON writer escapes every inserted
- * string. Arguments named in {@code header_fields} become
- * handshake headers and are left out of the default message.
+ * string. Arguments named in {@code header_fields} become handshake headers and are left out of the default message.
  * <li><b>Streaming calls</b> open a dedicated connection, send the message, and yield every message until the server
  * closes the connection. Closing the stream closes the connection.
  * </ul>
  *
  * <p>
- * A message may be at most 16 MiB long (see {@link WebSocketSession}); a tool call returns one message, so this is
- * also the limit of its whole response. A streaming call applies it to each message.
+ * A message may be at most 16 MiB long (see {@link WebSocketSession}); a tool call returns one message, so this is also
+ * the limit of its whole response. A streaming call applies it to each message.
  *
  * <p>
  * A thread interrupted during a call gets a {@link UtcpException} with its interrupt status set again; the connection

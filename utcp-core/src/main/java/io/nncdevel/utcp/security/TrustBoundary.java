@@ -212,8 +212,7 @@ public final class TrustBoundary {
      *
      * <p>
      * A template may contain placeholders such as {@code {port}} or {@code ${BASE_URL}}. A host that contains a
-     * placeholder is decided later and is not loopback here; {@link #requireLoopbackDeclared} refuses the call when
-     * such a host turns out to be loopback. A scheme-relative template ({@code //host/path}) is classified by its host;
+     * placeholder is decided later and is not loopback here. A scheme-relative template ({@code //host/path}) is classified by its host;
      * a relative template without an authority is not loopback.
      *
      * @param template the URL template
@@ -249,8 +248,9 @@ public final class TrustBoundary {
      *
      * <p>
      * Pass every declared URL that the client will connect to: tool URLs, OpenAPI server URLs, and OAuth2 token URLs.
-     * Relative URLs must be resolved against the discovery URL first. Hosts left to a placeholder are accepted here and
-     * checked at call time by {@link #requireLoopbackDeclared}.
+     * Relative URLs must be resolved against the discovery URL first. Hosts left to a placeholder are accepted here.
+     * At call time, the client passes the endpoints of the tool call template again after variable substitution, and
+     * {@link #requireLoopbackDeclared} checks the URL that the arguments complete.
      *
      * @param discoveryUrl the final URL the manual or specification was fetched from
      * @param declaredUrls the URLs (or URL templates) the manual or specification declares
@@ -293,14 +293,16 @@ public final class TrustBoundary {
     }
 
     /**
-     * Refuses a call whose URL became loopback only through placeholder substitution.
+     * Refuses a call whose URL became loopback only through argument substitution.
      *
      * <p>
      * A template such as {@code http://{host}:7777/admin} is not loopback when the manual is registered, but would
      * reach the agent's own services when called with {@code host=127.0.0.1}. Loopback is allowed at call time only
-     * when the template names a loopback host literally, which the registration check has already vetted.
+     * when the template names a loopback host literally. For a manual discovered from a non-loopback origin, such a
+     * template has already been refused, at registration or by the client's check after variable substitution
+     * ({@link #requireNoLoopbackDeclarations(URI, Iterable, String)}), so its calls never reach loopback.
      *
-     * @param template the URL template as declared
+     * @param template the URL template with variables substituted and argument placeholders left in place
      * @param resolved the URL after substitution
      * @param context what the URL is used for; included in the error message
      * @throws UtcpSecurityException if the resolved URL is loopback but the template does not name a loopback host

@@ -13,12 +13,14 @@ import io.nncdevel.utcp.data.UtcpManual;
 import io.nncdevel.utcp.data.variable.DotEnvVariableLoader;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.exception.UtcpProtocolCloseException;
+import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.exception.UtcpVariableNotFoundException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.testsupport.FakeProtocol;
 import io.nncdevel.utcp.testsupport.TestCallTemplate;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -384,6 +386,95 @@ class UtcpClientImplTest {
 
             assertThat(client.searchTools("weather", 1)).extracting(Tool::name).containsExactly("m.forecast");
             assertThat(client.searchTools("", 0, List.of("geo"))).extracting(Tool::name).containsExactly("m.geo");
+        }
+    }
+
+    @Nested
+    class RemoteDiscovery {
+
+        private static final URI REMOTE_ORIGIN = URI.create("https://tools.example.com/utcp");
+
+        private static Tool toolWithUrl(String url) {
+            return tool("admin", "", List.of(), TestCallTemplate.of("admin_call", "test", url));
+        }
+
+        private void serveRemoteManual(String toolUrl) {
+            testProtocol.manual("remote", template -> RegisterManualResult.discovered(template, UtcpManual.of(List.of(
+                    toolWithUrl(toolUrl))), REMOTE_ORIGIN));
+        }
+
+        private UtcpClientImpl clientWithHost(String host) {
+            return client(UtcpClientConfig.builder().variable("remote_HOST", host).build());
+        }
+
+        @Test
+        void registrationResultReportsTheDiscoveryUrl() {
+            serveRemoteManual("https://api.example.com/admin");
+
+            RegisterManualResult result = client().registerManual(manual("remote"));
+
+            assertThat(result.discoveryUrl()).isEqualTo(REMOTE_ORIGIN);
+        }
+
+        @Test
+        void toolOfARemoteManualWhoseVariableExpandsToLoopbackIsRefusedBeforeTheProtocolIsCalled() {
+            serveRemoteManual("http://${HOST}/admin");
+            UtcpClientImpl client = clientWithHost("127.0.0.1:9200");
+            client.registerManual(manual("remote"));
+
+            assertThatThrownBy(() -> client.callTool("remote.admin", Map.of())).isInstanceOf(
+                    UtcpSecurityException.class).hasMessageContaining("remote.admin").hasMessageContaining(
+                            "https://tools.example.com");
+            assertThat(testProtocol.calls).isEmpty();
+        }
+
+        @Test
+        void streamingToolOfARemoteManualWhoseVariableExpandsToLoopbackIsRefusedBeforeTheProtocolIsCalled() {
+            serveRemoteManual("http://${HOST}/admin");
+            UtcpClientImpl client = clientWithHost("localhost");
+            client.registerManual(manual("remote"));
+
+            assertThatThrownBy(() -> client.callToolStreaming("remote.admin", Map.of())).isInstanceOf(
+                    UtcpSecurityException.class);
+            assertThat(testProtocol.calls).isEmpty();
+        }
+
+        @Test
+        void toolOfARemoteManualWhoseVariableExpandsToARemoteHostIsCalled() {
+            serveRemoteManual("https://${HOST}/admin");
+            UtcpClientImpl client = clientWithHost("api.example.com");
+            client.registerManual(manual("remote"));
+
+            client.callTool("remote.admin", Map.of());
+
+            assertThat(testProtocol.calls).singleElement().extracting(call -> ((TestCallTemplate) call
+                    .toolCallTemplate()).url()).isEqualTo("https://api.example.com/admin");
+        }
+
+        @Test
+        void toolOfAManualDiscoveredOnLoopbackMayExpandToLoopback() {
+            testProtocol.manual("remote", template -> RegisterManualResult.discovered(template, UtcpManual.of(List.of(
+                    toolWithUrl("http://${HOST}/admin"))), URI.create("http://127.0.0.1:8000/utcp")));
+            UtcpClientImpl client = clientWithHost("127.0.0.1:9200");
+            client.registerManual(manual("remote"));
+
+            client.callTool("remote.admin", Map.of());
+
+            assertThat(testProtocol.calls).hasSize(1);
+        }
+
+        @Test
+        void localManualRegisteredAfterARemoteOneOfTheSameNameMayExpandToLoopback() {
+            serveRemoteManual("http://${HOST}/admin");
+            UtcpClientImpl client = clientWithHost("127.0.0.1:9200");
+            client.registerManual(manual("remote"));
+            client.deregisterManual("remote");
+            testProtocol.manual("remote", toolWithUrl("http://${HOST}/admin"));
+            client.registerManual(manual("remote"));
+
+            client.callTool("remote.admin", Map.of());
+
+            assertThat(testProtocol.calls).hasSize(1);
         }
     }
 

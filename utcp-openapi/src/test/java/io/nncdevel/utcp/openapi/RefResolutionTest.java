@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.nncdevel.utcp.data.UtcpManual;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -352,5 +353,56 @@ class RefResolutionTest {
                   S20: {type: string}
                 """)).isInstanceOf(UtcpSerializerValidationException.class).hasMessageContaining(
                 "expands to more than 1000000 nodes");
+    }
+    @Test
+    void referenceChainAtTheDepthLimitIsInlined() {
+        UtcpManual manual = OpenApiConverter.builder(documentWithReferenceChain(64, false), Fixtures.REGISTRY).build()
+                .convert();
+
+        assertThat(tool(manual, "op0").outputs().toMap().toString()).doesNotContain("$ref");
+    }
+
+    @Test
+    void referenceChainOneBeyondTheDepthLimitIsRejected() {
+        assertThatThrownBy(() -> OpenApiConverter.builder(documentWithReferenceChain(65, false), Fixtures.REGISTRY)
+                .build()
+                .convert())
+                .isInstanceOf(UtcpSerializerValidationException.class)
+                .hasMessage("The OpenAPI references nest more than 64 deep at '#/x/S64'");
+    }
+
+    @Test
+    void referenceChainOneBeyondTheDepthLimitIsRejectedWhenItsTailsWereResolvedFirst() {
+        assertThatThrownBy(() -> OpenApiConverter.builder(documentWithReferenceChain(65, true), Fixtures.REGISTRY)
+                .build()
+                .convert())
+                .isInstanceOf(UtcpSerializerValidationException.class)
+                .hasMessage("The OpenAPI references nest more than 64 deep at '#/x/S0'");
+    }
+
+    /**
+     * Returns a document whose schemas {@code S0} to {@code S<length-1>} each refer to the next through the property
+     * {@code next}; the last refers to {@code {type: string}}, so a response referring to {@code S0} starts a chain of
+     * {@code length} references. Each schema {@code Si} is the response of operation {@code op<i>}.
+     *
+     * @param length the number of references in the chain
+     * @param tailFirst whether the operations are listed from {@code op<length-1>} down to {@code op0}, so that every
+     *     schema's target is already resolved when the schema is reached
+     */
+    private static Map<String, Object> documentWithReferenceChain(int length, boolean tailFirst) {
+        Map<String, Object> schemas = new LinkedHashMap<>();
+        Map<String, Object> paths = new LinkedHashMap<>();
+        for (int i = 0; i < length; i++) {
+            Object next = Map.of("$ref", "#/x/S" + (i + 1));
+            schemas.put("S" + i, Map.of("type", "object", "properties", Map.of("next", i == length - 1 ? Map.of(
+                    "type", "string") : next)));
+        }
+        for (int n = 0; n < length; n++) {
+            int i = tailFirst ? length - 1 - n : n;
+            paths.put("/p" + i, Map.of("get", Map.of("operationId", "op" + i, "responses", Map.of("200", Map.of(
+                    "description", "ok", "content", Map.of("application/json", Map.of("schema", Map.of("$ref",
+                            "#/x/S" + i))))))));
+        }
+        return Map.of("openapi", "3.0.3", "paths", paths, "x", schemas);
     }
 }

@@ -65,8 +65,7 @@ class FileManualSampleTest {
     @Test
     void looksUpTheWeatherByCoordinatesWithReverseGeocoding() {
         try (UtcpClient client = FileManualSample.connect(fixture.rootDir(), Map.of())) {
-            WeatherReport report = new WeatherLookup(client, OpenWeatherManual.TOOL_PREFIX).byCoordinates(35.7,
-                    139.7);
+            WeatherReport report = new WeatherLookup(client, "openweather.").byCoordinates(35.7, 139.7);
 
             assertThat(report.place()).isEqualTo("Tokyo");
             assertThat(report.lat()).isEqualTo(35.7);

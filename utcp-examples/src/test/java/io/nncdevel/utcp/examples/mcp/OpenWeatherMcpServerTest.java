@@ -6,6 +6,7 @@ import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.nncdevel.utcp.examples.owm.OpenWeatherClient;
 import io.nncdevel.utcp.examples.stub.OpenWeatherStubServer;
+import io.nncdevel.utcp.examples.stub.RedirectingServer;
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
@@ -74,6 +75,18 @@ class OpenWeatherMcpServerTest {
         assertThat(text(missing)).isEqualTo("Missing argument 'lon'");
         assertThat(noArguments.isError()).isTrue();
         assertThat(text(noArguments)).isEqualTo("Missing argument 'q'");
+    }
+
+    @Test
+    void toolCall_whenTheServerRedirectsOutsideTheTrustBoundary_isAToolResultFlaggedAsError() {
+        try (RedirectingServer redirecting = RedirectingServer.redirectingTo("http://api.example.com/geo")) {
+            Map<String, SyncToolSpecification> tools = byName(new OpenWeatherClient(redirecting.baseUrl(), KEY));
+
+            McpSchema.CallToolResult result = call(tools, "direct_geocoding", Map.of("q", "Tokyo"));
+
+            assertThat(result.isError()).isTrue();
+            assertThat(text(result)).contains("not allowed");
+        }
     }
 
     private static Map<String, SyncToolSpecification> byName(OpenWeatherClient client) {

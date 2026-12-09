@@ -102,8 +102,9 @@ public final class WeatherLookup {
         return object(places.get(0), "geocoding");
     }
 
-    private static String description(Map<?, ?> weatherData) {
-        List<?> conditions = list(weatherData.get("weather"), "weather");
+    /** Returns the first weather condition of a current weather result or forecast step. */
+    private static String description(Map<?, ?> conditionsHolder) {
+        List<?> conditions = list(conditionsHolder.get("weather"), "weather");
         if (conditions.isEmpty()) {
             return "";
         }

@@ -44,7 +44,7 @@ public final class ToolCallingAgent {
     /** The value of {@code toolLimit} that offers every registered tool. */
     public static final int ALL_TOOLS = 0;
 
-    // Deliberately says nothing about the tools: the evaluation measures how well the manual alone guides the model.
+    // Says nothing about the tools: the model learns them from the manual, through the tool definitions alone.
     private static final String SYSTEM_PROMPT = "You are a helpful assistant. Call the provided tools when they help"
             + " to answer the user. Answer in the language of the user.";
 
@@ -107,7 +107,7 @@ public final class ToolCallingAgent {
                 return new AgentResult(Outcome.ANSWERED, Objects.toString(reply.get("content"), ""), calls);
             }
             for (Object toolCall : toolCalls) {
-                messages.add(answer(toolCall, offered, calls));
+                messages.add(runToolCall(toolCall, offered, calls));
             }
         }
         LOG.warn("No final answer after {} rounds", maxRounds);
@@ -133,7 +133,7 @@ public final class ToolCallingAgent {
         return List.of();
     }
 
-    private Map<String, Object> answer(@Nullable Object toolCall, Set<String> offered, List<ToolCall> calls) {
+    private Map<String, Object> runToolCall(@Nullable Object toolCall, Set<String> offered, List<ToolCall> calls) {
         if (!(toolCall instanceof Map<?, ?> call) || !(call.get("function") instanceof Map<?, ?> function)
                 || !(function.get("name") instanceof String name)) {
             LOG.warn("Malformed tool call without a function name");

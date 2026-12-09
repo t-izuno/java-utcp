@@ -29,8 +29,9 @@ import org.jspecify.annotations.Nullable;
  * is refused when it was discovered from a non-loopback origin but declares a loopback URL ({@code docs/security.md},
  * "No redirection at loopback"). The decision uses the final URL after redirects, and covers the endpoints of every
  * tool call template as reported by {@link TrustBoundary#declaredEndpoints}: tool URLs, converted OpenAPI server URLs,
- * OAuth2 {@code token_url}s, and the destinations of other call template types. A document longer than 16 MiB fails the
- * discovery.
+ * OAuth2 {@code token_url}s, and the destinations of other call template types. The final URL is reported as the
+ * {@linkplain RegisterManualResult#discoveryUrl() discovery URL}, so that the client applies the same rule at call time
+ * to the endpoints that variables complete. A document longer than 16 MiB fails the discovery.
  */
 final class ManualDiscovery {
 
@@ -66,7 +67,7 @@ final class ManualDiscovery {
      */
     RegisterManualResult discover(CallTemplate template, RequestSpec spec, boolean openApi, @Nullable Auth authTools) {
         try {
-            return RegisterManualResult.success(template, fetch(template, spec, openApi, authTools));
+            return fetch(template, spec, openApi, authTools);
         } catch (UtcpException | IOException e) {
             return RegisterManualResult.failure(template, List.of("Manual discovery for '" + template.name()
                     + "' failed: " + e.getMessage()));
@@ -77,7 +78,7 @@ final class ManualDiscovery {
         }
     }
 
-    private UtcpManual fetch(CallTemplate template, RequestSpec spec, boolean openApi, @Nullable Auth authTools)
+    private RegisterManualResult fetch(CallTemplate template, RequestSpec spec, boolean openApi, @Nullable Auth authTools)
             throws IOException, InterruptedException {
         HttpResponse<InputStream> response = sender.send(spec, Map.of(), TIMEOUT, CONTEXT);
         if (!HttpResponses.isSuccess(response.statusCode())) {
@@ -94,7 +95,7 @@ final class ManualDiscovery {
             manual = registry.manualFromMap(document, template);
         }
         TrustBoundary.requireNoLoopbackDeclarations(finalUrl, manual, registry, "manual '" + template.name() + "'");
-        return manual;
+        return RegisterManualResult.discovered(template, manual, finalUrl);
     }
 
     private Map<String, Object> parseDocument(String body, boolean yaml) {

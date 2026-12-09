@@ -30,12 +30,24 @@ import org.jspecify.annotations.Nullable;
  * repetition, exceed {@value #MAX_EXPANDED_NODES} in one conversion.
  *
  * <p>
+ * Resolution follows a reference into its target recursively, so the converter also refuses a reference that starts a
+ * chain of more than {@value #MAX_REFERENCE_DEPTH} nested references (A's target refers to B, B's to C, and so on).
+ * The length of a chain is remembered with each cached target, so the limit holds however the document's operations
+ * are ordered, and not only for references followed in one recursion.
+ *
+ * <p>
  * Instances keep state for one conversion and are not thread-safe.
  */
 final class RefResolver {
 
     /** The most nodes the resolved parts of one document may expand to, counting each repetition of a target. */
     static final long MAX_EXPANDED_NODES = 1_000_000;
+
+    /**
+     * The most references a chain may nest, counting the first. It keeps the recursion that follows the chain, and the
+     * nesting of the inlined result, within what a thread stack holds.
+     */
+    static final int MAX_REFERENCE_DEPTH = 64;
 
     /** The most digits an array index may have, so that it always fits an {@code int}. */
     private static final int MAX_INDEX_DIGITS = 9;
@@ -44,6 +56,9 @@ final class RefResolver {
 
     private final Map<?, ?> document;
     private final Map<String, Object> resolvedByRef = new HashMap<>();
+    private final Map<String, Integer> chainDepthByRef = new HashMap<>();
+    /** For each target being resolved, the longest chain among the references found directly inside it so far. */
+    private final Deque<Integer> deepestInnerChains = new ArrayDeque<>();
     private final Deque<String> inProgress = new ArrayDeque<>();
     private final IdentityHashMap<Object, Long> expandedSizes = new IdentityHashMap<>();
     private long expandedTotal;
@@ -63,8 +78,9 @@ final class RefResolver {
      *
      * @param node the node, possibly {@code null}
      * @return a new map with every resolvable local reference inlined; empty when the node is not an object
-     * @throws UtcpSerializerValidationException when a local reference points to nothing, or the nodes resolved by this
-     *     resolver so far expand to more than {@value #MAX_EXPANDED_NODES}
+     * @throws UtcpSerializerValidationException when a local reference points to nothing or starts a chain of more than
+     *     {@value #MAX_REFERENCE_DEPTH} references, or the nodes resolved by this resolver so far expand to more than
+     *     {@value #MAX_EXPANDED_NODES}
      */
     Map<String, Object> resolveObject(@Nullable Object node) {
         Object resolved = resolve(node);
@@ -78,8 +94,8 @@ final class RefResolver {
      * @param node the node, possibly {@code null}
      * @return the node with every resolvable local reference inlined; nested objects and arrays are new instances or
      * shared resolved instances that callers must not modify
-     * @throws UtcpSerializerValidationException when a local reference points to nothing, or the node expands to more
-     *     than {@value #MAX_EXPANDED_NODES} nodes
+     * @throws UtcpSerializerValidationException when a local reference points to nothing or starts a chain of more than
+     *     {@value #MAX_REFERENCE_DEPTH} references, or the node expands to more than {@value #MAX_EXPANDED_NODES} nodes
      */
     @Nullable
     Object resolve(@Nullable Object node) {
@@ -162,6 +178,8 @@ final class RefResolver {
             target = resolvedByRef.get(ref);
             if (target == null) {
                 target = resolveTarget(ref);
+            } else {
+                recordInnerChain(Objects.requireNonNull(chainDepthByRef.get(ref)));
             }
         }
         if (referenceNode.size() == 1 || !(target instanceof Map<?, ?> targetMap)) {
@@ -177,20 +195,44 @@ final class RefResolver {
     }
 
     private Object resolveTarget(String ref) {
+        if (inProgress.size() == MAX_REFERENCE_DEPTH) {
+            throw tooDeep(ref);
+        }
         int cutsBefore = cycleCuts;
         inProgress.push(ref);
+        deepestInnerChains.push(0);
         Object resolved;
+        int chainDepth;
         try {
             resolved = resolve(lookup(ref));
         } finally {
             inProgress.pop();
+            chainDepth = deepestInnerChains.pop() + 1;
         }
+        if (chainDepth > MAX_REFERENCE_DEPTH) {
+            throw tooDeep(ref);
+        }
+        recordInnerChain(chainDepth);
         Object target = Objects.requireNonNullElse(resolved, Map.of());
         // A result that contains a cycle cut depends on where resolution started, so it must not be reused elsewhere.
         if (cycleCuts == cutsBefore) {
             resolvedByRef.put(ref, target);
+            chainDepthByRef.put(ref, chainDepth);
         }
         return target;
+    }
+
+    /** Records a chain that starts directly inside the target being resolved, if any. */
+    private void recordInnerChain(int chainDepth) {
+        Integer deepest = deepestInnerChains.poll();
+        if (deepest != null) {
+            deepestInnerChains.push(Math.max(deepest, chainDepth));
+        }
+    }
+
+    private static UtcpSerializerValidationException tooDeep(String ref) {
+        return new UtcpSerializerValidationException("The OpenAPI references nest more than " + MAX_REFERENCE_DEPTH
+                + " deep at '" + ref + "'");
     }
 
     private Object lookup(String ref) {
