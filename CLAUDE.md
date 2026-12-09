@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project status
 
 java-utcp is a Java 21 implementation of the [UTCP specification](https://github.com/universal-tool-calling-protocol/utcp-specification) (groupId and base package `io.nncdevel.utcp`, Maven, MIT license).
-The repository currently contains only the design and the plan; no Maven build exists yet.
+Work proceeds task by task according to the plan below.
 
 - `docs/design.md`: the design (authoritative for decisions and their reasons)
 - `docs/task.md`: the execution plan (TASK-001 to TASK-050, with status and dependencies)
@@ -20,18 +20,25 @@ If the code and `docs/design.md` disagree, report the divergence instead of sile
 
 ## Commands
 
-The build and verification harness are set up in TASK-001 to TASK-009. Until then, only the Markdown check works.
+Maven runs on JDK 21 or later and compiles with `--release 21`. `.mvn/jvm.config` holds the JVM options Error Prone needs; do not remove them.
 
 | Purpose | Command |
 | --- | --- |
-| Full verification (format, Error Prone/NullAway, SpotBugs, Checkstyle, unit and integration tests, ArchUnit, JaCoCo thresholds) | `mvn verify` |
-| Fix formatting | `mvn spotless:apply` |
-| SonarQube quality gate (local Docker instance) | `mvn verify -Psonar` |
-| Markdown lint | `markdownlint-cli2 "docs/**/*.md" README.md CLAUDE.md` |
-| Single unit test | `mvn -pl <module> test -Dtest=<Class>#<method>` |
+| Full verification: Spotless, Error Prone + NullAway, SpotBugs + Find Security Bugs, Checkstyle, unit tests (`*Test`), integration tests (`*IT`), ArchUnit, JaCoCo thresholds | `mvn verify` |
+| Fix formatting (run before `mvn verify`) | `mvn spotless:apply` |
+| One module and the modules it needs | `mvn verify -pl <module> -am` |
+| Single unit test | `mvn test -pl <module> -am -Dtest=<Class>#<method> -Dsurefire.failIfNoSpecifiedTests=false` |
+| Single integration test | `mvn verify -pl <module> -am -Dit.test=<Class> -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false` |
+| SonarQube quality gate | `docker compose up -d`, then `SONAR_TOKEN=<token> mvn verify -Psonar` |
+| Markdown lint | `markdownlint-cli2 "docs/**/*.md" "**/README.md" CLAUDE.md` |
 
-After TASK-008 is done, `mvn verify` must pass before a task is reported complete.
-Tool versions, the Error Prone JVM options, and the SonarQube image tag are not fixed yet; they are decided in TASK-002 to TASK-007.
+Before reporting a task complete, run `mvn spotless:apply`, then `mvn verify`, and `markdownlint-cli2` when Markdown changed. All must pass.
+Compiler warnings fail the build (`-Werror`), and NullAway treats every type in `io.nncdevel.utcp` as non-null unless it is annotated with JSpecify `@Nullable`.
+Line coverage must stay at or above 80% and branch coverage at or above 70% per module (`coverage.check.skip` turns the check off only for modules without library code).
+Checkstyle requires Javadoc on public types and methods in main sources.
+SpotBugs exclusions live in `config/spotbugs-exclude.xml`, and every entry needs a reason.
+
+SonarQube runs from `compose.yaml` on `127.0.0.1:9000` and keeps the results on this machine. On a fresh instance, create an analysis token in the UI (or `POST /api/user_tokens/generate`) and pass it as `SONAR_TOKEN`.
 
 ## Architecture
 

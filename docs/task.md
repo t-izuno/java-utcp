@@ -44,10 +44,10 @@ related:
 | TASK-004 | ✅ | SpotBugs・Find Security Bugs と Checkstyle の検査を設定する | TASK-001 |
 | TASK-005 | ✅ | 単体テストと結合テストの実行、JaCoCo の網羅率の下限を設定する | TASK-001 |
 | TASK-006 | ✅ | utcp-architecture-tests を作成し、コアの依存規則を ArchUnit で検査する | TASK-005 |
-| TASK-007 | 🚧 | ローカルの SonarQube を起動する Compose ファイルと解析用プロファイルを作成する | TASK-005 |
-| TASK-008 | ⏳ | CLAUDE.md に検証コマンドと完了前に通す検査を記載する | TASK-002,TASK-003,TASK-004,TASK-006,TASK-007 |
-| TASK-009 | ⏳ | GitHub Actions で mvn verify と文書の検査を実行するワークフローを作成する | TASK-008 |
-| TASK-010 | ⏳ | 例外クラス3種と、型名で実装を引く UtcpRegistry を実装する | TASK-008 |
+| TASK-007 | ✅ | ローカルの SonarQube を起動する Compose ファイルと解析用プロファイルを作成する | TASK-005 |
+| TASK-008 | ✅ | CLAUDE.md に検証コマンドと完了前に通す検査を記載する | TASK-002,TASK-003,TASK-004,TASK-006,TASK-007 |
+| TASK-009 | 🧪 | GitHub Actions で mvn verify と文書の検査を実行するワークフローを作成する | TASK-008 |
+| TASK-010 | 🚧 | 例外クラス3種と、型名で実装を引く UtcpRegistry を実装する | TASK-008 |
 | TASK-011 | ⏳ | ServiceLoader で UtcpPlugin を読み込む既定レジストリーを実装する | TASK-010 |
 | TASK-012 | ⏳ | CallTemplate と認証3種のモデル、型名による JSON 変換を実装する | TASK-011 |
 | TASK-013 | ⏳ | JsonSchema・Tool・UtcpManual のモデルと JSON 変換を実装する | TASK-012 |
@@ -127,6 +127,10 @@ related:
 
 - 補足: `mvn verify`、`mvn spotless:apply`、`mvn verify -Psonar`、markdownlint-cli2 の実行方法と、完了報告の前に通す検査を記載する
 - 補足: 英語で書き、文書の言語の決まり（設計書とタスク一覧だけ日本語）も記載する
+
+### TASK-009
+
+- 未確認: GitHub 上での実行。リモートへの push が必要なため、ローカルで JDK 21 と 25 の `mvn verify` が通ることと YAML の構文までを確認した
 
 ### TASK-013
 
