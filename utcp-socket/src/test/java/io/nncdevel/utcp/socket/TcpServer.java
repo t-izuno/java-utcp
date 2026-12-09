@@ -11,10 +11,10 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /** A TCP server on a loopback port that runs a handler for every connection; closing it closes every connection. */
-final class TcpServer implements AutoCloseable {
+public final class TcpServer implements AutoCloseable {
 
     /** Handles one TCP connection. */
-    interface ConnectionHandler {
+    public interface ConnectionHandler {
 
         /**
          * Handles the connection; the server closes it afterwards.
@@ -31,7 +31,13 @@ final class TcpServer implements AutoCloseable {
 
     private final List<Socket> sockets = new CopyOnWriteArrayList<>();
 
-    TcpServer(ConnectionHandler handler) throws IOException {
+    /**
+     * Starts the server on an ephemeral loopback port.
+     *
+     * @param handler handles every connection
+     * @throws IOException if the port cannot be opened
+     */
+    public TcpServer(ConnectionHandler handler) throws IOException {
         serverSocket = new ServerSocket();
         serverSocket.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
         Thread.ofVirtual().start(() -> acceptAll(handler));
@@ -43,13 +49,18 @@ final class TcpServer implements AutoCloseable {
      * @return the port
      * @throws IOException if no port can be opened
      */
-    static int closedPort() throws IOException {
+    public static int closedPort() throws IOException {
         try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             return socket.getLocalPort();
         }
     }
 
-    int port() {
+    /**
+     * Returns the port.
+     *
+     * @return the port
+     */
+    public int port() {
         return serverSocket.getLocalPort();
     }
 

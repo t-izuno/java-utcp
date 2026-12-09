@@ -26,6 +26,12 @@
       <groupId>org.jspecify</groupId>
       <artifactId>jspecify</artifactId>
     </dependency>
+    <!-- The integration tests call the HTTP tools converted from OpenAPI documents -->
+    <dependency>
+      <groupId>io.nncdevel.utcp</groupId>
+      <artifactId>utcp-http</artifactId>
+      <scope>test</scope>
+    </dependency>
     <!-- ArchitectureTest runs the shared architecture rules through UtcpArchitecture.check -->
     <dependency>
       <groupId>io.nncdevel.utcp</groupId>

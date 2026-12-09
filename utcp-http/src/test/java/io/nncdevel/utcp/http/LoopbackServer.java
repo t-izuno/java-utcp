@@ -140,6 +140,14 @@ public final class LoopbackServer implements AutoCloseable {
         return (exchange, request) -> respond(exchange, status, "text/plain", "status " + status);
     }
 
+    /** Answers with a redirect status and a {@code Location} header. */
+    public static Handler redirect(int status, String location) {
+        return (exchange, request) -> {
+            exchange.getResponseHeaders().set("Location", location);
+            respond(exchange, status, "text/plain", "moved");
+        };
+    }
+
     /** Answers the n-th request with the n-th status, the last status after that, and the same JSON body. */
     public static Handler statusesInTurn(String body, int... statuses) {
         AtomicInteger calls = new AtomicInteger();

@@ -22,27 +22,27 @@ import java.util.concurrent.TimeUnit;
  * A loopback HTTP/1.1 server on a plain socket. Unlike the JDK server it can drop a connection in the middle of a
  * chunked body, which is how a lost event stream looks to the client.
  */
-final class RawServer implements AutoCloseable {
+public final class RawServer implements AutoCloseable {
 
     /** Writes the response of one connection; {@code index} counts connections from zero. */
     @FunctionalInterface
-    interface Script {
+    public interface Script {
         void respond(int index, Map<String, String> headers, Connection connection) throws IOException;
     }
 
     /** Writes the response of one connection, whatever its index. */
     @FunctionalInterface
-    interface Reply {
+    public interface Reply {
         void write(Connection connection) throws IOException;
     }
 
     /** Answers the n-th connection with the n-th reply, and every later connection with the last one. */
-    static Script inTurn(Reply... replies) {
+    public static Script inTurn(Reply... replies) {
         return (index, headers, connection) -> replies[Math.min(index, replies.length - 1)].write(connection);
     }
 
     /** The response side of one connection. */
-    static final class Connection {
+    public static final class Connection {
 
         private static final long PAUSE_MILLIS = 10;
 
@@ -75,12 +75,12 @@ final class RawServer implements AutoCloseable {
             }
         }
 
-        void head(int status, String contentType) throws IOException {
+        public void head(int status, String contentType) throws IOException {
             write("HTTP/1.1 " + status + " X\r\nContent-Type: " + contentType
                     + "\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
         }
 
-        void chunk(String text) throws IOException {
+        public void chunk(String text) throws IOException {
             chunk(text.getBytes(StandardCharsets.UTF_8));
         }
 
@@ -92,7 +92,7 @@ final class RawServer implements AutoCloseable {
         }
 
         /** Ends the body cleanly; returning without calling it drops the connection mid-body. */
-        void end() throws IOException {
+        public void end() throws IOException {
             write("0\r\n\r\n");
         }
 
@@ -110,7 +110,7 @@ final class RawServer implements AutoCloseable {
 
     private final CountDownLatch clientClosed = new CountDownLatch(1);
 
-    RawServer(Script script) throws IOException {
+    public RawServer(Script script) throws IOException {
         socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         acceptor = Thread.ofVirtual().start(() -> acceptAll(script));
     }
@@ -157,11 +157,11 @@ final class RawServer implements AutoCloseable {
         return headers;
     }
 
-    String url(String path) {
+    public String url(String path) {
         return "http://127.0.0.1:" + socket.getLocalPort() + path;
     }
 
-    List<Map<String, String>> requests() {
+    public List<Map<String, String>> requests() {
         return new ArrayList<>(requests);
     }
 

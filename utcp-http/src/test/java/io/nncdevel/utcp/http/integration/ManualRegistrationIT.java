@@ -13,6 +13,7 @@ import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.http.LoopbackServer;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -127,6 +128,55 @@ class ManualRegistrationIT {
     }
 
     @Test
+    void registersOpenApiYamlDocumentFromConfigFileAndSendsRequestBody() throws IOException {
+        server.on("/openapi.yaml", (exchange, request) -> LoopbackServer.respond(exchange, 200, "application/yaml",
+                ordersYamlDocument(server.url(""))))
+                .on("/orders", (exchange, request) -> LoopbackServer.respond(exchange, 201, "application/json",
+                        "{\"received\":" + request.body() + "}"));
+        Path configFile = rootDir.resolve("utcp.yaml");
+        Files.writeString(configFile, """
+                manual_call_templates:
+                  - name: shop
+                    call_template_type: http
+                    url: %s
+                """.formatted(server.url("/openapi.yaml")));
+
+        try (UtcpClient client = Utcp.createClient(rootDir, configFile)) {
+            assertThat(client.searchTools("order", 10)).extracting(Tool::name).containsExactly("shop.createOrder");
+
+            Object created = client.callTool("shop.createOrder", Map.of("body", Map.of("item", "tea", "count", 2)));
+
+            assertThat(created).isEqualTo(Map.of("received", Map.of("item", "tea", "count", 2)));
+        }
+        LoopbackServer.Request post = server.lastRequest("/orders");
+        assertThat(post.method()).isEqualTo("POST");
+        assertThat(post.header("Content-Type")).contains("application/json");
+    }
+
+    @Test
+    void discoversManualsThroughSseAndStreamableHttpTemplates() {
+        server.on("/sse-manual", (exchange, request) -> LoopbackServer.respond(exchange, 200, "application/yaml",
+                weatherManual().replace("\"name\": \"weather\"", "\"name\": \"events\"")))
+                .on("/stream-manual", LoopbackServer.json(weatherManual().replace("\"name\": \"weather\"",
+                        "\"name\": \"stream\"")))
+                .on("/weather/", LoopbackServer.json("{\"sky\":\"snow\"}"));
+
+        try (UtcpClient client = Utcp.createClient(rootDir, Map.of("manual_call_templates", List.of(Map.of("name",
+                "events", "call_template_type", "sse", "url", server.url("/sse-manual")), Map.of("name", "stream",
+                        "call_template_type", "streamable_http", "http_method", "POST", "url", server.url(
+                                "/stream-manual")))))) {
+            assertThat(client.searchTools("forecast", 10)).extracting(Tool::name).containsExactlyInAnyOrder(
+                    "events.get_weather", "stream.get_weather");
+            assertThat(client.callTool("events.get_weather", Map.of("city", "Sapporo"))).isEqualTo(Map.of("sky",
+                    "snow"));
+            assertThat(client.callTool("stream.get_weather", Map.of("city", "Sendai"))).isEqualTo(Map.of("sky",
+                    "snow"));
+        }
+        assertThat(server.lastRequest("/sse-manual").method()).isEqualTo("GET");
+        assertThat(server.lastRequest("/stream-manual").method()).isEqualTo("POST");
+    }
+
+    @Test
     void reportsFailedRegistrationWithoutRegisteringTools() {
         server.on("/missing", LoopbackServer.status(404));
 
@@ -194,6 +244,35 @@ class ManualRegistrationIT {
                   ]
                 }
                 """.formatted(server.url("/weather/current"), server.url("/notes"));
+    }
+
+    private static String ordersYamlDocument(String baseUrl) {
+        return """
+                openapi: 3.0.3
+                info:
+                  title: Shop
+                  version: 1.0.0
+                servers:
+                  - url: %s
+                paths:
+                  /orders:
+                    post:
+                      operationId: createOrder
+                      summary: Place an order
+                      tags: [order]
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              properties:
+                                item: {type: string}
+                                count: {type: integer}
+                      responses:
+                        "201":
+                          description: The order
+                """.formatted(baseUrl);
     }
 
     private static String petsDocument(String baseUrl) {
