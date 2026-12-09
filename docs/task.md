@@ -46,7 +46,7 @@ related:
 | TASK-006 | ✅ | utcp-architecture-tests を作成し、コアの依存規則を ArchUnit で検査する | TASK-005 |
 | TASK-007 | ✅ | ローカルの SonarQube を起動する Compose ファイルと解析用プロファイルを作成する | TASK-005 |
 | TASK-008 | ✅ | CLAUDE.md に検証コマンドと完了前に通す検査を記載する | TASK-002,TASK-003,TASK-004,TASK-006,TASK-007 |
-| TASK-009 | 🧪 | GitHub Actions で mvn verify と文書の検査を実行するワークフローを作成する | TASK-008 |
+| TASK-009 | ✅ | GitHub Actions で mvn verify と文書の検査を実行するワークフローを作成する | TASK-008 |
 | TASK-010 | ✅ | 例外クラス3種と、型名で実装を引く UtcpRegistry を実装する | TASK-008 |
 | TASK-011 | ✅ | ServiceLoader で UtcpPlugin を読み込む既定レジストリーを実装する | TASK-010 |
 | TASK-012 | ✅ | CallTemplate と認証3種のモデル、型名による JSON 変換を実装する | TASK-011 |
@@ -86,8 +86,8 @@ related:
 | TASK-046 | ✅ | OpenWeatherMap の OpenAPI 定義と、変換して天気を取るサンプルを作成する | TASK-023,TASK-025,TASK-029,TASK-044 |
 | TASK-047 | ✅ | OpenWeatherMap を呼ぶコマンドと、cli プロトコルで呼び出すサンプルを作成する | TASK-033,TASK-044 |
 | TASK-048 | ✅ | OpenWeatherMap を呼ぶ stdio の MCP サーバーと、mcp プロトコルのサンプルを作成する | TASK-036,TASK-044 |
-| TASK-049 | 🧪 | utcp-examples の README に無料 API キーの取得方法とサンプルの実行方法を書く | TASK-045,TASK-046,TASK-047,TASK-048 |
-| TASK-050 | 🧪 | ルートの README に導入方法、モジュール一覧、検証方法、サンプルへの案内を書く | TASK-049 |
+| TASK-049 | ✅ | utcp-examples の README に無料 API キーの取得方法とサンプルの実行方法を書く | TASK-045,TASK-046,TASK-047,TASK-048 |
+| TASK-050 | ✅ | ルートの README に導入方法、モジュール一覧、検証方法、サンプルへの案内を書く | TASK-049 |
 | TASK-051 | ✅ | programming スキルのレビュー規則に照らしてすべてのモジュールを確認し、指摘を直す | TASK-001〜TASK-050 |
 | TASK-052 | ✅ | 網羅できていない行と分岐を、テストを足すか、理由を説明して一覧にする | TASK-051 |
 | TASK-053 | ✅ | 手元の Ollama の LLM が、質問に応じてサンプルのマニュアルのツールを選んで呼ぶサンプルを作る | TASK-045,TASK-046,TASK-047,TASK-048 |
@@ -132,10 +132,6 @@ related:
 
 - 補足: `./mvnw verify`、`./mvnw spotless:apply`、`./mvnw verify -Psonar`、markdownlint-cli2 の実行方法と、完了報告の前に通す検査を記載する
 - 補足: 英語で書き、文書の言語の決まり（設計書とタスク一覧だけ日本語）も記載する
-
-### TASK-009
-
-- 未確認: GitHub 上での実行。リモートへの push が必要なため、ローカルで JDK 21 と 25 の `./mvnw verify` が通ることと YAML の構文までを確認した
 
 ### TASK-013
 
