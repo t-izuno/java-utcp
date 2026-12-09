@@ -3,6 +3,7 @@ package io.nncdevel.utcp.examples.agent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.nncdevel.utcp.examples.stub.BrokenHttpServer;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.json.JacksonJsonCodec;
 import java.io.UncheckedIOException;
@@ -107,6 +108,29 @@ class OllamaChatTest {
             assertThatThrownBy(() -> chat.send(List.of(), List.of()))
                     .isInstanceOf(UncheckedIOException.class)
                     .hasMessageContaining("is 'ollama serve' running?");
+        }
+    }
+
+    @Test
+    void sendFailsAndKeepsTheInterruptWhenTheThreadIsInterruptedWhileWaitingForOllama() {
+        try (BrokenHttpServer server = BrokenHttpServer.neverAnswering();
+                OllamaChat chat = new OllamaChat(server.baseUrl(), "qwen3:14b", JacksonJsonCodec.create(), TIMEOUT)) {
+            Thread.currentThread().interrupt();
+
+            assertThatThrownBy(() -> chat.send(List.of(), List.of()))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Interrupted while waiting for Ollama");
+            assertThat(Thread.interrupted()).isTrue();
+        }
+    }
+
+    @Test
+    void sendFailsWhenTheConnectionClosesInTheMiddleOfTheResponse() {
+        try (BrokenHttpServer server = BrokenHttpServer.cuttingTheBodyShort();
+                OllamaChat chat = new OllamaChat(server.baseUrl(), "qwen3:14b", JacksonJsonCodec.create(), TIMEOUT)) {
+            assertThatThrownBy(() -> chat.send(List.of(), List.of()))
+                    .isInstanceOf(UncheckedIOException.class)
+                    .hasMessage("Cannot read the response of Ollama at " + server.baseUrl() + "/api/chat");
         }
     }
 

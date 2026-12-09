@@ -67,6 +67,11 @@ class MapReaderTest {
     }
 
     @Test
+    void hasIsTrueForAPresentValue() {
+        assertThat(reader(Map.of("s", "x")).has("s")).isTrue();
+    }
+
+    @Test
     void nullValueCountsAsAbsent() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("s", null);
@@ -100,7 +105,8 @@ class MapReaderTest {
     }
 
     static Stream<Arguments> wholeNumbers() {
-        return Stream.of(Arguments.of(3, 3), Arguments.of(4.0, 4));
+        return Stream.of(Arguments.of(3, 3), Arguments.of(4.0, 4), Arguments.of((long) Integer.MIN_VALUE,
+                Integer.MIN_VALUE), Arguments.of((long) Integer.MAX_VALUE, Integer.MAX_VALUE));
     }
 
     @ParameterizedTest
@@ -110,7 +116,7 @@ class MapReaderTest {
     }
 
     static Stream<Object> nonIntegers() {
-        return Stream.of(1.5, "1", 3_000_000_000L);
+        return Stream.of(1.5, "1", 3_000_000_000L, Integer.MIN_VALUE - 1L, Integer.MAX_VALUE + 1L);
     }
 
     @Test

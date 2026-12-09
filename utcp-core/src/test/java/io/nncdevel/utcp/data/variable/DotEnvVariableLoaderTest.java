@@ -24,6 +24,7 @@ class DotEnvVariableLoaderTest {
                 export B = two
                   C=three # inline comment
                 D=a#b
+                F=#only comment
 
                 INVALID LINE
                 =no_key
@@ -31,7 +32,7 @@ class DotEnvVariableLoaderTest {
                 """);
 
         assertThat(vars).containsExactly(Map.entry("A", "1"), Map.entry("B", "two"), Map.entry("C", "three"), Map
-                .entry("D", "a#b"), Map.entry("E", ""));
+                .entry("D", "a#b"), Map.entry("F", ""), Map.entry("E", ""));
     }
 
     @Test
@@ -43,9 +44,9 @@ class DotEnvVariableLoaderTest {
 
     @Test
     void doubleQuotedValuesUnescape() {
-        Map<String, String> vars = DotEnvVariableLoader.parse("A=\"l1\\nl2\\t\\\"q\\\" \\\\ \\x\"\n");
+        Map<String, String> vars = DotEnvVariableLoader.parse("A=\"l1\\nl2\\t\\\"q\\\" \\\\ \\x\\r\"\n");
 
-        assertThat(vars).containsEntry("A", "l1\nl2\t\"q\" \\ \\x");
+        assertThat(vars).containsEntry("A", "l1\nl2\t\"q\" \\ \\x\r");
     }
 
     @Test

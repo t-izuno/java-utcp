@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -229,6 +230,21 @@ class FileCommunicationProtocolTest {
         @Test
         void reportsAMissingFile() {
             assertThat(error(register("missing.json"))).contains("does not exist");
+        }
+
+        @Test
+        void reportsASymbolicLinkLoopAsUnresolvable() throws IOException {
+            Files.createSymbolicLink(rootDir.resolve("loop.json"), rootDir.resolve("loop.json"));
+
+            assertThat(error(register("loop.json"))).contains("The file 'loop.json' cannot be resolved: ");
+        }
+
+        @Test
+        @DisabledOnOs(OS.WINDOWS)
+        void reportsAFileWithoutReadPermissionAsUnreadable() throws IOException {
+            Files.setPosixFilePermissions(rootDir.resolve("manual.json"), Set.of());
+
+            assertThat(error(register("manual.json"))).contains("The file 'manual.json' cannot be read: ");
         }
 
         @Test

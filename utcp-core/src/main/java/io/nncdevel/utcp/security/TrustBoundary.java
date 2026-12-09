@@ -61,7 +61,6 @@ public final class TrustBoundary {
     private static final String OMITTED = "...";
 
     private TrustBoundary() {
-        throw new AssertionError("not instantiable");
     }
 
     /** The families of URL schemes a caller connects with. */
@@ -155,8 +154,9 @@ public final class TrustBoundary {
         if (uri.getRawUserInfo() != null) {
             return "user information is not allowed";
         }
+        // URI parses a host of at least one character or none at all, so null is the only missing host.
         String host = uri.getHost();
-        if (host == null || host.isEmpty()) {
+        if (host == null) {
             return "no valid host";
         }
         if (uri.getPort() > Origin.MAX_PORT) {

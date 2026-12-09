@@ -36,6 +36,8 @@ final class TestWebSocketServer implements AutoCloseable {
 
     private static final int OP_BINARY = 0x2;
 
+    private static final int OP_RESERVED = 0x3;
+
     private static final int OP_CLOSE = 0x8;
 
     private static final int OP_PING = 0x9;
@@ -376,6 +378,15 @@ final class TestWebSocketServer implements AutoCloseable {
          */
         void sendBinary(byte[] bytes) throws IOException {
             writeFrame(OP_BINARY, bytes, true);
+        }
+
+        /**
+         * Sends a frame with a reserved opcode, which a client must treat as a protocol error (RFC 6455, section 5.2).
+         *
+         * @throws IOException if writing fails
+         */
+        void sendReservedOpcodeFrame() throws IOException {
+            writeFrame(OP_RESERVED, new byte[0], true);
         }
 
         /**

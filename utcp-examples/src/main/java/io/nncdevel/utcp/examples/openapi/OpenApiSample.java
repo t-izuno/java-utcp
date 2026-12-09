@@ -41,7 +41,6 @@ public final class OpenApiSample {
     public static final String TOOL_PREFIX = SampleSetup.MANUAL_NAME + ".";
 
     private OpenApiSample() {
-        throw new AssertionError("No instances");
     }
 
     /**

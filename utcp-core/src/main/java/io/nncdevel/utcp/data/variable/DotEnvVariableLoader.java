@@ -169,11 +169,15 @@ public record DotEnvVariableLoader(String envFilePath) implements VariableLoader
         return value;
     }
 
+    /**
+     * Replaces the escape sequences of a double-quoted value. The value never ends in an unpaired backslash, because
+     * {@link #closingQuote} pairs backslashes the same way and such a backslash would have escaped the closing quote.
+     */
     private static String unescape(String value) {
         StringBuilder sb = new StringBuilder(value.length());
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (c == '\\' && i + 1 < value.length()) {
+            if (c == '\\') {
                 char next = value.charAt(++i);
                 switch (next) {
                     case 'n' -> sb.append('\n');

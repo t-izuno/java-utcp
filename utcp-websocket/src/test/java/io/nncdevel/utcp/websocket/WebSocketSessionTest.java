@@ -1,6 +1,7 @@
 package io.nncdevel.utcp.websocket;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.websocket.WebSocketSession.BinaryMessage;
@@ -8,6 +9,7 @@ import io.nncdevel.utcp.websocket.WebSocketSession.Closed;
 import io.nncdevel.utcp.websocket.WebSocketSession.Event;
 import io.nncdevel.utcp.websocket.WebSocketSession.Failed;
 import io.nncdevel.utcp.websocket.WebSocketSession.TextMessage;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
@@ -149,16 +151,65 @@ class WebSocketSessionTest {
         assertThat(socket.aborted).isTrue();
     }
 
-    /** Records the demand and whether the connection was aborted; sending is not used by these tests. */
+    @Test
+    void isUsable_whileOpen_isTrue() {
+        assertThat(session.isUsable()).isTrue();
+    }
+
+    @Test
+    void isUsable_afterTheConnectionWasAborted_isFalse() {
+        session.abandon();
+
+        assertThat(session.isUsable()).isFalse();
+    }
+
+    @Test
+    void isUsable_whenOnlyTheInputIsClosed_isFalse() {
+        socket.inputClosed = true;
+
+        assertThat(session.isUsable()).isFalse();
+    }
+
+    @Test
+    void sendText_whenTheSendFails_throwsWithTheCause() {
+        IOException failure = new IOException("output closed");
+        socket.sendTextResult = CompletableFuture.failedFuture(failure);
+
+        assertThatThrownBy(() -> session.sendText("m", WAIT)).isInstanceOf(UtcpException.class)
+                .hasMessage("Could not send the WebSocket message").hasCause(failure);
+    }
+
+    @Test
+    void close_whenInterruptedWhileTheCloseFrameIsSent_keepsTheInterruptAndAbortsTheConnection() {
+        socket.sendCloseResult = new CompletableFuture<>();
+        Thread.currentThread().interrupt();
+
+        session.close();
+
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat(socket.aborted).isTrue();
+        assertThat(session.isUsable()).isFalse();
+    }
+
+    /**
+     * Records the demand and whether the connection was aborted; the results of sending a text message and a close
+     * frame can be replaced by a test.
+     */
     private static final class RecordingWebSocket implements WebSocket {
 
         private final AtomicLong requested = new AtomicLong();
 
         private boolean aborted;
 
+        private boolean inputClosed;
+
+        private CompletableFuture<WebSocket> sendTextResult = CompletableFuture.completedFuture(this);
+
+        private CompletableFuture<WebSocket> sendCloseResult = CompletableFuture.completedFuture(this);
+
         @Override
         public CompletableFuture<WebSocket> sendText(CharSequence data, boolean last) {
-            return CompletableFuture.completedFuture(this);
+            return sendTextResult;
         }
 
         @Override
@@ -178,7 +229,7 @@ class WebSocketSessionTest {
 
         @Override
         public CompletableFuture<WebSocket> sendClose(int statusCode, String reason) {
-            return CompletableFuture.completedFuture(this);
+            return sendCloseResult;
         }
 
         @Override
@@ -198,7 +249,7 @@ class WebSocketSessionTest {
 
         @Override
         public boolean isInputClosed() {
-            return aborted;
+            return aborted || inputClosed;
         }
 
         @Override

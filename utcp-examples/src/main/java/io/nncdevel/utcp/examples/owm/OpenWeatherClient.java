@@ -40,8 +40,8 @@ public final class OpenWeatherClient {
 
     private static final String API_KEY_PARAMETER = "appid";
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
-    private static final int STATUS_OK_MIN = 200;
-    private static final int STATUS_OK_MAX = 299;
+    private static final int STATUS_CLASS_DIVISOR = 100;
+    private static final int SUCCESS_CLASS = 2;
 
     /** The longest response body read, in bytes; the library caps HTTP responses at the same 16 MiB. */
     private static final int MAX_BODY_SIZE = 16 * 1024 * 1024;
@@ -160,7 +160,9 @@ public final class OpenWeatherClient {
                 .build();
         HttpResponse<InputStream> response = send(request, path);
         String body = readBody(response, path);
-        if (response.statusCode() < STATUS_OK_MIN || response.statusCode() > STATUS_OK_MAX) {
+        // Compares the status class, not a 200..299 range: the JDK client never hands a 1xx response to the caller,
+        // so a lower bound would be a branch no response can take.
+        if (response.statusCode() / STATUS_CLASS_DIVISOR != SUCCESS_CLASS) {
             throw new OpenWeatherApiException(response.statusCode(), body);
         }
         return body;

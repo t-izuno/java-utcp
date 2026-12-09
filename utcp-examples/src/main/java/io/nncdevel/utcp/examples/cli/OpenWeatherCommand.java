@@ -63,7 +63,6 @@ public final class OpenWeatherCommand {
     private static final Map<String, List<String>> PARAMETERS = parameters();
 
     private OpenWeatherCommand() {
-        throw new AssertionError("No instances");
     }
 
     /**

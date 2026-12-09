@@ -46,7 +46,6 @@ public final class McpSample {
     public static final String TOOL_PREFIX = SampleSetup.MANUAL_NAME + "." + SERVER_NAME + ".";
 
     private McpSample() {
-        throw new AssertionError("No instances");
     }
 
     /**

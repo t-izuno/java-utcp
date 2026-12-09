@@ -232,8 +232,8 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
      * @return {@code false} once the server closed the connection, it failed, or the output was closed
      */
     boolean isUsable() {
-        WebSocket socket = webSocket;
-        return socket != null && !ended && !socket.isOutputClosed() && !socket.isInputClosed();
+        WebSocket socket = Objects.requireNonNull(webSocket, "the session is not open");
+        return !ended && !socket.isOutputClosed() && !socket.isInputClosed();
     }
 
     /** Drops messages that arrived while nobody was waiting, such as unsolicited pushes between two calls. */
@@ -296,10 +296,7 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
     @Override
     public void close() {
         ended = true;
-        WebSocket socket = webSocket;
-        if (socket == null) {
-            return;
-        }
+        WebSocket socket = Objects.requireNonNull(webSocket, "the session is not open");
         try {
             if (!socket.isOutputClosed()) {
                 socket.sendClose(WebSocket.NORMAL_CLOSURE, "").get(CLOSE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);

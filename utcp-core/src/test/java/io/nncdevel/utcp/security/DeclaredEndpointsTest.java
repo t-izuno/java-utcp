@@ -47,6 +47,11 @@ class DeclaredEndpointsTest {
     }
 
     @Test
+    void socketTemplateWithoutAHostDeclaresNoSocketEndpoint() {
+        assertThat(TrustBoundary.declaredEndpoints(Map.of("call_template_type", "tcp", "port", 9000))).isEmpty();
+    }
+
+    @Test
     void socketTemplatesDeclareTheirHost() {
         assertThat(TrustBoundary.declaredEndpoints(Map.of("call_template_type", "tcp", "host", "127.0.0.1", "port",
                 9000))).containsExactly("tcp://127.0.0.1:9000");

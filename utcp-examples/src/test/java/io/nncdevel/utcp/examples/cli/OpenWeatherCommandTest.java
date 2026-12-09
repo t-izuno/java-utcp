@@ -167,6 +167,15 @@ class OpenWeatherCommandTest {
     }
 
     @Test
+    void run_withManualSubcommandAndBlankJavaExecutable_namesTheVariableAndExitsWithTwo() {
+        int status = OpenWeatherCommand.run(List.of("manual"), Map.of(OpenWeatherCommand.JAVA_ENV, " ",
+                OpenWeatherCommand.CLASS_PATH_ENV, "/app/classes"), stream(out), stream(err));
+
+        assertThat(status).isEqualTo(OpenWeatherCommand.EXIT_USAGE);
+        assertThat(err.toString(StandardCharsets.UTF_8)).contains(OpenWeatherCommand.JAVA_ENV);
+    }
+
+    @Test
     void launchCommand_readsTheJavaExecutableAndClassPathFromTheEnvironment() {
         assertThat(OpenWeatherCommand.launchCommand()).isEqualTo("\"$OPENWEATHER_JAVA\" -cp"
                 + " \"$OPENWEATHER_CLASSPATH\" io.nncdevel.utcp.examples.cli.OpenWeatherCommand");

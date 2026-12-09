@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
@@ -153,6 +154,28 @@ class LiteralFieldSubstitutionTest {
                 .of("command", "b")))))).isInstanceOf(IllegalStateException.class).hasMessageContaining("'commands'");
     }
 
+    @Test
+    void valuesThatTheSubstitutorTurnsIntoObjectsKeepTheSubstitutedValue() {
+        protocol.manual("m");
+        UtcpClientImpl client = shellClient(new StructuringSubstitutor());
+
+        client.registerManual(shell(Map.of("commands", List.of("plain", "{object}"), "nested", "{object}")));
+
+        assertThat(((ShellCallTemplate) protocol.registered.get(0)).fields()).isEqualTo(Map.of("commands", List.of(
+                "plain", Map.of("command", "made")), "nested", Map.of("command", "made")));
+    }
+
+    @Test
+    void valueThatTheSubstitutorTurnsIntoAnArrayKeepsTheSubstitutedArray() {
+        protocol.manual("m");
+        UtcpClientImpl client = shellClient(new StructuringSubstitutor());
+
+        client.registerManual(shell(Map.of("commands", "{array}")));
+
+        assertThat(((ShellCallTemplate) protocol.registered.get(0)).fields()).isEqualTo(Map.of("commands", List.of(
+                Map.of("command", "made"))));
+    }
+
     private UtcpClientImpl shellClient(VariableSubstitutor substitutor) {
         UtcpRegistry r = TestCallTemplate.registry();
         r.registerCallTemplate("shell", ShellCallTemplate.class, ShellCallTemplate.SERIALIZER, false);
@@ -164,6 +187,35 @@ class LiteralFieldSubstitutionTest {
 
     private static ShellCallTemplate shell(Map<String, Object> fields) {
         return new ShellCallTemplate("m", "shell", fields);
+    }
+
+    /**
+     * Replaces the text {@code {object}} with an object and {@code {array}} with an array of one object, anywhere in
+     * the value, so that a value changes its shape during substitution.
+     */
+    private static final class StructuringSubstitutor implements VariableSubstitutor {
+
+        @Override
+        public Object substitute(@Nullable Object value, UtcpClientConfig config, @Nullable String variableNamespace) {
+            return structure(value);
+        }
+
+        private static Object structure(@Nullable Object value) {
+            return switch (value) {
+                case Map<?, ?> map -> map.entrySet().stream().collect(Collectors.toMap(e -> String.valueOf(e.getKey()),
+                        e -> structure(e.getValue())));
+                case List<?> list -> list.stream().map(StructuringSubstitutor::structure).toList();
+                case String text when text.equals("{object}") -> Map.of("command", "made");
+                case String text when text.equals("{array}") -> List.of(Map.of("command", "made"));
+                case null -> "";
+                default -> value;
+            };
+        }
+
+        @Override
+        public List<String> findRequiredVariables(@Nullable Object value, @Nullable String variableNamespace) {
+            return List.of();
+        }
     }
 
     /**

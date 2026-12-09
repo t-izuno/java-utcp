@@ -53,7 +53,6 @@ public final class OpenWeatherMcpServer {
     private static final Logger LOG = LoggerFactory.getLogger(OpenWeatherMcpServer.class);
 
     private OpenWeatherMcpServer() {
-        throw new AssertionError("No instances");
     }
 
     /**

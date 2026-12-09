@@ -48,7 +48,6 @@ public final class RedirectRules {
             TEMPORARY_REDIRECT, PERMANENT_REDIRECT);
 
     private RedirectRules() {
-        throw new AssertionError("not instantiable");
     }
 
     /**
@@ -136,10 +135,8 @@ public final class RedirectRules {
             }
         }
         StringBuilder sb = new StringBuilder();
-        sb.append(uri.getScheme()).append("://").append(uri.getRawAuthority());
-        if (uri.getRawPath() != null) {
-            sb.append(uri.getRawPath());
-        }
+        // A URI with a query is hierarchical, and a hierarchical URI has a path, empty when absent.
+        sb.append(uri.getScheme()).append("://").append(uri.getRawAuthority()).append(uri.getRawPath());
         if (kept.length() > 0) {
             sb.append('?').append(kept);
         }

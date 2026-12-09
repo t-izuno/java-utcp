@@ -40,9 +40,9 @@ import org.jspecify.annotations.Nullable;
  */
 public final class UtcpRegistry {
 
-    @SharedMutableState(reason = "Lazily created process-wide default registry; volatile with double-checked locking so that"
-            + " it is created once.")
-    private static volatile @Nullable UtcpRegistry defaultRegistry;
+    @SharedMutableState(reason = "Lazily created process-wide default registry; read and written only while holding the "
+            + "class lock, so that it is created once.")
+    private static @Nullable UtcpRegistry defaultRegistry;
 
     @SharedMutableState(reason = "Type registrations made by plugins; a concurrent map because registration and lookup may "
             + "run on different threads. Entries are type names to stateless serializers or factories, "
@@ -135,12 +135,9 @@ public final class UtcpRegistry {
      * @return the default registry
      */
     public static UtcpRegistry defaultRegistry() {
-        UtcpRegistry result = defaultRegistry;
-        if (result != null) {
-            return result;
-        }
+        // A double-checked read would add a branch that only a lost race takes; a lock no other thread holds is cheap.
         synchronized (UtcpRegistry.class) {
-            result = defaultRegistry;
+            UtcpRegistry result = defaultRegistry;
             if (result == null) {
                 result = fromServiceLoader(Objects.requireNonNullElse(Thread.currentThread().getContextClassLoader(),
                         UtcpRegistry.class.getClassLoader()));
@@ -535,9 +532,7 @@ public final class UtcpRegistry {
      */
     public UtcpManual manualFromMap(Map<String, ?> map) {
         MapReader reader = MapReader.of(map, this);
-        if (reader.optList("tools") == null) {
-            throw reader.error("tools", "is required");
-        }
+        requireTools(reader);
         List<Tool> tools = new ArrayList<>();
         for (MapReader tool : reader.objectList("tools")) {
             tools.add(toolFromMap(tool));
@@ -557,13 +552,12 @@ public final class UtcpRegistry {
      * @throws UtcpSerializerValidationException if {@code tools} is missing or a tool is invalid
      */
     public UtcpManual manualFromMap(Map<String, ?> map, CallTemplate defaultToolCallTemplate) {
-        if (!(map.get("tools") instanceof List<?> tools)) {
-            return manualFromMap(map);
-        }
+        MapReader reader = MapReader.of(map, this);
+        requireTools(reader);
         Map<String, Object> defaultTemplateMap = callTemplateToMap(defaultToolCallTemplate);
-        List<@Nullable Object> completed = new ArrayList<>(tools.size());
-        for (Object tool : tools) {
-            completed.add(withToolCallTemplate(tool, defaultTemplateMap));
+        List<Map<String, ?>> completed = new ArrayList<>();
+        for (MapReader tool : reader.objectList("tools")) {
+            completed.add(withToolCallTemplate(tool.raw(), defaultTemplateMap));
         }
         Map<String, @Nullable Object> copy = new LinkedHashMap<>(map);
         copy.put("tools", completed);
@@ -657,12 +651,17 @@ public final class UtcpRegistry {
                 map.requireCallTemplate("tool_call_template"));
     }
 
-    private static @Nullable Object withToolCallTemplate(@Nullable Object tool, Map<String, Object> templateMap) {
-        if (!(tool instanceof Map<?, ?> toolMap) || toolMap.get("tool_call_template") != null) {
+    private static void requireTools(MapReader reader) {
+        if (reader.optList("tools") == null) {
+            throw reader.error("tools", "is required");
+        }
+    }
+
+    private static Map<String, ?> withToolCallTemplate(Map<String, ?> tool, Map<String, Object> templateMap) {
+        if (tool.get("tool_call_template") != null) {
             return tool;
         }
-        Map<String, @Nullable Object> copy = new LinkedHashMap<>();
-        toolMap.forEach((k, v) -> copy.put(String.valueOf(k), v));
+        Map<String, @Nullable Object> copy = new LinkedHashMap<>(tool);
         copy.put("tool_call_template", templateMap);
         return copy;
     }

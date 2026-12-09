@@ -145,4 +145,83 @@ class PowerShellDialectTest {
     void defaultInheritedVariablesIncludePathTempAndAppData() {
         assertThat(dialect.defaultInheritedVariables()).contains("PATH", "TEMP", "APPDATA");
     }
+
+    @Test
+    void unclosedSingleQuotedHereStringEndingWithALineBreakIsCopied() {
+        assertThat(substitute("UTCP_ARG_x_UTCP_END @'\na\n")).isEqualTo(REF + " @'\na\n");
+    }
+
+    @Test
+    void lineStartingWithAQuoteWithoutAtSignDoesNotCloseASingleQuotedHereString() {
+        assertThatThrownBy(() -> substitute("@'\n'a UTCP_ARG_x_UTCP_END\n'@"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void unclosedDoubleQuotedHereStringEndingWithALineBreakIsCopied() {
+        assertThat(substitute("UTCP_ARG_x_UTCP_END @\"\na\n")).isEqualTo(REF + " @\"\na\n");
+    }
+
+    @Test
+    void lineStartingWithAQuoteWithoutAtSignDoesNotCloseADoubleQuotedHereString() {
+        assertThat(substitute("@\"\n\"a ' UTCP_ARG_x_UTCP_END\n\"@")).isEqualTo("@\"\n\"a ' " + REF + "\n\"@");
+    }
+
+    @Test
+    void placeholderAfterAClosedDoubleQuotedStringIsOutsideIt() {
+        assertThat(substitute("\"a\" UTCP_ARG_x_UTCP_END")).isEqualTo("\"a\" " + REF);
+    }
+
+    @Test
+    void atSignAtTheEndOfTheCommandIsCopied() {
+        assertThat(substitute("UTCP_ARG_x_UTCP_END @")).isEqualTo(REF + " @");
+    }
+
+    @Test
+    void atSignBeforeABraceIsNotAHereString() {
+        assertThat(substitute("@{a = 1} UTCP_ARG_x_UTCP_END")).isEqualTo("@{a = 1} " + REF);
+    }
+
+    @Test
+    void lineCommentAtTheStartOfTheCommandIsSkipped() {
+        assertThat(substitute("# don't\nUTCP_ARG_x_UTCP_END")).isEqualTo("# don't\n" + REF);
+    }
+
+    @Test
+    void lineCommentAfterASemicolonIsSkipped() {
+        assertThat(substitute("Get-Date;# don't\nUTCP_ARG_x_UTCP_END")).isEqualTo("Get-Date;# don't\n" + REF);
+    }
+
+    @Test
+    void hashInsideAWordIsNotAComment() {
+        assertThatThrownBy(() -> substitute("Write-Output a#' UTCP_ARG_x_UTCP_END'"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void hereStringOpenerFollowedByBlanksBeforeTheLineBreakStartsAHereString() {
+        assertThatThrownBy(() -> substitute("@' \t\nUTCP_ARG_x_UTCP_END\n'@"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void hereStringOpenerFollowedByCarriageReturnStartsAHereString() {
+        assertThatThrownBy(() -> substitute("@'\r\nUTCP_ARG_x_UTCP_END\r\n'@"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void hereStringOpenerFollowedOnlyByBlanksAtTheEndIsNotAHereString() {
+        assertThat(substitute("UTCP_ARG_x_UTCP_END @' ")).isEqualTo(REF + " @' ");
+    }
+
+    @Test
+    void unclosedBlockCommentIsCopiedToTheEnd() {
+        assertThat(substitute("UTCP_ARG_x_UTCP_END <# it's")).isEqualTo(REF + " <# it's");
+    }
+
+    @Test
+    void unmatchedClosingParenthesisOutsideASubExpressionKeepsTheContext() {
+        assertThat(substitute(") UTCP_ARG_x_UTCP_END")).isEqualTo(") " + REF);
+    }
 }

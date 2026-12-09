@@ -54,6 +54,20 @@ public final class RegexFixtures {
         }
     }
 
+    /** Allowed: Scanner methods without a pattern argument, named like the pattern methods or not. */
+    public static final class UsesScannerWithoutPattern {
+        String firstToken(Scanner scanner) {
+            return scanner.hasNext() ? scanner.next() : scanner.nextLine();
+        }
+    }
+
+    /** Violation through java.util.regex only: the Pattern overload of a Scanner pattern method. */
+    public static final class UsesScannerPatternOverload {
+        Scanner skipComma(Scanner scanner) {
+            return scanner.skip(Pattern.compile(","));
+        }
+    }
+
     /** Allowed: same-named methods that take no pattern, and literal string operations. */
     public static final class NoRegex {
         String run(Map<String, String> map, List<String> list, String s) {

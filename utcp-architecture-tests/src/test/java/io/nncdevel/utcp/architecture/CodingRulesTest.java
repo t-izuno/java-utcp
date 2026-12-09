@@ -49,6 +49,13 @@ class CodingRulesTest {
     }
 
     @Test
+    void accepts_compiler_generated_constants_array_in_enum_utils() {
+        EvaluationResult result = evaluate(CodingRules.UTILS_HAVE_NO_STATE, UtilsFixtures.EnumUtils.class);
+
+        assertThat(result.hasViolation()).isFalse();
+    }
+
+    @Test
     void rejects_non_final_utils() {
         EvaluationResult result = evaluate(CodingRules.UTILS_ARE_FINAL, UtilsFixtures.NonFinalUtils.class);
 
@@ -127,6 +134,24 @@ class CodingRulesTest {
                         d -> assertThat(d).contains("UsesStringSplit").contains("String.split(java.lang.String, int)"))
                 .anySatisfy(d -> assertThat(d).contains("UsesMethodReference").contains("String.matches"))
                 .anySatisfy(d -> assertThat(d).contains("UsesScannerDelimiter").contains("Scanner.useDelimiter"));
+    }
+
+    @Test
+    void accepts_scanner_methods_without_a_pattern_argument() {
+        EvaluationResult result = evaluate(CodingRules.NO_REGULAR_EXPRESSIONS,
+                RegexFixtures.UsesScannerWithoutPattern.class);
+
+        assertThat(result.hasViolation()).isFalse();
+    }
+
+    @Test
+    void rejects_scanner_pattern_overload_only_for_its_java_util_regex_dependency() {
+        EvaluationResult result = evaluate(CodingRules.NO_REGULAR_EXPRESSIONS,
+                RegexFixtures.UsesScannerPatternOverload.class);
+
+        assertThat(result.getFailureReport().getDetails()).isNotEmpty()
+                .allSatisfy(d -> assertThat(d).contains("java.util.regex.Pattern"))
+                .noneSatisfy(d -> assertThat(d).contains("takes a regular expression"));
     }
 
     @Test

@@ -19,8 +19,10 @@ import io.nncdevel.utcp.websocket.TestWebSocketServer.Status;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -28,9 +30,12 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -156,6 +161,29 @@ class WebSocketCommunicationProtocolTest {
 
             assertThat(result.success()).isFalse();
             assertThat(result.errors().get(0)).contains("status 403");
+        }
+    }
+
+    @Test
+    void registerManual_whenTheConnectionFails_reportsTheFailure() throws IOException {
+        try (TestWebSocketServer server = failingAfterTheFirstRequest()) {
+            RegisterManualResult result = protocol.registerManual(caller, template(Map.of("url", server.url("/"))));
+
+            assertThat(result.success()).isFalse();
+            assertThat(result.errors().get(0)).startsWith("The WebSocket connection failed");
+        }
+    }
+
+    @Test
+    void registerManual_whenInterrupted_failsAndKeepsTheInterrupt() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/")));
+            Thread.currentThread().interrupt();
+
+            RegisterManualResult result = protocol.registerManual(caller, template);
+
+            assertThat(Thread.interrupted()).isTrue();
+            assertThat(result.errors()).containsExactly("Interrupted during manual discovery");
         }
     }
 
@@ -544,6 +572,18 @@ class WebSocketCommunicationProtocolTest {
     }
 
     @Test
+    void callTool_withApiKeyHandshakeRejectedWith401_reportsTheStatusWithoutDroppingAToken() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.start(handshake -> new Status(401, null))) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "auth", apiKey("header",
+                    "X-Key")));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(HandshakeRejectedException.class).hasMessageContaining("status 401")
+                    .hasMessageNotContaining("OAuth2");
+        }
+    }
+
+    @Test
     void callTool_withWrongTemplateType_isRejected() {
         CallTemplate other = new OtherTemplate();
 
@@ -566,7 +606,136 @@ class WebSocketCommunicationProtocolTest {
         }
     }
 
+    @Test
+    void callTool_whenTheOAuth2TokenEndpointIsUnreachable_failsNamingTheTool() throws IOException {
+        WebSocketCallTemplate template = template(Map.of("url", "ws://127.0.0.1:1/", "auth",
+                oauth2("http://127.0.0.1:" + closedPort() + "/token")));
+
+        assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                .isInstanceOf(UtcpException.class).hasMessageStartingWith("WebSocket tool call 'ws.t' failed: ")
+                .hasCauseInstanceOf(IOException.class);
+    }
+
+    @Test
+    void callTool_whenNothingListensOnThePort_failsToConnect() throws IOException {
+        WebSocketCallTemplate template = template(Map.of("url", "ws://127.0.0.1:" + closedPort() + "/",
+                "keep_alive", false));
+
+        assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                .isInstanceOf(UtcpException.class).hasMessageContaining("Could not open the WebSocket connection");
+    }
+
+    @Test
+    void callTool_whenTheHandshakeIsNeverAnswered_failsWhenTheTimeoutExpires() throws IOException {
+        try (ServerSocket silent = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            WebSocketCallTemplate template = template(Map.of("url", "ws://127.0.0.1:" + silent.getLocalPort() + "/",
+                    "keep_alive", false, "timeout", 1));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("Could not open the WebSocket connection")
+                    .hasCauseInstanceOf(HttpTimeoutException.class);
+        }
+    }
+
+    @Test
+    void callTool_withPoolFullOfIdleConnections_closesTheOldestOfThem() throws IOException, InterruptedException {
+        List<String> closedTargets = new CopyOnWriteArrayList<>();
+        CountDownLatch oneClosed = new CountDownLatch(1);
+        try (TestWebSocketServer server = TestWebSocketServer.start(handshake -> new Accept(connection -> {
+            echo(connection);
+            closedTargets.add(handshake.target());
+            oneClosed.countDown();
+        }))) {
+            WebSocketCommunicationProtocol twoConnections = new WebSocketCommunicationProtocol(registry, 2,
+                    Duration.ofMinutes(1));
+            twoConnections.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/a"), "message",
+                    "m")));
+            twoConnections.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/b"), "message",
+                    "m")));
+
+            twoConnections.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/c"), "message",
+                    "m")));
+
+            assertThat(oneClosed.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(closedTargets).containsExactly("/a");
+            twoConnections.close();
+        }
+    }
+
+    @Test
+    void callTool_waitingForAKeptAliveConnectionWhoseCallFails_usesANewConnection() throws Exception {
+        CountDownLatch requestReceived = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (TestWebSocketServer server = closingTheFirstConnectionOnRelease(requestReceived, release)) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "message", "m"));
+            CallOutcome failing = new CallOutcome();
+            CallOutcome waiting = new CallOutcome();
+            Thread failingCall = Thread.ofVirtual().start(() -> failing.run(() -> protocol.callTool(caller, "ws.t",
+                    Map.of(), template)));
+            assertThat(requestReceived.await(5, TimeUnit.SECONDS)).isTrue();
+            Thread waitingCall = Thread.ofVirtual().start(() -> waiting.run(() -> protocol.callTool(caller, "ws.t",
+                    Map.of(), template)));
+            awaitParked(waitingCall);
+
+            release.countDown();
+            failingCall.join(Duration.ofSeconds(10));
+            waitingCall.join(Duration.ofSeconds(10));
+
+            assertThat(failing.error).isInstanceOf(UtcpException.class).hasMessageContaining("before responding");
+            assertThat(waiting.result).isEqualTo("m");
+            assertThat(server.handshakes()).hasSize(2);
+        }
+    }
+
+    @Test
+    void close_whileACallWaitsForTheKeptAliveConnection_failsTheWaitingCall() throws Exception {
+        CountDownLatch requestReceived = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> answerAfter(connection,
+                requestReceived, release))) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "message", "m"));
+            CallOutcome busy = new CallOutcome();
+            CallOutcome waiting = new CallOutcome();
+            Thread busyCall = Thread.ofVirtual().start(() -> busy.run(() -> protocol.callTool(caller, "ws.t",
+                    Map.of(), template)));
+            assertThat(requestReceived.await(5, TimeUnit.SECONDS)).isTrue();
+            Thread waitingCall = Thread.ofVirtual().start(() -> waiting.run(() -> protocol.callTool(caller, "ws.t",
+                    Map.of(), template)));
+            awaitParked(waitingCall);
+            Thread closing = Thread.ofVirtual().start(protocol::close);
+            awaitParked(closing);
+
+            release.countDown();
+            busyCall.join(Duration.ofSeconds(10));
+            waitingCall.join(Duration.ofSeconds(10));
+            closing.join(Duration.ofSeconds(10));
+
+            assertThat(busy.result).isEqualTo("m");
+            assertThat(waiting.error).isInstanceOf(UtcpException.class).hasMessage("The WebSocket protocol is closed");
+        }
+    }
+
     // Headers and authentication
+
+    @Test
+    void callTool_withNonStringHeaderField_sendsItAsJsonText() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            protocol.callTool(caller, "ws.t", Map.of("X-Count", 5), template(Map.of("url", server.url("/"),
+                    "header_fields", List.of("X-Count"))));
+
+            assertThat(server.handshakes().get(0).header("X-Count")).isEqualTo("5");
+        }
+    }
+
+    @Test
+    void callTool_withQueryApiKeyAndUrlFragment_dropsTheFragment() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/q#part"), "auth",
+                    apiKey("query", "key"))));
+
+            assertThat(server.handshakes().get(0).target()).isEqualTo("/q?key=hidden");
+        }
+    }
 
     @Test
     void callTool_withLineBreakInAHeader_isRefusedBeforeConnecting() throws IOException {
@@ -693,6 +862,23 @@ class WebSocketCommunicationProtocolTest {
     }
 
     @Test
+    void callTool_withRedirectAfterACrossOriginRedirect_keepsDroppingCredentials() throws IOException {
+        try (TestWebSocketServer target = TestWebSocketServer.start(handshake -> handshake.target().equals("/moved")
+                ? new Status(302, "/final")
+                : new Accept(WebSocketCommunicationProtocolTest::echo));
+                TestWebSocketServer origin = TestWebSocketServer.start(handshake -> new Status(307,
+                        "http://127.0.0.1:" + target.port() + "/moved"))) {
+            Object result = protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", origin.url("/start"),
+                    "message", "m", "auth", apiKey("header", "X-Key"))));
+
+            assertThat(result).isEqualTo("m");
+            assertThat(target.handshakes()).extracting(TestWebSocketServer.Handshake::target)
+                    .containsExactly("/moved", "/final");
+            assertThat(target.handshakes().get(1).header("X-Key")).isNull();
+        }
+    }
+
+    @Test
     void callTool_withRedirectToADisallowedUrl_isRefused() throws IOException {
         try (TestWebSocketServer server = TestWebSocketServer.start(handshake -> new Status(302,
                 "ws://example.com/ws"))) {
@@ -812,6 +998,94 @@ class WebSocketCommunicationProtocolTest {
     }
 
     @Test
+    void callToolStreaming_afterTheLastMessage_nextThrowsNoSuchElementException() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            connection.receiveText();
+            connection.sendText("only");
+        })) {
+            try (ToolStream stream = protocol.callToolStreaming(caller, "ws.t", Map.of(), template(Map.of(
+                    "url", server.url("/"))))) {
+                assertThat(stream.next()).isEqualTo("only");
+
+                assertThatThrownBy(stream::next).isInstanceOf(NoSuchElementException.class);
+            }
+        }
+    }
+
+    @Test
+    void callToolStreaming_whenTheConnectionFails_throwsAndEnds() throws IOException {
+        try (TestWebSocketServer server = failingAfterTheFirstRequest()) {
+            try (ToolStream stream = protocol.callToolStreaming(caller, "ws.t", Map.of(), template(Map.of(
+                    "url", server.url("/"))))) {
+                assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class)
+                        .hasMessageStartingWith("The WebSocket connection failed");
+                assertThat(stream.hasNext()).isFalse();
+            }
+        }
+    }
+
+    @Test
+    void callToolStreaming_whenInterruptedWhileWaiting_failsKeepsTheInterruptAndClosesTheConnection()
+            throws IOException, InterruptedException {
+        CountDownLatch requestReceived = new CountDownLatch(1);
+        CountDownLatch clientClosed = new CountDownLatch(1);
+        try (TestWebSocketServer server = neverAnswering(requestReceived, clientClosed)) {
+            ToolStream stream = protocol.callToolStreaming(caller, "ws.t", Map.of(), template(Map.of(
+                    "url", server.url("/"))));
+            Thread.currentThread().interrupt();
+
+            assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class)
+                    .hasMessage("Interrupted while waiting for a WebSocket message");
+            assertThat(Thread.interrupted()).isTrue();
+            assertThat(clientClosed.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(stream.hasNext()).isFalse();
+        }
+    }
+
+    @Test
+    void callToolStreaming_whenTheMessageCannotBeSentInTime_failsAndClosesTheConnection()
+            throws IOException, InterruptedException {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch clientClosed = new CountDownLatch(1);
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            release.await();
+            awaitClientClose(connection, clientClosed);
+        })) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "message",
+                    "UTCP_ARG_big_UTCP_ARG", "timeout", 1));
+            Map<String, Object> args = Map.of("big", "x".repeat(32 * 1024 * 1024));
+
+            assertThatThrownBy(() -> protocol.callToolStreaming(caller, "ws.t", args, template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("timed out after 1 s");
+            release.countDown();
+            assertThat(clientClosed.await(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void callToolStreaming_whenTheOAuth2TokenEndpointIsUnreachable_failsNamingTheTool() throws IOException {
+        WebSocketCallTemplate template = template(Map.of("url", "ws://127.0.0.1:1/", "auth",
+                oauth2("http://127.0.0.1:" + closedPort() + "/token")));
+
+        assertThatThrownBy(() -> protocol.callToolStreaming(caller, "ws.t", Map.of(), template))
+                .isInstanceOf(UtcpException.class).hasMessageStartingWith("WebSocket tool call 'ws.t' failed: ")
+                .hasCauseInstanceOf(IOException.class);
+    }
+
+    @Test
+    void callToolStreaming_whenInterruptedBeforeTheHandshakeCompletes_failsAndKeepsTheInterrupt()
+            throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/")));
+            Thread.currentThread().interrupt();
+
+            assertThatThrownBy(() -> protocol.callToolStreaming(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class).hasMessage("WebSocket tool call 'ws.t' was interrupted");
+            assertThat(Thread.interrupted()).isTrue();
+        }
+    }
+
+    @Test
     void callToolStreaming_withDisallowedUrl_isRefused() {
         WebSocketCallTemplate template = template(Map.of("url", "ws://example.com/"));
 
@@ -827,6 +1101,55 @@ class WebSocketCommunicationProtocolTest {
         release.await();
         connection.sendText(String.valueOf(text));
         awaitClientClose(connection, new CountDownLatch(1));
+    }
+
+    /** Answers the first request of a connection with a frame the client must reject, so the connection fails. */
+    private static TestWebSocketServer failingAfterTheFirstRequest() throws IOException {
+        return TestWebSocketServer.accepting(connection -> {
+            connection.receiveText();
+            connection.sendReservedOpcodeFrame();
+            awaitClientClose(connection, new CountDownLatch(1));
+        });
+    }
+
+    /**
+     * Closes the first connection without answering its request once released, and echoes on every later connection.
+     */
+    private static TestWebSocketServer closingTheFirstConnectionOnRelease(CountDownLatch requestReceived,
+            CountDownLatch release) throws IOException {
+        AtomicInteger accepted = new AtomicInteger();
+        return TestWebSocketServer.start(handshake -> new Accept(accepted.getAndIncrement() == 0
+                ? connection -> {
+                    connection.receiveText();
+                    requestReceived.countDown();
+                    release.await();
+                    connection.close();
+                    awaitClientClose(connection, new CountDownLatch(1));
+                }
+                : WebSocketCommunicationProtocolTest::echo));
+    }
+
+    /**
+     * Waits until a thread is parked. The calling tests start a call that can only park on the lock of a kept-alive
+     * connection another call holds, so a parked thread is a waiting call.
+     */
+    private static void awaitParked(Thread thread) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (thread.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertThat(thread.getState()).isEqualTo(Thread.State.WAITING);
+    }
+
+    /** Returns a loopback port nothing listens on. */
+    private static int closedPort() throws IOException {
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            return socket.getLocalPort();
+        }
+    }
+
+    private static Map<String, Object> oauth2(String tokenUrl) {
+        return Map.of("auth_type", "oauth2", "client_id", "c", "client_secret", "s", "token_url", tokenUrl);
     }
 
     /** A token endpoint that issues {@code tok-1}, {@code tok-2}, ... and records every token it issues. */
@@ -876,13 +1199,15 @@ class WebSocketCommunicationProtocolTest {
     /** What a call on another thread ended with, and whether that thread was interrupted afterwards. */
     private static final class CallOutcome {
 
+        private volatile @Nullable Object result;
+
         private volatile @Nullable Throwable error;
 
         private volatile boolean interruptedAfterwards;
 
-        void run(Runnable call) {
+        void run(Supplier<@Nullable Object> call) {
             try {
-                call.run();
+                result = call.get();
             } catch (RuntimeException e) {
                 error = e;
             }

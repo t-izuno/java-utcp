@@ -119,8 +119,7 @@ public final class OpenWeatherStubServer implements AutoCloseable {
     private final byte[] apiKey;
     private final JsonCodec json;
     private final CopyOnWriteArrayList<RecordedRequest> requests = new CopyOnWriteArrayList<>();
-    private @Nullable HttpServer server;
-    private @Nullable ExecutorService executor;
+    private @Nullable Running running;
     private boolean closed;
 
     /**
@@ -160,7 +159,7 @@ public final class OpenWeatherStubServer implements AutoCloseable {
      * @throws UncheckedIOException if the socket cannot be bound
      */
     public synchronized void start() {
-        if (server != null) {
+        if (running != null) {
             throw new IllegalStateException("The stub server has already been started");
         }
         try {
@@ -170,8 +169,7 @@ public final class OpenWeatherStubServer implements AutoCloseable {
             created.setExecutor(pool);
             created.createContext("/", this::handle);
             created.start();
-            server = created;
-            executor = pool;
+            running = new Running(created, pool);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to start the OpenWeatherMap stub server", e);
         }
@@ -184,11 +182,11 @@ public final class OpenWeatherStubServer implements AutoCloseable {
      * @throws IllegalStateException if the server has not been started
      */
     public String baseUrl() {
-        HttpServer running = server;
-        if (running == null) {
+        Running started = running;
+        if (started == null) {
             throw new IllegalStateException("The stub server has not been started");
         }
-        return "http://" + LOOPBACK_ADDRESS + ":" + running.getAddress().getPort();
+        return "http://" + LOOPBACK_ADDRESS + ":" + started.server().getAddress().getPort();
     }
 
     /**
@@ -206,16 +204,13 @@ public final class OpenWeatherStubServer implements AutoCloseable {
      */
     @Override
     public synchronized void close() {
-        HttpServer running = server;
-        if (running == null || closed) {
+        Running started = running;
+        if (started == null || closed) {
             return;
         }
         closed = true;
-        running.stop(0);
-        ExecutorService pool = executor;
-        if (pool != null) {
-            pool.close();
-        }
+        started.server().stop(0);
+        started.executor().close();
     }
 
     /**
@@ -537,19 +532,17 @@ public final class OpenWeatherStubServer implements AutoCloseable {
     }
 
     private static Optional<String> first(Map<String, List<String>> query, String name) {
-        List<String> values = query.get(name);
-        if (values == null || values.isEmpty()) {
-            return Optional.empty();
-        }
-        return Optional.of(values.get(0));
+        // addPair never stores an empty list, so a present list always has a first value.
+        return Optional.ofNullable(query.get(name)).map(List::getFirst);
     }
 
     private static Map<String, List<String>> parseQuery(@Nullable String rawQuery) {
         Map<String, List<String>> result = new LinkedHashMap<>();
-        if (rawQuery == null || rawQuery.isEmpty()) {
+        if (rawQuery == null) {
             return result;
         }
-        // Scans with indexOf rather than a regular expression; an empty pair, as in "a=1&&b=2", is skipped.
+        // Scans with indexOf rather than a regular expression; an empty pair, as in "a=1&&b=2" or the whole of an
+        // empty query, is skipped.
         int start = 0;
         while (start <= rawQuery.length()) {
             int end = rawQuery.indexOf('&', start);
@@ -587,6 +580,10 @@ public final class OpenWeatherStubServer implements AutoCloseable {
             result.put((String) keyValues[i], keyValues[i + 1]);
         }
         return result;
+    }
+
+    /** The started server and the executor that runs its handlers, which are always started and stopped together. */
+    private record Running(HttpServer server, ExecutorService executor) {
     }
 
     private record City(

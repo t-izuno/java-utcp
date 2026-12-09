@@ -8,6 +8,7 @@ import io.nncdevel.utcp.data.auth.ApiKeyAuth;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.websocket.WebSocketCallTemplate.ResponseFormat;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,17 @@ class WebSocketCallTemplateSerializerTest {
         assertThat(template.headerFields()).isEmpty();
         assertThat(template.auth()).isNull();
         assertThat(template.callTemplateType()).isEqualTo("websocket");
+    }
+
+    @Test
+    void constructor_withAllowedCommunicationProtocols_keepsACopy() {
+        List<String> allowed = new ArrayList<>(List.of("websocket"));
+
+        WebSocketCallTemplate template = new WebSocketCallTemplate("ws", "wss://api.example.com/ws", null, null, true,
+                null, 30, Map.of(), List.of(), null, allowed);
+        allowed.add("http");
+
+        assertThat(template.allowedCommunicationProtocols()).containsExactly("websocket");
     }
 
     @Test

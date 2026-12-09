@@ -34,7 +34,6 @@ import java.util.Map;
 public final class TextManualSample {
 
     private TextManualSample() {
-        throw new AssertionError("No instances");
     }
 
     /**

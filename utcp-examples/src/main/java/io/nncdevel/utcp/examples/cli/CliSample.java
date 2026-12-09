@@ -41,7 +41,6 @@ public final class CliSample {
     public static final String TOOL_PREFIX = SampleSetup.MANUAL_NAME + ".";
 
     private CliSample() {
-        throw new AssertionError("No instances");
     }
 
     /**

@@ -15,7 +15,6 @@ public final class ManualNames {
     private static final char REPLACEMENT = '_';
 
     private ManualNames() {
-        throw new AssertionError("not instantiable");
     }
 
     /**

@@ -167,7 +167,7 @@ public final class UtcpClientImpl implements UtcpClient {
             RegisterManualResult result = outcomes.get(i).result();
             if (thrown != null) {
                 failure = addFailure(failure, thrown);
-            } else if (result != null && !result.success()) {
+            } else if (!result.success()) {
                 LOG.warn("Manual '{}' could not be registered: {}", templates.get(i).name(), result.errors());
             }
         }
@@ -180,7 +180,7 @@ public final class UtcpClientImpl implements UtcpClient {
     private void rollBack(List<Outcome> outcomes, RuntimeException failure) {
         for (Outcome outcome : outcomes) {
             RegisterManualResult result = outcome.result();
-            if (result == null || !result.success()) {
+            if (!result.success()) {
                 continue;
             }
             try {
@@ -233,7 +233,7 @@ public final class UtcpClientImpl implements UtcpClient {
             }
             Map<String, Object> map = new LinkedHashMap<>(registry.callTemplateToMap(manualCallTemplate));
             map.put("name", manualName);
-            CallTemplate template = substituteCallTemplate(map, manualName);
+            CallTemplate template = substituteCallTemplate(manualCallTemplate.callTemplateType(), map, manualName);
             CommunicationProtocol protocol = protocol(template.callTemplateType());
             RegisterManualResult result = fetchManual(protocol, template);
             if (!result.success()) {
@@ -303,13 +303,11 @@ public final class UtcpClientImpl implements UtcpClient {
     }
 
     private static RegisterManualResult resultOf(Outcome outcome, CallTemplate template) {
-        RegisterManualResult result = outcome.result();
-        if (result != null) {
-            return result;
-        }
         Throwable failure = outcome.failure();
-        LOG.warn("Manual '{}' could not be registered", template.name(), failure);
-        return RegisterManualResult.failure(template, List.of(String.valueOf(failure)));
+        if (failure != null) {
+            LOG.warn("Manual '{}' could not be registered", template.name(), failure);
+        }
+        return outcome.result();
     }
 
     private List<Outcome> registerConcurrently(List<? extends CallTemplate> templates) {
@@ -319,22 +317,22 @@ public final class UtcpClientImpl implements UtcpClient {
             for (CallTemplate template : templates) {
                 futures.add(executor.submit(() -> registerManual(template)));
             }
-            for (Future<RegisterManualResult> future : futures) {
-                outcomes.add(await(future));
+            for (int i = 0; i < futures.size(); i++) {
+                outcomes.add(await(futures.get(i), templates.get(i)));
             }
         }
         return outcomes;
     }
 
-    private static Outcome await(Future<RegisterManualResult> future) {
+    private static Outcome await(Future<RegisterManualResult> future, CallTemplate template) {
         try {
             return new Outcome(future.get(), null);
         } catch (ExecutionException e) {
-            return new Outcome(null, Objects.requireNonNullElse(e.getCause(), e));
+            return Outcome.thrown(template, Objects.requireNonNullElse(e.getCause(), e));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             future.cancel(true);
-            return new Outcome(null, e);
+            return Outcome.thrown(template, e);
         }
     }
 
@@ -390,8 +388,8 @@ public final class UtcpClientImpl implements UtcpClient {
             throw new IllegalArgumentException("Tool '" + toolName + "' uses the protocol '" + toolType
                     + "', which manual '" + manualName + "' does not allow");
         }
-        CallTemplate toolCallTemplate = substituteCallTemplate(registry.callTemplateToMap(tool.toolCallTemplate()),
-                manualName);
+        CallTemplate toolCallTemplate = substituteCallTemplate(toolType, registry.callTemplateToMap(tool
+                .toolCallTemplate()), manualName);
         URI discoveryUrl = discoveryUrls.get(manualName);
         if (discoveryUrl != null) {
             TrustBoundary.requireNoLoopbackDeclarations(discoveryUrl, TrustBoundary.declaredEndpoints(registry
@@ -417,7 +415,7 @@ public final class UtcpClientImpl implements UtcpClient {
         String manualName = ManualNames.normalize(manualCallTemplate.name());
         Map<String, Object> map = new LinkedHashMap<>(registry.callTemplateToMap(manualCallTemplate));
         map.put("name", manualName);
-        List<String> manualVariables = requiredVariables(map, manualName);
+        List<String> manualVariables = requiredVariables(manualCallTemplate.callTemplateType(), map, manualName);
         if (!manualVariables.isEmpty()) {
             return manualVariables;
         }
@@ -437,7 +435,8 @@ public final class UtcpClientImpl implements UtcpClient {
     @Override
     public List<String> getRequiredVariablesForRegisteredTool(String toolName) {
         Tool tool = registeredTool(toolName);
-        return requiredVariables(registry.callTemplateToMap(tool.toolCallTemplate()), manualNameOf(toolName));
+        return requiredVariables(tool.toolCallTemplate().callTemplateType(), registry.callTemplateToMap(tool
+                .toolCallTemplate()), manualNameOf(toolName));
     }
 
     /**
@@ -448,11 +447,12 @@ public final class UtcpClientImpl implements UtcpClient {
     public void close() {
         closed.set(true);
         List<CommunicationProtocol> protocols = new ArrayList<>();
+        // Removing through computeIfPresent hands each protocol to exactly one of several concurrent close() calls.
         for (String type : List.copyOf(ownedProtocols.keySet())) {
-            CommunicationProtocol protocol = ownedProtocols.remove(type);
-            if (protocol != null) {
+            ownedProtocols.computeIfPresent(type, (key, protocol) -> {
                 protocols.add(protocol);
-            }
+                return null;
+            });
         }
         List<RuntimeException> failures = new ArrayList<>();
         for (CommunicationProtocol protocol : protocols) {
@@ -473,8 +473,8 @@ public final class UtcpClientImpl implements UtcpClient {
     }
 
     /** Substitutes variables in a call template, leaving the literal fields its type declares untouched. */
-    private CallTemplate substituteCallTemplate(Map<String, Object> map, String manualName) {
-        List<String> literalPaths = literalFieldPaths(map);
+    private CallTemplate substituteCallTemplate(String type, Map<String, Object> map, String manualName) {
+        List<String> literalPaths = registry.callTemplateLiteralFieldPaths(type);
         Object substituted = substitutor.substitute(removeLiteralFields(map, literalPaths), config, manualName);
         if (!(substituted instanceof Map<?, ?> substitutedMap)) {
             throw new IllegalStateException("The variable substitutor returned " + substituted + " for a map");
@@ -486,23 +486,19 @@ public final class UtcpClientImpl implements UtcpClient {
     private List<String> toolVariables(CallTemplate template, List<Tool> tools, String manualName) {
         Set<String> variables = new LinkedHashSet<>();
         for (Tool tool : tools) {
-            if (isAllowed(template, tool.toolCallTemplate().callTemplateType())) {
-                variables.addAll(requiredVariables(registry.callTemplateToMap(tool.toolCallTemplate()), manualName));
+            String toolType = tool.toolCallTemplate().callTemplateType();
+            if (isAllowed(template, toolType)) {
+                variables.addAll(requiredVariables(toolType, registry.callTemplateToMap(tool.toolCallTemplate()),
+                        manualName));
             }
         }
         return List.copyOf(variables);
     }
 
     /** Lists the variables of a call template, without the literal fields its type declares. */
-    private List<String> requiredVariables(Map<String, Object> map, String manualName) {
-        return substitutor.findRequiredVariables(removeLiteralFields(map, literalFieldPaths(map)), manualName);
-    }
-
-    private List<String> literalFieldPaths(Map<String, Object> callTemplateMap) {
-        if (callTemplateMap.get("call_template_type") instanceof String type) {
-            return registry.callTemplateLiteralFieldPaths(type);
-        }
-        return List.of();
+    private List<String> requiredVariables(String type, Map<String, Object> map, String manualName) {
+        return substitutor.findRequiredVariables(removeLiteralFields(map, registry.callTemplateLiteralFieldPaths(type)),
+                manualName);
     }
 
     private CommunicationProtocol protocol(String type) {
@@ -586,7 +582,7 @@ public final class UtcpClientImpl implements UtcpClient {
     private static Map<String, Object> removeLiteralFields(Map<String, ?> map, List<String> paths) {
         Map<String, Object> result = stringKeyedCopy(map);
         for (String path : paths) {
-            result = asMap(removeAt(result, pathSegments(path), 0));
+            result = removeAt(result, pathSegments(path), 0);
         }
         return result;
     }
@@ -602,7 +598,7 @@ public final class UtcpClientImpl implements UtcpClient {
             List<String> paths) {
         Map<String, Object> result = stringKeyedCopy(target);
         for (String path : paths) {
-            result = asMap(restoreAt(result, original, pathSegments(path), 0));
+            result = restoreAt(result, original, pathSegments(path), 0);
         }
         return result;
     }
@@ -621,10 +617,7 @@ public final class UtcpClientImpl implements UtcpClient {
         return segments.toArray(String[]::new);
     }
 
-    private static @Nullable Object removeAt(@Nullable Object node, String[] segments, int index) {
-        if (!(node instanceof Map<?, ?> map)) {
-            return node;
-        }
+    private static Map<String, Object> removeAt(Map<?, ?> map, String[] segments, int index) {
         Map<String, Object> copy = stringKeyedCopy(map);
         String key = key(segments[index]);
         if (index == segments.length - 1) {
@@ -634,35 +627,52 @@ public final class UtcpClientImpl implements UtcpClient {
         Object child = copy.get(key);
         if (isArray(segments[index]) && child instanceof List<?> list) {
             List<@Nullable Object> elements = new ArrayList<>(list.size());
-            list.forEach(element -> elements.add(removeAt(element, segments, index + 1)));
+            list.forEach(element -> elements.add(removeInElement(element, segments, index + 1)));
             copy.put(key, elements);
-        } else if (!isArray(segments[index]) && child != null) {
-            copy.put(key, removeAt(child, segments, index + 1));
+        } else if (!isArray(segments[index]) && child instanceof Map<?, ?> childMap) {
+            copy.put(key, removeAt(childMap, segments, index + 1));
         }
         return copy;
     }
 
-    private static @Nullable Object restoreAt(@Nullable Object target, @Nullable Object original, String[] segments,
-            int index) {
-        if (!(target instanceof Map<?, ?> targetMap) || !(original instanceof Map<?, ?> originalMap)) {
-            return target;
+    /** Removes the rest of a path from an array element; an element that is not an object has no such field. */
+    private static @Nullable Object removeInElement(@Nullable Object element, String[] segments, int index) {
+        if (element instanceof Map<?, ?> map) {
+            return removeAt(map, segments, index);
         }
-        Map<String, Object> copy = stringKeyedCopy(targetMap);
+        return element;
+    }
+
+    private static Map<String, Object> restoreAt(Map<?, ?> target, Map<?, ?> original, String[] segments, int index) {
+        Map<String, Object> copy = stringKeyedCopy(target);
         String key = key(segments[index]);
         if (index == segments.length - 1) {
-            if (originalMap.containsKey(key)) {
-                copy.put(key, originalMap.get(key));
+            if (original.containsKey(key)) {
+                copy.put(key, original.get(key));
             }
             return copy;
         }
         Object child = copy.get(key);
-        Object originalChild = originalMap.get(key);
+        Object originalChild = original.get(key);
         if (isArray(segments[index]) && child instanceof List<?> list && originalChild instanceof List<?> originals) {
             copy.put(key, restoreElements(key, list, originals, segments, index + 1));
-        } else if (!isArray(segments[index]) && child != null) {
-            copy.put(key, restoreAt(child, originalChild, segments, index + 1));
+        } else if (!isArray(segments[index]) && child instanceof Map<?, ?> childMap
+                && originalChild instanceof Map<?, ?> originalMap) {
+            copy.put(key, restoreAt(childMap, originalMap, segments, index + 1));
         }
         return copy;
+    }
+
+    /**
+     * Restores the rest of a path in an array element; only an object that was an object before substitution can hold a
+     * literal field.
+     */
+    private static @Nullable Object restoreInElement(@Nullable Object target, @Nullable Object original,
+            String[] segments, int index) {
+        if (target instanceof Map<?, ?> targetMap && original instanceof Map<?, ?> originalMap) {
+            return restoreAt(targetMap, originalMap, segments, index);
+        }
+        return target;
     }
 
     private static List<@Nullable Object> restoreElements(String key, List<?> list, List<?> originals,
@@ -672,7 +682,7 @@ public final class UtcpClientImpl implements UtcpClient {
         }
         List<@Nullable Object> elements = new ArrayList<>(list.size());
         for (int i = 0; i < list.size(); i++) {
-            elements.add(restoreAt(list.get(i), originals.get(i), segments, index));
+            elements.add(restoreInElement(list.get(i), originals.get(i), segments, index));
         }
         return elements;
     }
@@ -694,13 +704,6 @@ public final class UtcpClientImpl implements UtcpClient {
         return copy;
     }
 
-    private static Map<String, Object> asMap(@Nullable Object value) {
-        if (value instanceof Map<?, ?> map) {
-            return stringKeyedCopy(map);
-        }
-        throw new IllegalStateException("Expected an object but got " + value);
-    }
-
     /**
      * Everything needed to call a tool, checked and substituted.
      *
@@ -714,11 +717,23 @@ public final class UtcpClientImpl implements UtcpClient {
     }
 
     /**
-     * The outcome of one registration: a result or the exception it threw.
+     * The outcome of one registration: the result it returned, or the exception it threw together with the failed
+     * result that reports it.
      *
-     * @param result the result, or {@code null} when the registration threw
+     * @param result the result; a failed result naming the exception when the registration threw
      * @param failure the exception, or {@code null} when a result was returned
      */
-    private record Outcome(@Nullable RegisterManualResult result, @Nullable Throwable failure) {
+    private record Outcome(RegisterManualResult result, @Nullable Throwable failure) {
+
+        /**
+         * Returns the outcome of a registration that threw.
+         *
+         * @param template the manual call template that was being registered
+         * @param failure the exception
+         * @return the outcome
+         */
+        static Outcome thrown(CallTemplate template, Throwable failure) {
+            return new Outcome(RegisterManualResult.failure(template, List.of(String.valueOf(failure))), failure);
+        }
     }
 }

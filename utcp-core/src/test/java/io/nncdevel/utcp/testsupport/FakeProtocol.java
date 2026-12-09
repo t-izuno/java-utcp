@@ -25,6 +25,7 @@ public final class FakeProtocol implements CommunicationProtocol {
     private final Map<String, Function<CallTemplate, RegisterManualResult>> manuals = new ConcurrentHashMap<>();
     private volatile Function<Call, @Nullable Object> callHandler = call -> call.toolArgs();
     private volatile @Nullable RuntimeException closeFailure;
+    private volatile @Nullable RuntimeException deregisterFailure;
 
     /** Every call template passed to {@link #registerManual}. */
     public final List<CallTemplate> registered = Collections.synchronizedList(new ArrayList<>());
@@ -93,6 +94,17 @@ public final class FakeProtocol implements CommunicationProtocol {
         return this;
     }
 
+    /**
+     * Makes {@link #deregisterManual} throw after recording the call.
+     *
+     * @param failure the exception
+     * @return this
+     */
+    public FakeProtocol failOnDeregister(RuntimeException failure) {
+        this.deregisterFailure = failure;
+        return this;
+    }
+
     @Override
     public RegisterManualResult registerManual(UtcpClient caller, CallTemplate manualCallTemplate) {
         registered.add(manualCallTemplate);
@@ -106,6 +118,10 @@ public final class FakeProtocol implements CommunicationProtocol {
     @Override
     public void deregisterManual(UtcpClient caller, CallTemplate manualCallTemplate) {
         deregistered.add(manualCallTemplate);
+        RuntimeException failure = deregisterFailure;
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     @Override

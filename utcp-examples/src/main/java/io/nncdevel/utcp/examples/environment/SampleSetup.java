@@ -64,7 +64,6 @@ public final class SampleSetup {
     private static final Logger LOG = LoggerFactory.getLogger(SampleSetup.class);
 
     private SampleSetup() {
-        throw new AssertionError("No instances");
     }
 
     /**

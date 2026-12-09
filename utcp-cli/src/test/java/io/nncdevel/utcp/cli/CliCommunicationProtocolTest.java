@@ -14,6 +14,7 @@ import io.nncdevel.utcp.spi.ResponseCap;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -72,6 +73,13 @@ class CliCommunicationProtocolTest {
 
     private @Nullable Object callWithLimits(Duration timeout, int maxOutputBytes, String command) {
         return protocol(timeout, maxOutputBytes).callTool(CALLER, "tools.t", Map.of(), template(command));
+    }
+
+    /** Creates an executable shell script in the temporary directory that prints its environment. */
+    private Path environmentPrinter() throws IOException {
+        Path script = Files.writeString(dir.resolve("print-env"), "#!/bin/sh\n/usr/bin/env\n");
+        Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"));
+        return script;
     }
 
     /** Reads the process ID that a command wrote to a file. */
@@ -149,6 +157,22 @@ class CliCommunicationProtocolTest {
 
         assertThat(result.success()).isFalse();
         assertThat(result.errors()).singleElement().asString().contains("code 3").contains("broken");
+    }
+
+    @Test
+    void registerManualKeepsAStandardErrorOfExactlyTheDetailLimit() {
+        RegisterManualResult result = protocol().registerManual(CALLER, template(
+                "printf 'x%.0s' {1..2000} >&2; exit 1"));
+
+        assertThat(result.errors()).singleElement().asString().endsWith("code 1: " + "x".repeat(2000));
+    }
+
+    @Test
+    void registerManualAbbreviatesAStandardErrorOverTheDetailLimit() {
+        RegisterManualResult result = protocol().registerManual(CALLER, template(
+                "printf 'x%.0s' {1..2001} >&2; exit 1"));
+
+        assertThat(result.errors()).singleElement().asString().endsWith("code 1: " + "x".repeat(2000) + "...");
     }
 
     @Test
@@ -472,6 +496,33 @@ class CliCommunicationProtocolTest {
         assertThat(exitsSoon(pidIn(pidFile))).isTrue();
     }
 
+    // Steps write to the output file; an EXIT trap runs after them, where standard output is the pipe again.
+    @Test
+    void backgroundProcessHoldingStandardOutputIsKilledAfterTheGracePeriod() throws Exception {
+        Path pidFile = dir.resolve("pid");
+
+        assertThatThrownBy(() -> callWithLimits(Duration.ofSeconds(30), 1024, "trap 'sleep 30 & echo $! > "
+                + pidFile + "; sleep 1' EXIT"))
+                .isInstanceOf(UtcpException.class)
+                .hasMessageContaining("kept its output open");
+        assertThat(exitsSoon(pidIn(pidFile))).isTrue();
+    }
+
+    @Test
+    void callReturnsItsResultWhenTheOutputFileCannotBeDeleted() throws Exception {
+        Path pathFile = dir.resolve("output-file-path");
+
+        // The command replaces the runner's output file with a directory that is not empty, so deleting it fails.
+        Object result = call(template("for v in ${!__UTCP_OUT_@}; do f=\"${!v}\"; done; rm -- \"$f\"; mkdir -- \"$f\";"
+                + " : > \"$f/keep\"; echo \"$f\" > " + pathFile + "; echo kept >&2; exit 3"));
+
+        Path outputFile = Path.of(Files.readString(pathFile).strip());
+        assertThat(result).isEqualTo("kept");
+        assertThat(outputFile).isDirectory();
+        Files.delete(outputFile.resolve("keep"));
+        Files.delete(outputFile);
+    }
+
     @Test
     void endlessOutputFails() {
         assertThatThrownBy(() -> callWithLimits(Duration.ofSeconds(30), 1024,
@@ -524,6 +575,13 @@ class CliCommunicationProtocolTest {
     }
 
     @Test
+    void negativeTimeoutIsRejected() {
+        assertThatThrownBy(() -> new CliCommunicationProtocol(registry, Duration.ofSeconds(-1), 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("timeout must be positive");
+    }
+
+    @Test
     void zeroOutputLimitIsRejected() {
         assertThatThrownBy(() -> new CliCommunicationProtocol(registry, Duration.ofSeconds(1), 0))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -534,6 +592,16 @@ class CliCommunicationProtocolTest {
     void publicConstructorUsesThePlatformShell() {
         CliCommunicationProtocol protocol = new CliCommunicationProtocol(registry);
         assertThat(protocol.callTool(CALLER, "tools.t", Map.of(), template("echo ok"))).isEqualTo("ok");
+    }
+
+    @Test
+    void dialectThatNeedsNoOutputFileGetsNoOutputFileVariable() throws IOException {
+        CliCommunicationProtocol protocol = new CliCommunicationProtocol(registry, new PowerShellDialect(
+                environmentPrinter().toString()), Duration.ofSeconds(10), 1 << 20, HOST::get);
+
+        assertThat(protocol.callTool(CALLER, "tools.t", Map.of(), template("Get-Date"))).asString()
+                .contains("HOME=/home/test")
+                .doesNotContain("__UTCP_OUT");
     }
 
     @Test

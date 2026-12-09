@@ -107,7 +107,8 @@ class TrustBoundaryTest {
         @ValueSource(strings = {"example.com", "10.0.0.1", "192.168.1.1", "203.0.113.5", "128.0.0.1",
                 "localhost.evil.com", "127.0.0.1.attacker.example", "evil-localhost", "foo.localhost", "[2001:db8::1]",
                 "[::ffff:8.8.8.8]", "[::2]", "", ".", "1.2.3.4.5", "256.0.0.1", "127.0.0.256", "0x", "08.0.0.1",
-                "127.0.0.01x", "127..0.1", "999999999999", "[::g]", "[]", "[%25eth0]", "١٢٧.0.0.1"})
+                "127.0.0.01x", "127..0.1", "999999999999", "[::g]", "[]", "[%25eth0]", "١٢٧.0.0.1", "[%25:1]",
+                "[::١]", "[1:2]"})
         void isLoopbackHostRejectsOtherHostsAndMalformedSpellings(String host) {
             assertThat(TrustBoundary.isLoopbackHost(host)).isFalse();
         }
@@ -134,7 +135,7 @@ class TrustBoundaryTest {
         @ParameterizedTest
         @ValueSource(strings = {"http://localhost:{port}/x", "http://127.0.0.1:7777/{p}", "http://[::1]:8080/{p}",
                 "https://user:pw@127.0.0.2/x", "https://127.1/x", "https://localhost./x", "//localhost/token",
-                "http://localhost?q=1", "http://localhost#frag", "ws://127.0.0.1"})
+                "http://localhost?q=1", "http://localhost#frag", "ws://127.0.0.1", "svn+ssh://localhost/x"})
         void isLoopbackUrlTemplateAcceptsTemplatesNamingALoopbackHostLiterally(String template) {
             assertThat(TrustBoundary.isLoopbackUrlTemplate(template)).isTrue();
         }
@@ -144,7 +145,8 @@ class TrustBoundaryTest {
                 "/relative/{id}", "http://localhost.evil.com/{p}", "http://{host}:7777/x",
                 "https://{region}.example.com/", "{scheme}://localhost/", "${SCHEME}://localhost/", "{url}",
                 "${BASE_URL}/x", "http://${HOST}/x", "", "not a url", "://localhost/", "1http://localhost/",
-                "http://[::1/x", "//example.com/token"})
+                "http://[::1/x", "//example.com/token", "http:///x", "http://}/x", "http://$HOST/x",
+                "ht_tp://localhost/", "h\u00e9ttp://localhost/"})
         void isLoopbackUrlTemplateRejectsRemotePlaceholderAndRelativeHosts(String template) {
             assertThat(TrustBoundary.isLoopbackUrlTemplate(template)).isFalse();
         }
@@ -228,6 +230,15 @@ class TrustBoundaryTest {
 
     @Nested
     class CallTime {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"{url}", "{scheme}://localhost/admin-key"})
+        void refusalOmitsATemplateWithoutALiteralScheme(String template) {
+            assertThatThrownBy(() -> TrustBoundary.requireLoopbackDeclared(template, URI.create(
+                    "http://127.0.0.1:7777/admin-key"), "tool invocation"))
+                    .isInstanceOf(UtcpSecurityException.class)
+                    .hasMessageContaining("the template ... does not name a loopback host literally");
+        }
 
         @Test
         void placeholderHostFilledWithLoopbackIsRefused() {

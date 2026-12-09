@@ -178,9 +178,9 @@ public final class OAuth2TokenClient {
             if (slot.shared && cache.get(key) != slot) {
                 return null;
             }
-            CachedToken cached = slot.token;
-            if (cached != null && cached.isValidAt(clock.instant())) {
-                return cached.value();
+            String valid = slot.validTokenAt(clock.instant());
+            if (valid != null) {
+                return valid;
             }
             slot.token = null;
             boolean kept = false;
@@ -239,8 +239,7 @@ public final class OAuth2TokenClient {
                 return;
             }
             try {
-                CachedToken token = slot.token;
-                if (token == null || !token.isValidAt(now)) {
+                if (slot.validTokenAt(now) == null) {
                     cache.remove(key, slot);
                 }
             } finally {
@@ -416,11 +415,6 @@ public final class OAuth2TokenClient {
 
     /** A response status and its body text. */
     private record Reply(int status, String body) {
-
-        @Override
-        public String toString() {
-            return "Reply[status=" + status + "]";
-        }
     }
 
     /**
@@ -448,11 +442,6 @@ public final class OAuth2TokenClient {
                 throw new IllegalStateException("SHA-256 is not available", e);
             }
         }
-
-        @Override
-        public String toString() {
-            return "CacheKey[tokenUrl=" + tokenUrl + ", clientId=" + clientId + ", scope=" + scope + "]";
-        }
     }
 
     /** A token and the instant from which it must be refreshed, or {@code null} when it does not expire. */
@@ -466,11 +455,6 @@ public final class OAuth2TokenClient {
          */
         boolean isValidAt(Instant now) {
             return refreshAt == null || now.isBefore(refreshAt);
-        }
-
-        @Override
-        public String toString() {
-            return "CachedToken[refreshAt=" + refreshAt + "]";
         }
     }
 
@@ -488,6 +472,21 @@ public final class OAuth2TokenClient {
 
         Slot(boolean shared) {
             this.shared = shared;
+        }
+
+        /**
+         * Returns the token if it may still be used; the caller holds the lock.
+         *
+         * @param now the current instant
+         * @return the token, or {@code null} when the slot has none or it must be refreshed
+         */
+        @Nullable
+        String validTokenAt(Instant now) {
+            CachedToken current = token;
+            if (current == null || !current.isValidAt(now)) {
+                return null;
+            }
+            return current.value();
         }
     }
 }

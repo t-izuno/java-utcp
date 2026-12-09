@@ -5,6 +5,7 @@ import static io.nncdevel.utcp.examples.agent.ScriptedOllamaServer.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sun.net.httpserver.HttpServer;
 import io.nncdevel.utcp.Utcp;
 import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.Tool;
@@ -17,7 +18,10 @@ import io.nncdevel.utcp.json.JacksonJsonCodec;
 import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.text.TextCallTemplate;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -210,6 +214,47 @@ class ToolCallingAgentTest {
                     .of()));
             assertThat(server.lastMessage()).isEqualTo(Map.of("role", "tool", "content",
                     "Error: malformed tool call; expected function.name and function.arguments"));
+        }
+    }
+
+    @Test
+    void askReportsAToolCallWhoseFunctionIsNotAnObjectToTheModel() {
+        try (ScriptedOllamaServer server = ScriptedOllamaServer.replyingWith(
+                "{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":\"current_weather\"}]}")) {
+            AgentResult result = ask(server, "Weather?", ToolCallingAgent.ALL_TOOLS, 8);
+
+            assertThat(result.toolCalls()).isEmpty();
+            assertThat(server.lastMessage()).containsEntry("content",
+                    "Error: malformed tool call; expected function.name and function.arguments");
+        }
+    }
+
+    @Test
+    void askSendsATextResultOfAToolBackToTheModelAsIs() throws IOException {
+        HttpServer textServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        textServer.createContext("/ping", exchange -> {
+            byte[] body = "pong".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        textServer.start();
+        String manual = "{\"utcp_version\":\"1.1.0\",\"manual_version\":\"1.0.0\",\"tools\":[{\"name\":\"ping\","
+                + "\"description\":\"Checks the service\",\"tool_call_template\":{\"call_template_type\":\"http\","
+                + "\"name\":\"demo\",\"http_method\":\"GET\",\"url\":\"http://127.0.0.1:"
+                + textServer.getAddress().getPort() + "/ping\"}}]}";
+        try (UtcpClient textClient = Utcp.createClient(tempDir, UtcpClientConfig.builder().build());
+                ScriptedOllamaServer server = ScriptedOllamaServer.replyingWith(toolCall("demo.ping", "{}"));
+                OllamaChat chat = new OllamaChat(server.baseUrl(), "qwen3:14b", JSON, Duration.ofSeconds(10))) {
+            textClient.registerManual(new TextCallTemplate("demo", manual, null, null, List.of("http")));
+
+            new ToolCallingAgent(textClient, chat, JSON, ToolCallingAgent.ALL_TOOLS, 8).ask("ping");
+
+            assertThat(server.lastMessage()).isEqualTo(Map.of("role", "tool", "tool_name", "demo.ping", "content",
+                    "pong"));
+        } finally {
+            textServer.stop(0);
         }
     }
 

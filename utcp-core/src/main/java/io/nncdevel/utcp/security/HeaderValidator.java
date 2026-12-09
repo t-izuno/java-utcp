@@ -12,7 +12,6 @@ import io.nncdevel.utcp.exception.UtcpSecurityException;
 public final class HeaderValidator {
 
     private HeaderValidator() {
-        throw new AssertionError("not instantiable");
     }
 
     /**

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.sun.net.httpserver.HttpServer;
+import io.nncdevel.utcp.examples.stub.BrokenHttpServer;
 import io.nncdevel.utcp.examples.stub.OpenWeatherStubServer;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.json.JacksonJsonCodec;
@@ -72,6 +73,30 @@ class OpenWeatherClientTest {
         var client = new OpenWeatherClient("http://127.0.0.1:" + port, KEY);
 
         assertThatThrownBy(() -> client.directGeocoding("Tokyo", null)).isInstanceOf(UncheckedIOException.class);
+    }
+
+    @Test
+    void apiCall_whenTheThreadIsInterruptedWhileWaiting_failsAndKeepsTheInterrupt() {
+        try (BrokenHttpServer server = BrokenHttpServer.neverAnswering()) {
+            var client = new OpenWeatherClient(server.baseUrl(), KEY);
+            Thread.currentThread().interrupt();
+
+            assertThatThrownBy(() -> client.directGeocoding("Tokyo", null))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Interrupted while calling OpenWeatherMap /geo/1.0/direct");
+            assertThat(Thread.interrupted()).isTrue();
+        }
+    }
+
+    @Test
+    void apiCall_whenTheConnectionClosesInTheMiddleOfTheBody_throwsUncheckedIoException() {
+        try (BrokenHttpServer server = BrokenHttpServer.cuttingTheBodyShort()) {
+            var client = new OpenWeatherClient(server.baseUrl(), KEY);
+
+            assertThatThrownBy(() -> client.directGeocoding("Tokyo", null))
+                    .isInstanceOf(UncheckedIOException.class)
+                    .hasMessageStartingWith("Cannot read the response of OpenWeatherMap /geo/1.0/direct: ");
+        }
     }
 
     @Test

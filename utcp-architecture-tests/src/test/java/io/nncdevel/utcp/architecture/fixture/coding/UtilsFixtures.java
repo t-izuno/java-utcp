@@ -22,6 +22,15 @@ public final class UtilsFixtures {
         }
     }
 
+    /** Allowed: an enum without constants as a utility class; javac adds a static array of its constants. */
+    public enum EnumUtils {
+        ;
+
+        public static String prefixed(String s) {
+            return GoodUtils.PREFIX + s;
+        }
+    }
+
     /** Violation: non-static method. */
     public static final class NonStaticMethodUtils {
         private NonStaticMethodUtils() {

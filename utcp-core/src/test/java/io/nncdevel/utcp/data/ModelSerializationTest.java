@@ -129,6 +129,18 @@ class ModelSerializationTest {
         }
 
         @Test
+        void discoveredManualWithoutAToolsMemberIsRejected() {
+            assertThatThrownBy(() -> registry.manualFromMap(Map.of(), TestCallTemplate.of("ws", "test", null)))
+                    .hasMessage("tools is required");
+        }
+
+        @Test
+        void discoveredManualWithAToolThatIsNotAnObjectReportsItsIndex() {
+            assertThatThrownBy(() -> registry.manualFromMap(Map.of("tools", List.of(toolMap("a"), "b")),
+                    TestCallTemplate.of("ws", "test", null))).hasMessage("tools[1] must be an object");
+        }
+
+        @Test
         void discoveredManualWithoutToolsIsRejected() {
             assertThatThrownBy(() -> registry.manualFromMap(Map.of("tools", "none"), TestCallTemplate.of("ws", "test",
                     null))).hasMessage("tools must be an array");

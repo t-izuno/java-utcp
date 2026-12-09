@@ -9,15 +9,18 @@ import io.nncdevel.utcp.architecture.fixture.cycle.a.CycleA;
 import io.nncdevel.utcp.architecture.fixture.cycle.b.CycleB;
 import io.nncdevel.utcp.architecture.fixture.jackson.AcceptsJackson;
 import io.nncdevel.utcp.architecture.fixture.jackson.ExposesJackson;
+import io.nncdevel.utcp.architecture.fixture.jackson.ExposesJacksonAnnotationType;
 import io.nncdevel.utcp.architecture.fixture.jackson.ExposesJacksonField;
 import io.nncdevel.utcp.architecture.fixture.jackson.HidesJackson;
 import io.nncdevel.utcp.architecture.fixture.jackson.ThrowsJackson;
 import io.nncdevel.utcp.architecture.fixture.jackson.internal.InternalJackson;
 import io.nncdevel.utcp.architecture.fixture.jackson.internal.deeper.DeeperInternalJackson;
 import io.nncdevel.utcp.architecture.fixture.jackson.internalized.InternalizedJackson;
+import io.nncdevel.utcp.examples.fixture.ExampleUsesHttp;
 import io.nncdevel.utcp.http.fixture.HttpTransport;
 import io.nncdevel.utcp.http.fixture.HttpUsesEntryPoint;
 import io.nncdevel.utcp.http.fixture.HttpUsesExamples;
+import io.nncdevel.utcp.http.fixture.HttpUsesHttp;
 import io.nncdevel.utcp.http.fixture.HttpUsesImpl;
 import io.nncdevel.utcp.http.fixture.HttpUsesMcp;
 import io.nncdevel.utcp.impl.fixture.CoreUsesHttp;
@@ -40,6 +43,14 @@ class DependencyRulesTest {
     }
 
     @Test
+    void accepts_examples_depending_on_protocol_module_because_examples_are_not_core() {
+        EvaluationResult result = evaluate(DependencyRules.CORE_DOES_NOT_DEPEND_ON_PROTOCOL_MODULES,
+                ExampleUsesHttp.class);
+
+        assertThat(result.hasViolation()).isFalse();
+    }
+
+    @Test
     void rejects_protocol_module_using_core_impl_or_root_package() {
         EvaluationResult result = evaluate(DependencyRules.PROTOCOL_MODULES_USE_ONLY_CORE_PACKAGES_FOR_PROTOCOLS,
                 HttpUsesImpl.class, HttpUsesEntryPoint.class, HttpTransport.class);
@@ -57,6 +68,14 @@ class DependencyRulesTest {
 
         assertThat(result.getFailureReport().getDetails()).isNotEmpty()
                 .allSatisfy(d -> assertThat(d).contains("HttpUsesMcp").contains("io.nncdevel.utcp.mcp"));
+    }
+
+    @Test
+    void accepts_protocol_module_using_its_own_classes() {
+        EvaluationResult result = evaluate(DependencyRules.PROTOCOL_MODULES_DO_NOT_DEPEND_ON_EACH_OTHER,
+                HttpUsesHttp.class, HttpTransport.class);
+
+        assertThat(result.hasViolation()).isFalse();
     }
 
     @Test
@@ -92,6 +111,17 @@ class DependencyRulesTest {
                 .asString()
                 .contains("ExposesJackson.parser()")
                 .contains("tools.jackson.core.JsonParser");
+    }
+
+    @Test
+    void rejects_jackson_annotation_type_in_public_api() {
+        EvaluationResult result = evaluate(DependencyRules.PUBLIC_API_DOES_NOT_EXPOSE_JACKSON,
+                ExposesJacksonAnnotationType.class);
+
+        assertThat(result.getFailureReport().getDetails()).singleElement()
+                .asString()
+                .contains("ExposesJacksonAnnotationType.inclusion()")
+                .contains("com.fasterxml.jackson.annotation.JsonInclude$Include");
     }
 
     @Test

@@ -6,7 +6,6 @@ package io.nncdevel.utcp.cli;
 final class ScriptTextUtils {
 
     private ScriptTextUtils() {
-        throw new AssertionError("No instances");
     }
 
     /**

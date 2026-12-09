@@ -16,6 +16,8 @@
   <properties>
     <!-- Samples are not published -->
     <maven.deploy.skip>true</maven.deploy.skip>
+    <!-- Samples are not library code: coverage is neither measured nor reported to SonarQube -->
+    <sonar.coverage.exclusions>**/*</sonar.coverage.exclusions>
   </properties>
 
   <dependencies>
@@ -113,10 +115,6 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
-      </plugin>
-      <plugin>
-        <groupId>org.jacoco</groupId>
-        <artifactId>jacoco-maven-plugin</artifactId>
       </plugin>
     </plugins>
   </build>

@@ -123,6 +123,33 @@ class SharedStateRulesTest {
     }
 
     @Test
+    void ignores_compiler_generated_constants_array_of_enum_singleton() {
+        EvaluationResult result = evaluate(RULES.candidateTypeFieldsHaveException(),
+                SharedStateFixtures.EnumSingleton.class);
+
+        assertThat(result.hasViolation()).isFalse();
+    }
+
+    @Test
+    void ignores_non_final_field_inherited_from_a_jdk_class() {
+        EvaluationResult result = evaluate(RULES.nonFinalFieldsHaveException(),
+                SharedStateFixtures.ExtendsJdkClass.class);
+
+        assertThat(result.hasViolation()).isFalse();
+    }
+
+    @Test
+    void rejects_exception_annotation_that_declares_no_reason() {
+        SharedStateRules rules = new SharedStateRules(FIXTURES + "ExemptWithoutReason", List.of(FIXTURES
+                + "SharedService"), List.of(java.util.Map.class.getName()));
+
+        EvaluationResult result = evaluate(rules.exceptionReasonsAreNotBlank(),
+                SharedStateFixtures.ExemptWithoutReasonElement.class);
+
+        assertThat(result.getFailureReport().getDetails()).singleElement().asString().contains("blank reason");
+    }
+
+    @Test
     void ignores_value_type_with_constant_instance() {
         EvaluationResult result = evaluate(RULES.candidateTypeFieldsHaveException(),
                 SharedStateFixtures.ValueWithConstant.class);

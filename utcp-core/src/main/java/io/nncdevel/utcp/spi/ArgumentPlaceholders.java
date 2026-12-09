@@ -39,7 +39,6 @@ public final class ArgumentPlaceholders {
     private static final char PARAGRAPH_SEPARATOR = (char) 0x2029;
 
     private ArgumentPlaceholders() {
-        throw new AssertionError("not instantiable");
     }
 
     /**

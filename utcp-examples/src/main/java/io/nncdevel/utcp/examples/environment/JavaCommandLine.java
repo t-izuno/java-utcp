@@ -20,7 +20,6 @@ import java.util.List;
 public final class JavaCommandLine {
 
     private JavaCommandLine() {
-        throw new AssertionError("No instances");
     }
 
     /**

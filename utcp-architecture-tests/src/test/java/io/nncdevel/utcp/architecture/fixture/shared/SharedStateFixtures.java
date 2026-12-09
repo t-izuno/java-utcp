@@ -1,5 +1,6 @@
 package io.nncdevel.utcp.architecture.fixture.shared;
 
+import java.util.AbstractList;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -133,5 +134,29 @@ public final class SharedStateFixtures {
     /** Not a target: a value type keeps a constant instance in a static field, but its equality marks it as a value. */
     public record ValueWithConstant(Map<String, String> values) {
         static final ValueWithConstant EMPTY = new ValueWithConstant(Map.of());
+    }
+
+    /** Violation: the exception annotation has no reason element. */
+    public static final class ExemptWithoutReasonElement implements SharedService {
+        @ExemptWithoutReason
+        final Map<String, String> table = new HashMap<>();
+    }
+
+    /** Not inspected: javac adds a static array of the constants to an enum singleton. */
+    public enum EnumSingleton implements SharedService {
+        INSTANCE
+    }
+
+    /** Not inspected: a JDK superclass owns its fields, such as the modification count of AbstractList. */
+    public static final class ExtendsJdkClass extends AbstractList<String> implements SharedService {
+        @Override
+        public String get(int index) {
+            throw new IndexOutOfBoundsException(index);
+        }
+
+        @Override
+        public int size() {
+            return 0;
+        }
     }
 }

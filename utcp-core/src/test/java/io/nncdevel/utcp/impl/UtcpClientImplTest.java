@@ -16,6 +16,8 @@ import io.nncdevel.utcp.exception.UtcpProtocolCloseException;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.exception.UtcpVariableNotFoundException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
+import io.nncdevel.utcp.spi.ConcurrentToolRepository;
+import io.nncdevel.utcp.spi.VariableSubstitutor;
 import io.nncdevel.utcp.testsupport.FakeProtocol;
 import io.nncdevel.utcp.testsupport.TestCallTemplate;
 import java.io.IOException;
@@ -28,11 +30,13 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -122,6 +126,51 @@ class UtcpClientImplTest {
                     IllegalArgumentException.class).hasMessageContaining("already being registered");
             release.countDown();
             first.join();
+        }
+
+        @Test
+        void substitutorThatReturnsSomethingOtherThanAnObjectIsRejected() {
+            VariableSubstitutor flattening = new VariableSubstitutor() {
+                @Override
+                public Object substitute(@Nullable Object value, UtcpClientConfig config,
+                        @Nullable String variableNamespace) {
+                    return "flat";
+                }
+
+                @Override
+                public List<String> findRequiredVariables(@Nullable Object value, @Nullable String variableNamespace) {
+                    return List.of();
+                }
+            };
+            UtcpClientImpl client = UtcpClientImpl.create(ROOT, UtcpClientConfig.defaults(), registry, flattening);
+
+            assertThatThrownBy(() -> client.registerManual(manual("m"))).isInstanceOf(IllegalStateException.class)
+                    .hasMessage("The variable substitutor returned flat for a map");
+        }
+
+        @Test
+        void registerManualsReportsAnInterruptedWaitAsAFailedResultAndKeepsTheInterrupt() {
+            CountDownLatch never = new CountDownLatch(1);
+            testProtocol.manual("slow", template -> {
+                awaitQuietly(never);
+                return RegisterManualResult.success(template, UtcpManual.of(List.of()));
+            });
+            UtcpClientImpl client = client();
+
+            Thread.currentThread().interrupt();
+            List<RegisterManualResult> results;
+            boolean interrupted;
+            try {
+                results = client.registerManuals(List.of(manual("slow")));
+            } finally {
+                interrupted = Thread.interrupted();
+            }
+
+            assertThat(interrupted).isTrue();
+            assertThat(results).singleElement().satisfies(result -> {
+                assertThat(result.success()).isFalse();
+                assertThat(result.errors()).singleElement().asString().contains("InterruptedException");
+            });
         }
 
         @Test
@@ -508,6 +557,16 @@ class UtcpClientImplTest {
         }
 
         @Test
+        void toolNameWithoutAManualPrefixFromACustomRepositoryIsItsOwnVariableNamespace() {
+            registry.registerToolRepository("unprefixed", config -> new RepositoryWithAnUnprefixedTool(tool("solo",
+                    "", List.of(), TestCallTemplate.of("solo_call", "test", "$KEY"))), false);
+            UtcpClientImpl client = client(UtcpClientConfig.builder().toolRepository(Map.of("tool_repository_type",
+                    "unprefixed")).build());
+
+            assertThat(client.getRequiredVariablesForRegisteredTool("solo")).containsExactly("solo_KEY");
+        }
+
+        @Test
         void manualThatCannotBeFetchedIsReported() {
             UtcpClientImpl client = client();
 
@@ -586,6 +645,58 @@ class UtcpClientImplTest {
                 assertThat(p.closeCount).hasValue(1);
             });
             assertThat(testProtocol.closeCount).as("shared protocols stay open").hasValue(0);
+        }
+
+        @Test
+        void rollbackLeavesManualsWhoseProtocolReturnedAFailedResult() {
+            testProtocol.manual("good", tool("x"));
+            UtcpClientConfig config = UtcpClientConfig.builder().manualCallTemplate(manual("good"))
+                    .manualCallTemplate(manual("unknown_to_protocol")).manualCallTemplate(TestCallTemplate.of("bad",
+                            "orphan", null))
+                    .build();
+
+            assertThatThrownBy(() -> client(config)).isInstanceOf(IllegalArgumentException.class);
+
+            assertThat(testProtocol.deregistered).extracting(CallTemplate::name).containsExactly("good");
+        }
+
+        @Test
+        void rollbackReportsAFailedDeregistrationAsSuppressed() {
+            IllegalStateException deregisterFailure = new IllegalStateException("deregister");
+            testProtocol.manual("good", tool("x")).failOnDeregister(deregisterFailure);
+            UtcpClientConfig config = UtcpClientConfig.builder().manualCallTemplate(manual("good"))
+                    .manualCallTemplate(TestCallTemplate.of("bad", "orphan", null)).build();
+
+            assertThatThrownBy(() -> client(config)).isInstanceOf(IllegalArgumentException.class).satisfies(
+                    e -> assertThat(e.getSuppressed()).containsExactly(deregisterFailure));
+        }
+
+        @Test
+        void rollbackReportsAFailedCloseAsSuppressed() {
+            IllegalStateException closeFailure = new IllegalStateException("close");
+            UtcpRegistry r = TestCallTemplate.registry("x", "orphan");
+            r.registerCommunicationProtocolFactory("x", () -> new FakeProtocol().manual("x").failOnClose(
+                    closeFailure), false);
+            UtcpClientConfig config = UtcpClientConfig.builder().manualCallTemplate(TestCallTemplate.of("x", "x",
+                    null)).manualCallTemplate(TestCallTemplate.of("bad", "orphan", null)).build();
+
+            assertThatThrownBy(() -> UtcpClientImpl.create(ROOT, config, r)).isInstanceOf(
+                    IllegalArgumentException.class).satisfies(
+                            e -> assertThat(e.getSuppressed()).singleElement()
+                                    .isInstanceOf(UtcpProtocolCloseException.class).satisfies(
+                                            close -> assertThat(close.getSuppressed()).containsExactly(closeFailure)));
+        }
+
+        @Test
+        void errorOfAnInitialRegistrationFailsCreationWrappedInAUtcpException() {
+            AssertionError broken = new AssertionError("broken");
+            testProtocol.manual("broken", template -> {
+                throw broken;
+            });
+            UtcpClientConfig config = UtcpClientConfig.builder().manualCallTemplate(manual("broken")).build();
+
+            assertThatThrownBy(() -> client(config)).isInstanceOf(UtcpException.class).hasMessage(
+                    "Manual registration failed").hasCause(broken);
         }
 
         @Test
@@ -733,6 +844,68 @@ class UtcpClientImplTest {
                             e -> assertThat(e.getSuppressed())
                                     .containsExactlyInAnyOrder(xFailure, zFailure));
             assertThat(created).hasSize(3).allSatisfy(p -> assertThat(p.closeCount).hasValue(1));
+        }
+    }
+
+    /** An in-memory repository that also holds one tool under a name without a manual prefix. */
+    private static final class RepositoryWithAnUnprefixedTool implements ConcurrentToolRepository {
+
+        private final InMemToolRepository delegate = new InMemToolRepository();
+
+        private final Tool unprefixed;
+
+        RepositoryWithAnUnprefixedTool(Tool unprefixed) {
+            this.unprefixed = unprefixed;
+        }
+
+        @Override
+        public void saveManual(CallTemplate manualCallTemplate, UtcpManual manual) {
+            delegate.saveManual(manualCallTemplate, manual);
+        }
+
+        @Override
+        public boolean removeManual(String manualName) {
+            return delegate.removeManual(manualName);
+        }
+
+        @Override
+        public boolean removeTool(String toolName) {
+            return delegate.removeTool(toolName);
+        }
+
+        @Override
+        public Optional<Tool> getTool(String toolName) {
+            return toolName.equals(unprefixed.name()) ? Optional.of(unprefixed) : delegate.getTool(toolName);
+        }
+
+        @Override
+        public List<Tool> getTools() {
+            return delegate.getTools();
+        }
+
+        @Override
+        public Optional<List<Tool>> getToolsByManual(String manualName) {
+            return delegate.getToolsByManual(manualName);
+        }
+
+        @Override
+        public Optional<UtcpManual> getManual(String manualName) {
+            return delegate.getManual(manualName);
+        }
+
+        @Override
+        public List<UtcpManual> getManuals() {
+            return delegate.getManuals();
+        }
+
+        @Override
+        public Optional<CallTemplate> getManualCallTemplate(String manualName) {
+            return delegate.getManualCallTemplate(manualName);
+        }
+
+        @Override
+        public List<CallTemplate> getManualCallTemplates() {
+            return delegate.getManualCallTemplates();
         }
     }
 

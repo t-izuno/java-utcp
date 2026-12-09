@@ -54,7 +54,6 @@ public final class OllamaAgentSample {
     private static final String STUB_API_KEY = "sample-stub-key";
 
     private OllamaAgentSample() {
-        throw new AssertionError("No instances");
     }
 
     /**
@@ -63,7 +62,20 @@ public final class OllamaAgentSample {
      * @param args {@value #STUB_OPTION} optionally, then the question
      */
     public static void main(String[] args) {
-        List<String> words = new ArrayList<>(List.of(args));
+        run(List.of(args), System.getenv(), SampleSetup.rootDir(), System.out);
+    }
+
+    /**
+     * Asks the question given by the arguments and prints the tool calls and the answer.
+     *
+     * @param args {@value #STUB_OPTION} optionally, then the words of the question; {@value #DEFAULT_QUESTION} when
+     *     there are none
+     * @param env the environment variables, which may set {@value #MODEL_VARIABLE} and {@value #BASE_URL_VARIABLE}
+     * @param rootDir the root directory that holds the manual and the {@code .env} file
+     * @param out where the outcome is printed
+     */
+    static void run(List<String> args, Map<String, String> env, Path rootDir, PrintStream out) {
+        List<String> words = new ArrayList<>(args);
         boolean stub = !words.isEmpty() && words.get(0).equals(STUB_OPTION);
         if (stub) {
             words.remove(0);
@@ -72,15 +84,14 @@ public final class OllamaAgentSample {
         if (!words.isEmpty()) {
             question = String.join(" ", words);
         }
-        Map<String, String> env = System.getenv();
         String model = Objects.requireNonNullElse(env.get(MODEL_VARIABLE), DEFAULT_MODEL);
         AgentResult result;
         if (stub) {
-            result = askWithStub(SampleSetup.rootDir(), ollamaBaseUrl(env), model, question);
+            result = askWithStub(rootDir, ollamaBaseUrl(env), model, question);
         } else {
-            result = ask(SampleSetup.rootDir(), Map.of(), ollamaBaseUrl(env), model, question);
+            result = ask(rootDir, Map.of(), ollamaBaseUrl(env), model, question);
         }
-        print(model, question, result, System.out);
+        print(model, question, result, out);
     }
 
     /**

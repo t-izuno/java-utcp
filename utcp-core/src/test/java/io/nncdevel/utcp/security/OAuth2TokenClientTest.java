@@ -23,7 +23,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
@@ -90,6 +92,38 @@ class OAuth2TokenClientTest {
             }
             issue.handle(exchange, body);
         };
+    }
+
+    /**
+     * Reports the first request on {@code arrived} and fails it with status 500 once {@code release} opens; issues
+     * tokens to the later requests.
+     */
+    private static RecordingServer.Handler failingFirstAfterRelease(AtomicInteger counter, CountDownLatch arrived,
+            CountDownLatch release) {
+        AtomicBoolean first = new AtomicBoolean(true);
+        RecordingServer.Handler issue = issuing(counter, "");
+        return (exchange, body) -> {
+            if (!first.getAndSet(false)) {
+                issue.handle(exchange, body);
+                return;
+            }
+            arrived.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            RecordingServer.respond(exchange, 500, "{}");
+        };
+    }
+
+    /** Waits until a thread parks, which a caller of {@link OAuth2TokenClient#accessToken} does on a busy slot. */
+    private static void awaitParked(Thread thread) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (thread.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+            Thread.sleep(1);
+        }
+        assertThat(thread.getState()).isEqualTo(Thread.State.WAITING);
     }
 
     /** Answers with {@code status} and a body of exactly {@code size} bytes: the JSON text padded with spaces. */
@@ -183,6 +217,27 @@ class OAuth2TokenClientTest {
                     .hasMessageContaining("invalid_scope")
                     .hasMessageNotContaining("top-secret");
             assertThat(server.requests().getFirst().body()).isEqualTo("grant_type=client_credentials");
+        }
+
+        @Test
+        void failureReportsAnErrorCodeOfExactlyTheMaximumLength() {
+            String code = "e".repeat(64);
+            server.on("/token", (exchange, body) -> RecordingServer.respond(exchange, 500, "{\"error\":\"" + code
+                    + "\"}"));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("secret", null)))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessageEndingWith("failed with status 500 (error " + code + ")");
+        }
+
+        @Test
+        void failureLeavesOutAnErrorCodeOneCharacterOverTheMaximumLength() {
+            server.on("/token", (exchange, body) -> RecordingServer.respond(exchange, 500, "{\"error\":\""
+                    + "e".repeat(65) + "\"}"));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("secret", null)))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessageEndingWith("failed with status 500");
         }
 
         @ParameterizedTest
@@ -393,6 +448,27 @@ class OAuth2TokenClientTest {
             assertThat(results).allSatisfy(result -> assertThat(result.get()).isEqualTo("token-1"));
             assertThat(server.requests()).hasSize(1);
         }
+
+        @Test
+        void requestWaitingOnAFailedFetchFetchesAgainAndCachesThatToken() throws Exception {
+            CountDownLatch arrived = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            server.on("/token", failingFirstAfterRelease(new AtomicInteger(), arrived, release));
+            OAuth2Auth auth = auth("secret", null);
+            FutureTask<String> waiting = new FutureTask<>(() -> tokens.accessToken(auth));
+
+            try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                Future<String> failing = executor.submit(() -> tokens.accessToken(auth));
+                assertThat(arrived.await(5, TimeUnit.SECONDS)).isTrue();
+                awaitParked(Thread.ofPlatform().start(waiting));
+                release.countDown();
+                assertThatThrownBy(failing::get).hasCauseInstanceOf(UtcpException.class);
+            }
+
+            assertThat(waiting.get(5, TimeUnit.SECONDS)).isEqualTo("token-1");
+            assertThat(tokens.accessToken(auth)).isEqualTo("token-1");
+            assertThat(server.requests()).hasSize(2);
+        }
     }
 
     @Nested
@@ -446,6 +522,29 @@ class OAuth2TokenClientTest {
             tokens.accessToken(next);
 
             assertThat(requestsToTheTokenPath()).isEqualTo(1);
+        }
+
+        @Test
+        void evictionDoesNotWaitForAConfigurationWhoseTokenIsBeingFetchedAndKeepsIt() throws Exception {
+            server.on("/token", issuing(new AtomicInteger(), ",\"expires_in\":60"));
+            cacheTokensOfConfigurations(255, "expiring-");
+            clock.advance(Duration.ofSeconds(60));
+            CountDownLatch arrived = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            server.on("/slow", issuingAfterRelease(new AtomicInteger(), arrived, release));
+            OAuth2Auth slow = new OAuth2Auth(server.url("/slow").toString(), "client id", "slow", null);
+
+            try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                Future<String> fetching = executor.submit(() -> tokens.accessToken(slow));
+                assertThat(arrived.await(5, TimeUnit.SECONDS)).isTrue();
+                Future<String> next = executor.submit(() -> tokens.accessToken(auth("next", null)));
+                assertThat(next.get(2, TimeUnit.SECONDS)).isEqualTo("token-256");
+                release.countDown();
+                assertThat(fetching.get()).isEqualTo("token-1");
+            }
+
+            assertThat(tokens.accessToken(slow)).isEqualTo("token-1");
+            assertThat(server.requests().stream().filter(r -> r.uri().getPath().equals("/slow"))).hasSize(1);
         }
 
         @Test

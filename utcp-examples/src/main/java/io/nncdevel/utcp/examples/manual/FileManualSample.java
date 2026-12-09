@@ -28,7 +28,6 @@ import java.util.Map;
 public final class FileManualSample {
 
     private FileManualSample() {
-        throw new AssertionError("No instances");
     }
 
     /**

@@ -1,7 +1,8 @@
 package io.nncdevel.utcp.architecture;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
-import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.members;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.codeUnits;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
@@ -14,6 +15,7 @@ import com.tngtech.archunit.core.domain.JavaMember;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.CompositeArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
 import java.util.HashSet;
@@ -74,10 +76,15 @@ public final class DependencyRules {
      * Keeps Jackson types out of the signatures of public members of public classes, except in {@code .internal}
      * packages.
      */
-    public static final ArchRule PUBLIC_API_DOES_NOT_EXPOSE_JACKSON = members().that(arePublicApi())
-            .should(notExposeJacksonTypes())
-            .because("users must not be tied to a Jackson version")
-            .allowEmptyShould(true);
+    public static final ArchRule PUBLIC_API_DOES_NOT_EXPOSE_JACKSON = CompositeArchRule
+            .of(codeUnits().that(arePublicApi())
+                    .should(notExposeJacksonTypesInCodeUnits())
+                    .because("users must not be tied to a Jackson version")
+                    .allowEmptyShould(true))
+            .and(fields().that(arePublicApi())
+                    .should(notExposeJacksonTypesInFields())
+                    .because("users must not be tied to a Jackson version")
+                    .allowEmptyShould(true));
 
     private DependencyRules() {
     }
@@ -129,26 +136,37 @@ public final class DependencyRules {
         return (packageName + ".").contains(".internal.");
     }
 
-    private static ArchCondition<JavaMember> notExposeJacksonTypes() {
+    private static ArchCondition<JavaCodeUnit> notExposeJacksonTypesInCodeUnits() {
         return new ArchCondition<>("not expose Jackson types in their signature (types, parameters, throws clause)") {
             @Override
-            public void check(JavaMember member, ConditionEvents events) {
-                Set<JavaClass> involved = new HashSet<>();
-                if (member instanceof JavaCodeUnit codeUnit) {
-                    involved.addAll(codeUnit.getReturnType().getAllInvolvedRawTypes());
-                    codeUnit.getParameterTypes().forEach(t -> involved.addAll(t.getAllInvolvedRawTypes()));
-                    involved.addAll(codeUnit.getExceptionTypes());
-                } else if (member instanceof JavaField field) {
-                    involved.addAll(field.getType().getAllInvolvedRawTypes());
-                }
-                for (JavaClass type : involved) {
-                    if (UtcpPackages.isInOrUnder(type.getPackageName(), "tools.jackson")
-                            || UtcpPackages.isInOrUnder(type.getPackageName(), "com.fasterxml.jackson")) {
-                        events.add(SimpleConditionEvent.violated(member,
-                                member.getFullName() + " exposes " + type.getName()));
-                    }
-                }
+            public void check(JavaCodeUnit codeUnit, ConditionEvents events) {
+                Set<JavaClass> involved = new HashSet<>(codeUnit.getReturnType().getAllInvolvedRawTypes());
+                codeUnit.getParameterTypes().forEach(t -> involved.addAll(t.getAllInvolvedRawTypes()));
+                involved.addAll(codeUnit.getExceptionTypes());
+                reportJacksonTypes(codeUnit, involved, events);
             }
         };
+    }
+
+    private static ArchCondition<JavaField> notExposeJacksonTypesInFields() {
+        return new ArchCondition<>("not expose Jackson types in their type") {
+            @Override
+            public void check(JavaField field, ConditionEvents events) {
+                reportJacksonTypes(field, field.getType().getAllInvolvedRawTypes(), events);
+            }
+        };
+    }
+
+    /**
+     * Reports each Jackson type a member exposes. Jackson 3 keeps its annotations in {@code com.fasterxml.jackson}, and
+     * jackson-databind brings them onto the compile classpath, so both roots count.
+     */
+    private static void reportJacksonTypes(JavaMember member, Set<JavaClass> involved, ConditionEvents events) {
+        for (JavaClass type : involved) {
+            if (UtcpPackages.isInOrUnder(type.getPackageName(), "tools.jackson")
+                    || UtcpPackages.isInOrUnder(type.getPackageName(), "com.fasterxml.jackson")) {
+                events.add(SimpleConditionEvent.violated(member, member.getFullName() + " exposes " + type.getName()));
+            }
+        }
     }
 }

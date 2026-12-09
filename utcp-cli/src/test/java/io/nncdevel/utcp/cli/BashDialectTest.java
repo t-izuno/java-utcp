@@ -147,6 +147,13 @@ class BashDialectTest {
     }
 
     @Test
+    void listArgumentValueIsConvertedToJson() {
+        ArgumentBindings bindings = bindings(Map.of("l", List.of(1, "a")));
+        dialect.substitute("UTCP_ARG_l_UTCP_END", bindings);
+        assertThat(bindings.environment()).containsEntry("__UTCP_ARG_n0_l", "[1,\"a\"]");
+    }
+
+    @Test
     void argumentWithNulCharacterIsRejected() {
         ArgumentBindings bindings = bindings(Map.of("x", "a\0b"));
         assertThatThrownBy(() -> dialect.substitute("echo UTCP_ARG_x_UTCP_END", bindings))
@@ -196,7 +203,8 @@ class BashDialectTest {
             "echo ${a[UTCP_ARG_x_UTCP_END]}", "echo \"${a[\"UTCP_ARG_x_UTCP_END\"]}\"",
             "echo ${#a[UTCP_ARG_x_UTCP_END]}",
             "echo ${a[ b[1] + UTCP_ARG_x_UTCP_END ]}", "echo ${a[$(echo UTCP_ARG_x_UTCP_END)]}",
-            "a[UTCP_ARG_x_UTCP_END]=1", "a[\"UTCP_ARG_x_UTCP_END\"]+=1", "x=1; a[UTCP_ARG_x_UTCP_END]=2"})
+            "a[UTCP_ARG_x_UTCP_END]=1", "a[\"UTCP_ARG_x_UTCP_END\"]+=1", "x=1; a[UTCP_ARG_x_UTCP_END]=2",
+            "a1[UTCP_ARG_x_UTCP_END]=1", "let n=(1 + 2)*UTCP_ARG_x_UTCP_END"})
     void placeholderInArithmeticContextIsRejected(String command) {
         assertThatThrownBy(() -> substitute(command))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -294,5 +302,31 @@ class BashDialectTest {
     void doubleParenthesisClosedByOneParenthesisIsANestedSubshell() {
         assertThat(substitute("((cd /; ls); echo UTCP_ARG_x_UTCP_END) 'UTCP_ARG_x_UTCP_END'"))
                 .isEqualTo("((cd /; ls); echo \"$" + VAR + "\") ''\"$" + VAR + "\"''");
+    }
+
+    @Test
+    void commentAtTheStartOfTheCommandIsSkipped() {
+        assertThat(substitute("# don't\necho UTCP_ARG_x_UTCP_END")).isEqualTo("# don't\necho \"$" + VAR + "\"");
+    }
+
+    @Test
+    void parameterExpansionOpenedAtTheEndOfTheCommandIsCopied() {
+        assertThat(substitute("echo UTCP_ARG_x_UTCP_END ${")).isEqualTo("echo \"$" + VAR + "\" ${");
+    }
+
+    @Test
+    void letAtTheEndOfTheCommandIsCopied() {
+        assertThat(substitute("echo UTCP_ARG_x_UTCP_END; let")).isEqualTo("echo \"$" + VAR + "\"; let");
+    }
+
+    @Test
+    void closingParenthesisOfACasePatternKeepsTheContext() {
+        assertThat(substitute("case a in a) echo UTCP_ARG_x_UTCP_END;; esac"))
+                .isEqualTo("case a in a) echo \"$" + VAR + "\";; esac");
+    }
+
+    @Test
+    void unmatchedClosingBracketKeepsTheContext() {
+        assertThat(substitute("echo ] UTCP_ARG_x_UTCP_END")).isEqualTo("echo ] \"$" + VAR + "\"");
     }
 }

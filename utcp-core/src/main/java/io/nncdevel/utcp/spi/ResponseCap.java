@@ -19,6 +19,5 @@ public final class ResponseCap {
     public static final int MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 
     private ResponseCap() {
-        throw new AssertionError("not instantiable");
     }
 }

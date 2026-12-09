@@ -210,6 +210,11 @@ class OpenWeatherStubServerTest {
     }
 
     @Test
+    void latitudeThatIsNotAFiniteNumberReturns400() throws Exception {
+        assertThat(get("/data/2.5/weather?lat=NaN&lon=1&appid=" + KEY).statusCode()).isEqualTo(400);
+    }
+
+    @Test
     void unknownUnitsReturn400() throws Exception {
         assertThat(get("/data/2.5/weather?lat=1&lon=1&units=kelvin&appid=" + KEY).statusCode()).isEqualTo(400);
     }
@@ -280,6 +285,18 @@ class OpenWeatherStubServerTest {
         entries(body).first().asInstanceOf(InstanceOfAssertFactories.map(String.class, Object.class))
                 .extractingByKey("main").asInstanceOf(InstanceOfAssertFactories.map(String.class, Object.class))
                 .containsEntry("temp", 7.2);
+    }
+
+    @Test
+    void forecastWithBlankCntReturnsFortyEntries() throws Exception {
+        Map<String, Object> body = object(get("/data/2.5/forecast?lat=35.68&lon=139.69&cnt=&appid=" + KEY));
+
+        assertThat(body).containsEntry("cnt", 40);
+    }
+
+    @Test
+    void forecastWithNonNumericCntReturns400() throws Exception {
+        assertThat(get("/data/2.5/forecast?lat=1&lon=1&cnt=abc&appid=" + KEY).statusCode()).isEqualTo(400);
     }
 
     @Test

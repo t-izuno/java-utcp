@@ -73,6 +73,13 @@ class JsonSchemaTest {
     }
 
     @Test
+    void emptyObjectPropertyValueIsTheEmptySchema() {
+        JsonSchema schema = JsonSchema.of(Map.of("properties", Map.of("anything", Map.of())));
+
+        assertThat(schema.properties().get("anything")).isSameAs(JsonSchema.empty());
+    }
+
+    @Test
     void isADeepImmutableCopy() {
         List<Object> required = new ArrayList<>(List.of("a"));
         Map<String, Object> source = new LinkedHashMap<>();
@@ -102,7 +109,8 @@ class JsonSchemaTest {
         JsonSchema a = JsonSchema.of(Map.of("type", "string"));
         JsonSchema b = JsonSchema.of(Map.of("type", "string"));
 
-        assertThat(a).isEqualTo(b).hasSameHashCodeAs(b).isNotEqualTo(JsonSchema.empty());
+        assertThat(a).isEqualTo(b).hasSameHashCodeAs(b).isNotEqualTo(JsonSchema.empty()).isNotEqualTo(Map.of("type",
+                "string"));
         assertThat(a.toString()).contains("type=string");
         assertThat(JsonSchema.of(Map.of())).isSameAs(JsonSchema.empty());
     }

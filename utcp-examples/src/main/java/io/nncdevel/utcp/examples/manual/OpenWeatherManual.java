@@ -36,7 +36,6 @@ final class OpenWeatherManual {
     private static final Logger LOG = LoggerFactory.getLogger(OpenWeatherManual.class);
 
     private OpenWeatherManual() {
-        throw new AssertionError("No instances");
     }
 
     /**

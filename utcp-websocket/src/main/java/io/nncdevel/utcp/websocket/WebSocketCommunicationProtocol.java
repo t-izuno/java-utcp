@@ -35,7 +35,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
-import java.util.Iterator;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -271,7 +271,7 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
                 session.close();
                 throw e;
             }
-            return ToolStream.of(new MessageIterator(session, timeout, template.responseFormat()), session::close);
+            return new MessageStream(session, timeout, template.responseFormat());
         } catch (IOException e) {
             throw new UtcpException("WebSocket tool call '" + toolName + "' failed: " + e.getMessage(), e);
         } catch (InterruptedException e) {
@@ -369,22 +369,24 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
         return pool.computeIfAbsent(request, k -> new PooledConnection());
     }
 
-    /** Closes the connections unused for longer than the idle timeout and those the server has closed. */
+    /**
+     * Closes the connections unused for longer than the idle timeout. A connection the server has closed is not looked
+     * for here: {@link #usableSession} replaces it when its handshake is used again, and until then it holds no open
+     * socket, only its pool entry.
+     */
     private void evictIdleConnections() {
         long now = System.nanoTime();
         pool.forEach((request, connection) -> tryRetire(request, connection,
-                idle -> now - idle.lastUsed >= idleTimeoutNanos || !idle.isOpenOrNew()));
+                idle -> now - idle.lastUsed >= idleTimeoutNanos));
     }
 
-    /** Closes the connection unused for the longest time, unless it is in use; returns whether one was closed. */
+    /**
+     * Closes the connection unused for the longest time, unless it is in use; returns whether one was closed. The pool
+     * may have been emptied by another call since its size was checked, so no entry at all closes nothing.
+     */
     private boolean evictLeastRecentlyUsed() {
-        Map.Entry<HandshakeRequest, PooledConnection> oldest = null;
-        for (Map.Entry<HandshakeRequest, PooledConnection> entry : pool.entrySet()) {
-            if (oldest == null || entry.getValue().lastUsed < oldest.getValue().lastUsed) {
-                oldest = entry;
-            }
-        }
-        return oldest != null && tryRetire(oldest.getKey(), oldest.getValue(), unused -> true);
+        return pool.entrySet().stream().min(Comparator.comparingLong(entry -> entry.getValue().lastUsed))
+                .map(oldest -> tryRetire(oldest.getKey(), oldest.getValue(), unused -> true)).orElse(false);
     }
 
     /**
@@ -515,14 +517,7 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
         }
         Auth auth = template.auth();
         switch (auth) {
-            case ApiKeyAuth apiKey -> {
-                switch (apiKey.location()) {
-                    case HEADER -> headers.put(apiKey.varName(), apiKey.apiKey());
-                    case QUERY -> uri = withQueryParameter(uri, apiKey.varName(), apiKey.apiKey());
-                    case COOKIE -> headers.merge("Cookie", apiKey.varName() + "=" + apiKey.apiKey(),
-                            (existing, added) -> existing + "; " + added);
-                }
-            }
+            case ApiKeyAuth apiKey -> uri = withApiKey(uri, headers, apiKey);
             case BasicAuth basic -> headers.put("Authorization", "Basic " + Base64.getEncoder().encodeToString(
                     (basic.username() + ":" + basic.password()).getBytes(StandardCharsets.UTF_8)));
             case OAuth2Auth oauth2 -> headers.put("Authorization", "Bearer " + tokenClient.accessToken(oauth2));
@@ -531,6 +526,25 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
             }
         }
         return new HandshakeRequest(uri, headers, template.protocol(), CredentialLocations.of(auth));
+    }
+
+    /**
+     * Puts an API key into the handshake; returns the URL, with the key as a query parameter when it goes there. A
+     * switch expression rather than a statement, so that the compiler requires every location to be handled.
+     */
+    private static URI withApiKey(URI uri, Map<String, String> headers, ApiKeyAuth apiKey) {
+        return switch (apiKey.location()) {
+            case HEADER -> {
+                headers.put(apiKey.varName(), apiKey.apiKey());
+                yield uri;
+            }
+            case QUERY -> withQueryParameter(uri, apiKey.varName(), apiKey.apiKey());
+            case COOKIE -> {
+                headers.merge("Cookie", apiKey.varName() + "=" + apiKey.apiKey(),
+                        (existing, added) -> existing + "; " + added);
+                yield uri;
+            }
+        };
     }
 
     private String headerText(Object value) {
@@ -588,12 +602,6 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
         /** When the last call on this connection completed, or when the entry was created. */
         private volatile long lastUsed = System.nanoTime();
 
-        /** Tells whether the connection is open, or not opened yet; the caller holds the lock. */
-        boolean isOpenOrNew() {
-            WebSocketSession current = session;
-            return current == null || current.isUsable();
-        }
-
         /** Closes the connection, waiting for a call in progress to finish first. */
         void discard() {
             lock.lock();
@@ -611,10 +619,11 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
     }
 
     /**
-     * Yields converted messages of a streaming call until the server closes the connection. A stream is read by one
-     * thread at a time, but not necessarily always the same one (virtual threads), so the state is volatile.
+     * Yields converted messages of a streaming call until the server closes the connection; closing it closes the
+     * connection. A stream is read by one thread at a time, but not necessarily always the same one (virtual threads),
+     * so the state is volatile.
      */
-    private final class MessageIterator implements Iterator<@Nullable Object> {
+    private final class MessageStream implements ToolStream {
 
         private final WebSocketSession session;
 
@@ -628,7 +637,7 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
 
         private volatile boolean finished;
 
-        MessageIterator(WebSocketSession session, Duration timeout, @Nullable ResponseFormat format) {
+        MessageStream(WebSocketSession session, Duration timeout, @Nullable ResponseFormat format) {
             this.session = session;
             this.timeout = timeout;
             this.format = format;
@@ -674,6 +683,14 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
             Object value = next;
             next = null;
             return value;
+        }
+
+        /** Drops a message read ahead by {@link #hasNext()}, so that nothing is returned after closing. */
+        @Override
+        public void close() {
+            buffered = false;
+            next = null;
+            finish();
         }
 
         private void buffer(@Nullable Object value) {
