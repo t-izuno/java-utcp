@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.nncdevel.utcp.client.UtcpClient;
+import io.nncdevel.utcp.examples.environment.SampleFixture;
 import io.nncdevel.utcp.examples.stub.OpenWeatherStubServer.RecordedRequest;
-import io.nncdevel.utcp.examples.support.SampleFixture;
 import io.nncdevel.utcp.examples.weather.WeatherReport;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;

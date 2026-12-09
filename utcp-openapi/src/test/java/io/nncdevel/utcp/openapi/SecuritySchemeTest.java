@@ -396,4 +396,24 @@ class SecuritySchemeTest {
             assertThat(tool(manual, "a").toolCallTemplate().auth()).isEqualTo(supplied);
         }
     }
+
+    @Nested
+    class AuthToolsOnAnotherHost {
+
+        @Test
+        void authToolsAppliesToOperationServedByAnotherHostThanTheSpecificationUrl() {
+            ApiKeyAuth supplied = new ApiKeyAuth("secret-key", "X-Key", ApiKeyAuth.Location.HEADER);
+
+            UtcpManual manual = OpenApiConverter.builder(yaml("""
+                    openapi: 3.0.3
+                    servers: [{url: 'https://api.example.com/v1'}]
+                    components: {securitySchemes: {key: {type: apiKey, in: header, name: X-Key}}}
+                    security: [{key: []}]
+                    paths: {/admin: {get: {operationId: admin}}}
+                    """), REGISTRY).specUrl("https://specs.example.com/openapi.json").authTools(supplied).build()
+                    .convert();
+
+            assertThat(tool(manual, "admin").toolCallTemplate().auth()).isEqualTo(supplied);
+        }
+    }
 }

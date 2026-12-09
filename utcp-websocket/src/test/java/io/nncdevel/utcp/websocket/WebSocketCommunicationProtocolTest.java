@@ -101,6 +101,19 @@ class WebSocketCommunicationProtocolTest {
     }
 
     @Test
+    void registerManual_recordsTheHandshakeUrlAsTheDiscoveryUrl() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            connection.receiveText();
+            connection.sendText("{\"tools\": []}");
+        })) {
+            RegisterManualResult result = protocol.registerManual(caller, template(Map.of("name", "weather", "url",
+                    server.url("/ws"))));
+
+            assertThat(result.discoveryUrl()).isEqualTo(URI.create(server.url("/ws")));
+        }
+    }
+
+    @Test
     void registerManual_acceptsAManualSentAsABinaryMessage() throws IOException {
         try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
             connection.receiveText();

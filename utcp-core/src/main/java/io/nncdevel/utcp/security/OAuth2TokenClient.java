@@ -167,9 +167,9 @@ public final class OAuth2TokenClient {
     }
 
     /**
-     * Returns the token of a slot, fetching it when the slot has no valid one, or {@code null} when the slot was removed
-     * while this thread waited for its lock; the caller then retries with the slot now mapped to the key, so that
-     * concurrent requests still share one fetch.
+     * Returns the token of a slot, fetching it when the slot has no valid one, or {@code null} when the slot was
+     * removed while this thread waited for its lock; the caller then retries with the slot now mapped to the key, so
+     * that concurrent requests still share one fetch.
      */
     private @Nullable String accessToken(OAuth2Auth auth, CacheKey key, Slot slot) throws IOException,
             InterruptedException {

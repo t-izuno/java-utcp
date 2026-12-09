@@ -9,10 +9,10 @@ import org.jspecify.annotations.Nullable;
  * The result of registering a manual.
  *
  * <p>
- * A protocol that fetched the manual over the network reports the final URL after redirects as
- * {@link #discoveryUrl()}. The client applies the trust boundary of the specification to the tools of a manual whose
- * discovery URL is not loopback: their calls may not reach loopback through variables either ({@code docs/security.md},
- * "Client-Enforced Trust Boundary").
+ * A protocol that fetched the manual over the network reports the final URL after redirects as {@link #discoveryUrl()}.
+ * The client applies the trust boundary of the specification to the tools of a manual whose discovery URL is not
+ * loopback: their calls may not reach loopback through variables either ({@code docs/security.md}, "Client-Enforced
+ * Trust Boundary").
  *
  * @param manualCallTemplate the call template the manual was registered with
  * @param manual the registered manual; contains no tools when registration failed

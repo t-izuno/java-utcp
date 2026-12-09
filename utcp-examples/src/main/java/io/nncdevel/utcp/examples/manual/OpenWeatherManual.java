@@ -2,7 +2,7 @@ package io.nncdevel.utcp.examples.manual;
 
 import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.Tool;
-import io.nncdevel.utcp.examples.support.SampleSetup;
+import io.nncdevel.utcp.examples.environment.SampleSetup;
 import io.nncdevel.utcp.examples.weather.WeatherLookup;
 import io.nncdevel.utcp.examples.weather.WeatherReport;
 import java.util.List;

@@ -2,9 +2,9 @@ package io.nncdevel.utcp.examples.agent;
 
 import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.examples.agent.AgentResult.ToolCall;
+import io.nncdevel.utcp.examples.environment.SampleSetup;
 import io.nncdevel.utcp.examples.manual.FileManualSample;
 import io.nncdevel.utcp.examples.stub.OpenWeatherStubServer;
-import io.nncdevel.utcp.examples.support.SampleSetup;
 import io.nncdevel.utcp.json.JacksonJsonCodec;
 import io.nncdevel.utcp.json.JsonCodec;
 import java.io.PrintStream;

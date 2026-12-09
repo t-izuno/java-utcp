@@ -1,9 +1,9 @@
 package io.nncdevel.utcp.examples.mcp;
 
 import io.nncdevel.utcp.client.UtcpClient;
+import io.nncdevel.utcp.examples.environment.JavaCommandLine;
+import io.nncdevel.utcp.examples.environment.SampleSetup;
 import io.nncdevel.utcp.examples.owm.OpenWeatherClient;
-import io.nncdevel.utcp.examples.support.JavaCommandLine;
-import io.nncdevel.utcp.examples.support.SampleSetup;
 import io.nncdevel.utcp.examples.weather.WeatherLookup;
 import io.nncdevel.utcp.examples.weather.WeatherReport;
 import io.nncdevel.utcp.mcp.McpCallTemplate;

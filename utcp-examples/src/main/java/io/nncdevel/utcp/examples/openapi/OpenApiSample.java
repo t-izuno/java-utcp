@@ -1,7 +1,7 @@
 package io.nncdevel.utcp.examples.openapi;
 
 import io.nncdevel.utcp.client.UtcpClient;
-import io.nncdevel.utcp.examples.support.SampleSetup;
+import io.nncdevel.utcp.examples.environment.SampleSetup;
 import io.nncdevel.utcp.examples.weather.WeatherLookup;
 import io.nncdevel.utcp.examples.weather.WeatherReport;
 import io.nncdevel.utcp.file.FileCallTemplate;

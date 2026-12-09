@@ -8,6 +8,8 @@ import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.json.JacksonJsonCodec;
 import io.nncdevel.utcp.security.RecordingServer.Recorded;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -23,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -87,6 +90,56 @@ class OAuth2TokenClientTest {
             }
             issue.handle(exchange, body);
         };
+    }
+
+    /** Answers with {@code status} and a body of exactly {@code size} bytes: the JSON text padded with spaces. */
+    private static RecordingServer.Handler answeringWithBodyOfSize(int status, String json, int size) {
+        return (exchange, body) -> RecordingServer.respond(exchange, status, json + " ".repeat(size - json.length()));
+    }
+
+    /** Streams spaces until the client abandons the response, then opens {@code abandoned}. */
+    private static RecordingServer.Handler streamingUntilAbandoned(int status, CountDownLatch abandoned) {
+        byte[] chunk = " ".repeat(8192).getBytes(StandardCharsets.US_ASCII);
+        return (exchange, body) -> {
+            exchange.sendResponseHeaders(status, 0);
+            try {
+                OutputStream out = exchange.getResponseBody();
+                while (!Thread.currentThread().isInterrupted()) {
+                    out.write(chunk);
+                    out.flush();
+                }
+            } catch (IOException e) {
+                abandoned.countDown();
+            }
+        };
+    }
+
+    /** Fetches and caches a token for each of {@code count} configurations that differ in their secret only. */
+    private void cacheTokensOfConfigurations(int count, String secretPrefix) throws Exception {
+        for (int i = 0; i < count; i++) {
+            tokens.accessToken(auth(secretPrefix + i, null));
+        }
+    }
+
+    /** Requests a token for each of {@code count} configurations whose token endpoint fails. */
+    private void requestTokensFromAFailingEndpoint(int count) {
+        server.on("/failing", (exchange, body) -> RecordingServer.respond(exchange, 500, "{}"));
+        IntStream.range(0, count).forEach(i -> assertThatThrownBy(() -> tokens.accessToken(new OAuth2Auth(server.url(
+                "/failing").toString(), "client id", "secret-" + i, null))).isInstanceOf(UtcpException.class));
+    }
+
+    /** Requests a token for each of {@code count} configurations whose endpoint issues tokens that expire at once. */
+    private void requestUncacheableTokens(int count) throws Exception {
+        server.on("/once", (exchange, body) -> RecordingServer.respond(exchange, 200,
+                "{\"access_token\":\"t\",\"expires_in\":0}"));
+        for (int i = 0; i < count; i++) {
+            tokens.accessToken(new OAuth2Auth(server.url("/once").toString(), "client id", "secret-" + i, null));
+        }
+    }
+
+    /** Counts the requests that reached {@code /token}. */
+    private long requestsToTheTokenPath() {
+        return server.requests().stream().filter(r -> r.uri().getPath().equals("/token")).count();
     }
 
     @Nested
@@ -196,6 +249,44 @@ class OAuth2TokenClientTest {
                     .hasMessageContaining("not a JSON object");
         }
 
+        @Test
+        void successBodyOfExactlyTheLimitIsAccepted() throws Exception {
+            server.on("/token", answeringWithBodyOfSize(200, "{\"access_token\":\"t\"}", 64 * 1024));
+
+            assertThat(tokens.accessToken(auth("secret", null))).isEqualTo("t");
+        }
+
+        @Test
+        void errorBodyOfExactlyTheLimitReportsTheStatus() {
+            server.on("/token", answeringWithBodyOfSize(500, "{\"error\":\"server_error\"}", 64 * 1024));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("secret", null)))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessageContaining("failed with status 500 (error server_error)");
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {200, 500})
+        void bodyOneByteOverTheLimitFailsTheRequest(int status) {
+            server.on("/token", answeringWithBodyOfSize(status, "{\"access_token\":\"t\"}", 64 * 1024 + 1));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("secret", null)))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessageContaining("longer than 65536 bytes");
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {200, 500})
+        void endlessBodyFailsTheRequestAndIsAbandoned(int status) throws Exception {
+            CountDownLatch abandoned = new CountDownLatch(1);
+            server.on("/token", streamingUntilAbandoned(status, abandoned));
+
+            assertThatThrownBy(() -> tokens.accessToken(auth("secret", null)))
+                    .isInstanceOf(UtcpException.class)
+                    .hasMessageContaining("longer than 65536 bytes");
+            assertThat(abandoned.await(10, TimeUnit.SECONDS)).isTrue();
+        }
+
         @ParameterizedTest
         @ValueSource(strings = {"\"soon\"", "1.5", "true"})
         void expiresInMustBeAnInteger(String expiresIn) {
@@ -301,6 +392,73 @@ class OAuth2TokenClientTest {
 
             assertThat(results).allSatisfy(result -> assertThat(result.get()).isEqualTo("token-1"));
             assertThat(server.requests()).hasSize(1);
+        }
+    }
+
+    @Nested
+    class CacheSize {
+
+        @Test
+        void configurationBeyondTheCapacityIsFetchedOnEveryCall() throws Exception {
+            server.on("/token", issuing(new AtomicInteger(), ""));
+            cacheTokensOfConfigurations(256, "cached-");
+            OAuth2Auth beyond = auth("beyond", null);
+
+            tokens.accessToken(beyond);
+            tokens.accessToken(beyond);
+            tokens.accessToken(auth("cached-0", null));
+
+            assertThat(requestsToTheTokenPath()).isEqualTo(256 + 2);
+        }
+
+        @Test
+        void failedFetchesLeaveRoomForNewConfigurations() throws Exception {
+            requestTokensFromAFailingEndpoint(256);
+            server.on("/token", issuing(new AtomicInteger(), ""));
+            OAuth2Auth next = auth("next", null);
+
+            tokens.accessToken(next);
+            tokens.accessToken(next);
+
+            assertThat(requestsToTheTokenPath()).isEqualTo(1);
+        }
+
+        @Test
+        void expiredTokensLeaveRoomForNewConfigurations() throws Exception {
+            server.on("/token", issuing(new AtomicInteger(), ",\"expires_in\":60"));
+            cacheTokensOfConfigurations(256, "expiring-");
+            clock.advance(Duration.ofSeconds(60));
+            OAuth2Auth next = auth("next", null);
+
+            tokens.accessToken(next);
+            tokens.accessToken(next);
+
+            assertThat(requestsToTheTokenPath()).isEqualTo(256 + 1);
+        }
+
+        @Test
+        void uncacheableTokensLeaveRoomForNewConfigurations() throws Exception {
+            requestUncacheableTokens(256);
+            server.on("/token", issuing(new AtomicInteger(), ""));
+            OAuth2Auth next = auth("next", null);
+
+            tokens.accessToken(next);
+            tokens.accessToken(next);
+
+            assertThat(requestsToTheTokenPath()).isEqualTo(1);
+        }
+
+        @Test
+        void invalidatedTokensLeaveRoomForNewConfigurations() throws Exception {
+            server.on("/token", issuing(new AtomicInteger(), ""));
+            cacheTokensOfConfigurations(256, "rejected-");
+            IntStream.range(0, 256).forEach(i -> tokens.invalidate(auth("rejected-" + i, null)));
+            OAuth2Auth next = auth("next", null);
+
+            tokens.accessToken(next);
+            tokens.accessToken(next);
+
+            assertThat(requestsToTheTokenPath()).isEqualTo(256 + 1);
         }
     }
 

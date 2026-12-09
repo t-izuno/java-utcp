@@ -5,8 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.Tool;
+import io.nncdevel.utcp.examples.environment.SampleFixture;
 import io.nncdevel.utcp.examples.stub.OpenWeatherStubServer.RecordedRequest;
-import io.nncdevel.utcp.examples.support.SampleFixture;
 import io.nncdevel.utcp.examples.weather.WeatherReport;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.mcp.McpServerConfig;

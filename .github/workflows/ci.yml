@@ -34,9 +34,7 @@ jobs:
       - uses: DavidAnson/markdownlint-cli2-action@v25
         with:
           globs: |
-            docs/**/*.md
-            **/README.md
-            CLAUDE.md
+            **/*.md
 
   spelling:
     name: Spell check

@@ -102,19 +102,29 @@ final class SocketMessages {
      * @param manualCallTemplate the call template the manual was discovered with
      * @param response the answer
      * @param charset the charset of the answer, or {@code null} for UTF-8
-     * @param host the host the manual was discovered from
-     * @param port the port the manual was discovered from
-     * @return the successful result
+     * @param origin the origin the manual was discovered from, as {@link #origin}
+     * @return the successful result, which records the origin as its discovery URL
      * @throws UtcpException if the answer is not a valid manual or declares a loopback destination from a remote host
      */
     RegisterManualResult manual(CallTemplate manualCallTemplate, byte[] response, @Nullable String charset,
-            String host, int port) {
+            URI origin) {
         String text = decode(response, Objects.requireNonNullElse(charset, StandardCharsets.UTF_8.name()));
         UtcpManual manual = registry.manualFromMap(codec.parseJsonObject(text), manualCallTemplate);
-        URI origin = URI.create("tcp://" + bracketed(host) + ":" + port);
         TrustBoundary.requireNoLoopbackDeclarations(origin, manual, registry, "manual '" + manualCallTemplate.name()
                 + "'");
-        return RegisterManualResult.success(manualCallTemplate, manual);
+        return RegisterManualResult.discovered(manualCallTemplate, manual, origin);
+    }
+
+    /**
+     * Returns the origin of a socket server, which is the discovery URL of a manual fetched from it.
+     *
+     * @param scheme the protocol name, {@code tcp} or {@code udp}
+     * @param host the host; an IPv6 literal is bracketed
+     * @param port the port
+     * @return {@code scheme://host:port}
+     */
+    static URI origin(String scheme, String host, int port) {
+        return URI.create(scheme + "://" + bracketed(host) + ":" + port);
     }
 
     private static String bracketed(String host) {

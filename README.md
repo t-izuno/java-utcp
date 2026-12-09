@@ -56,8 +56,25 @@ Protocol modules register themselves through `ServiceLoader`, so having one on t
 
 ## Usage
 
-This example registers a manual served over HTTP, searches its tools, and calls one.
-It needs `utcp-core` and `utcp-http`.
+UTCP lets an AI application use APIs without code written for each API.
+What is specific to an API lives in its manual, which the API provider publishes; the application only lists the manuals to register.
+The application code hands the registered tools to the LLM and runs the tool calls the LLM asks for, by name.
+To use another API, add its manual to the configuration; the code does not change.
+
+List the manuals in the client configuration (`utcp-config.yaml`):
+
+```yaml
+variables:
+  weather__api_API_KEY: your-api-key
+manual_call_templates:
+  - name: weather_api
+    call_template_type: http
+    http_method: GET
+    url: https://api.example.com/utcp
+```
+
+The application code is the same whatever the manuals describe.
+`Model` stands for the client of your LLM; this example needs `utcp-core` and `utcp-http`.
 
 ```java
 import io.nncdevel.utcp.Utcp;
@@ -67,26 +84,40 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
-public class Main {
-    public static void main(String[] args) {
-        Map<String, Object> config = Map.of(
-                "variables", Map.of("weather__api_API_KEY", "your-api-key"),
-                "manual_call_templates", List.of(Map.of(
-                        "name", "weather_api",
-                        "call_template_type", "http",
-                        "http_method", "GET",
-                        "url", "https://api.example.com/utcp")));
+public class Agent {
 
-        try (UtcpClient client = Utcp.createClient(Path.of("."), config)) {
-            for (Tool tool : client.searchTools("weather", 5)) {
-                System.out.println(tool.name() + ": " + tool.description());
+    /** A tool call that the model asks for. */
+    record ToolCall(String name, Map<String, Object> arguments) {
+    }
+
+    /** Your LLM client: sends the request with the tool definitions and returns the tool calls the model asks for. */
+    interface Model {
+        List<ToolCall> chat(String request, List<Map<String, Object>> toolDefinitions);
+    }
+
+    static void answer(Model model, String request) {
+        try (UtcpClient client = Utcp.createClient(Path.of("."), Path.of("utcp-config.yaml"))) {
+            // Offer the model the registered tools that match the request, as name, description, and JSON Schema.
+            List<Map<String, Object>> definitions = client.searchTools(request, 10).stream()
+                    .map(Agent::definition)
+                    .toList();
+            // Run each tool call by name. Nothing here depends on which APIs the manuals describe.
+            for (ToolCall call : model.chat(request, definitions)) {
+                Object result = client.callTool(call.name(), call.arguments());
+                System.out.println(call.name() + " -> " + result);
             }
-            Object result = client.callTool("weather_api.get_weather", Map.of("location", "London"));
-            System.out.println(result);
         }
+    }
+
+    private static Map<String, Object> definition(Tool tool) {
+        return Map.of("name", tool.name(), "description", tool.description(), "parameters", tool.inputs().toMap());
     }
 }
 ```
+
+A real application sends each tool result back to the model and repeats until the model answers.
+The [Ollama sample](utcp-examples/README.md#let-a-local-llm-call-the-tools) is a complete, runnable version of this loop with a local LLM.
+`client.callTool(name, arguments)` can also be called directly, without an LLM, as the other samples do.
 
 Points to know:
 
@@ -102,14 +133,23 @@ For complete, runnable programs, see the [samples](utcp-examples/README.md), whi
 
 | Purpose | Command |
 | --- | --- |
-| Full verification: formatting, static analysis (Error Prone, NullAway, SpotBugs, Checkstyle), Javadoc, unit and integration tests, architecture tests, and coverage thresholds | `./mvnw verify` |
+| Full verification: formatting, static analysis (Error Prone, NullAway, SpotBugs, Checkstyle), Javadoc, unit and integration tests, architecture tests, and coverage thresholds | `./mvnw clean verify` |
 | Fix formatting | `./mvnw spotless:apply` |
 | Spell check | `cspell --no-progress "**/*.{java,md,xml,yml,yaml,json,properties}" ".github/**/*.yml"` |
-| Markdown lint | `markdownlint-cli2 "docs/**/*.md" "**/README*.md" CLAUDE.md` |
-| SonarQube quality gate | `docker compose up -d`, then `SONAR_TOKEN=<token> ./mvnw verify -Psonar` |
+| Markdown lint | `markdownlint-cli2 "**/*.md" "#**/target/**"` |
+| SonarQube quality gate | `docker compose up -d`, then `SONAR_TOKEN=<token> ./mvnw clean verify -Psonar` |
 
 SonarQube runs locally from `compose.yaml` on `127.0.0.1:9000`, and the analysis results stay on your machine.
 On a fresh instance, create an analysis token in the SonarQube UI and pass it as `SONAR_TOKEN`.
+
+## Security considerations
+
+The library follows the UTCP specification. The following concerns come from what the specification allows or leaves open; check them before you register manuals from sources you do not control.
+
+- **`auth_tools` follows the OpenAPI document.** As the specification defines, `auth_tools` is applied to every operation that the OpenAPI document marks as requiring authentication, wherever its `servers` point. If a remotely fetched OpenAPI document is tampered with, your credentials can be sent to another HTTPS host on the first request. Register OpenAPI documents only from origins you trust, or review the document and register it with the `file` protocol.
+- **Processes started by `cli` tools can outlive a timeout.** On a timeout the library stops the command and the descendants it has seen. A descendant started and orphaned between two checks, or one that moved to a new session, is not found, because Java's `ProcessBuilder` cannot start a command in its own process group.
+- **`declare -i` in `cli` commands.** Placeholders in bash arithmetic contexts are rejected, but an assignment to a variable declared with `declare -i` is evaluated as arithmetic and cannot be detected from the command text. Do not assign tool arguments to integer variables.
+- **`file` on platforms without `SecureDirectoryStream`.** Where the JDK does not provide `java.nio.file.SecureDirectoryStream` (for example on Windows), the root directory check and the read are separate steps, so another process that can replace directories under the root can make the read leave the root.
 
 ## References
 

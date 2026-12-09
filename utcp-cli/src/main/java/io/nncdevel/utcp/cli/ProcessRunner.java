@@ -23,14 +23,17 @@ import org.jspecify.annotations.Nullable;
  * <p>
  * Standard output and standard error are read concurrently on virtual threads, so that a full pipe never blocks the
  * program. Standard input is closed at once, so that a program reading it sees the end of input instead of waiting. On
- * timeout or excess output the program and all its descendants are killed. An output file the program writes to is
- * checked against the size limit while it runs and once more after it ends.
+ * timeout, on excess output, and on any other failure while the runner waits, the program and all its descendants are
+ * killed, and the runner waits for the program to end before it throws. An output file the program writes to is checked
+ * against the size limit while it runs and once more after it ends.
  *
  * <p>
  * A background process that outlives the program and keeps its output open is killed when the output stays open longer
- * than a grace period. Once the program has exited, the operating system no longer lists such a process as its
- * descendant, so the runner records the descendants each time it polls the running program; a process started less than
- * one poll interval before the program exits, or one that detached into a new session, is not found.
+ * than a grace period. The operating system lists a process as a descendant only while its parent chain leads back to
+ * the program, so the runner records the descendants each time it polls the running program. A process is not found
+ * when its parent exits less than one poll interval after starting it (the process is then re-parented outside the
+ * tree), or when it detached into a new session. Killing the program's process group instead would need the program to
+ * run as a group leader, which {@link ProcessBuilder} cannot request.
  */
 final class ProcessRunner {
 
@@ -85,17 +88,21 @@ final class ProcessRunner {
         BoundedStreamCollector stderr = new BoundedStreamCollector(process.getErrorStream(), tree, overflow);
         Thread stdoutThread = Thread.ofVirtual().name("utcp-cli-stdout").start(stdout);
         Thread stderrThread = Thread.ofVirtual().name("utcp-cli-stderr").start(stderr);
+        boolean finished = false;
         try {
             process.getOutputStream().close();
             waitFor(tree, outputFile, overflow);
             awaitCollectors(tree, stdoutThread, stderrThread);
+            finished = true;
         } catch (InterruptedException e) {
-            tree.kill();
             Thread.currentThread().interrupt();
             throw new UtcpException("Interrupted while waiting for the command", e);
         } catch (IOException e) {
-            tree.kill();
             throw new UtcpException("Cannot close the standard input of the command", e);
+        } finally {
+            if (!finished) {
+                tree.killAndAwaitExit();
+            }
         }
         if (overflow.get()) {
             throw new UtcpException("Command output exceeded " + maxOutputBytes + " bytes");
@@ -129,7 +136,6 @@ final class ProcessRunner {
         while (true) {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) {
-                tree.kill();
                 throw new UtcpException("Command timed out after " + timeout.toMillis() + " ms");
             }
             tree.recordDescendants();
@@ -137,8 +143,7 @@ final class ProcessRunner {
             boolean fileTooLarge = outputFile != null && fileSize(outputFile) > maxOutputBytes;
             if (fileTooLarge) {
                 overflow.set(true);
-                tree.kill();
-                process.waitFor();
+                tree.killAndAwaitExit();
                 return;
             }
             if (exited) {
@@ -202,6 +207,16 @@ final class ProcessRunner {
             recordDescendants();
             descendants.forEach(ProcessHandle::destroyForcibly);
             process.destroyForcibly();
+        }
+
+        /**
+         * Kills the tree and waits until the program has ended, so that it no longer runs when the caller reports the
+         * failure. The wait ignores interrupts and keeps a pending one: the forced kill cannot be ignored, so the wait
+         * is short, and returning earlier would leave the program running behind the exception.
+         */
+        void killAndAwaitExit() {
+            kill();
+            process.onExit().join();
         }
     }
 

@@ -20,15 +20,15 @@ Use the Maven Wrapper (`./mvnw`), never `mvn`.
 | Purpose | Command |
 | --- | --- |
 | Fix formatting | `./mvnw spotless:apply` |
-| Full verification | `./mvnw verify` |
-| One module | `./mvnw verify -pl <module> -am` |
+| Full verification | `./mvnw clean verify` |
+| One module | `./mvnw clean verify -pl <module> -am` |
 | Single unit test | `./mvnw test -pl <module> -am -Dtest=<Class>#<method> -Dsurefire.failIfNoSpecifiedTests=false` |
-| Single integration test | `./mvnw verify -pl <module> -am -Dit.test=<Class> -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false` |
+| Single integration test | `./mvnw clean verify -pl <module> -am -Dit.test=<Class> -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false` |
 | Spell check | `cspell --no-progress "**/*.{java,md,xml,yml,yaml,json,properties}" ".github/**/*.yml"` |
-| Markdown lint | `markdownlint-cli2 "docs/**/*.md" "**/README*.md" CLAUDE.md` |
-| SonarQube | `docker compose up -d`, then `SONAR_TOKEN=<token> ./mvnw verify -Psonar` |
+| Markdown lint | `markdownlint-cli2 "**/*.md" "#**/target/**"` |
+| SonarQube | `docker compose up -d`, then `SONAR_TOKEN=<token> ./mvnw clean verify -Psonar` |
 
-Before reporting a task complete, run `./mvnw spotless:apply`, then `./mvnw verify`, cspell, and markdownlint-cli2 when Markdown changed; all must pass.
+Before reporting a task complete, run `./mvnw spotless:apply`, then `./mvnw clean verify`, cspell, and markdownlint-cli2 when Markdown changed; all must pass.
 
 ## Rules the build does not check
 

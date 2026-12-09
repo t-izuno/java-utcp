@@ -13,6 +13,7 @@ import io.nncdevel.utcp.registry.UtcpRegistry;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
@@ -110,9 +111,23 @@ class TcpCommunicationProtocolTest {
                 {"tools": [{"name": "t", "description": "", "tool_call_template":
                   {"call_template_type": "tcp", "host": "::1", "port": 22}}]}""".getBytes(StandardCharsets.UTF_8);
 
-        assertThatThrownBy(() -> messages.manual(manualTemplate, loopbackTool, null, "tools.example.com", 9000))
-                .isInstanceOf(UtcpSecurityException.class).hasMessageContaining("loopback");
-        assertThat(messages.manual(manualTemplate, loopbackTool, null, "127.0.0.1", 9000).success()).isTrue();
+        assertThatThrownBy(() -> messages.manual(manualTemplate, loopbackTool, null, SocketMessages.origin("tcp",
+                "tools.example.com", 9000))).isInstanceOf(UtcpSecurityException.class).hasMessageContaining("loopback");
+        assertThat(messages.manual(manualTemplate, loopbackTool, null, SocketMessages.origin("tcp", "127.0.0.1", 9000))
+                .success()).isTrue();
+    }
+
+    @Test
+    void registerManual_recordsTheServerOriginAsTheDiscoveryUrl() throws IOException {
+        try (TcpServer server = new TcpServer((in, out) -> {
+            readUntilNul(in);
+            out.write("{\"tools\": []}\0".getBytes(StandardCharsets.UTF_8));
+        })) {
+            RegisterManualResult result = protocol.registerManual(caller, template(server.port(),
+                    Map.of("framing_strategy", "delimiter")));
+
+            assertThat(result.discoveryUrl()).isEqualTo(URI.create("tcp://127.0.0.1:" + server.port()));
+        }
     }
 
     @Test

@@ -60,8 +60,25 @@ MavenはMaven Wrapper（`./mvnw`）が自動で取得します。
 
 ## 使い方
 
-次の例は、HTTPで提供されるマニュアルを登録し、そのツールを検索して、1つを呼び出します。
-`utcp-core`と`utcp-http`が必要です。
+UTCPを使うと、AIアプリケーションはAPIごとのコードを書かずにAPIを使えます。
+APIに固有の情報は、APIの提供者が公開するマニュアルにあり、アプリケーションは登録するマニュアルを並べるだけです。
+アプリケーションのコードは、登録したツールをLLMに渡し、LLMが求めたツールの呼び出しを名前で実行します。
+別のAPIを使うときは、設定にそのマニュアルを足すだけで、コードは変わりません。
+
+クライアントの設定（`utcp-config.yaml`）に、登録するマニュアルを並べます。
+
+```yaml
+variables:
+  weather__api_API_KEY: your-api-key
+manual_call_templates:
+  - name: weather_api
+    call_template_type: http
+    http_method: GET
+    url: https://api.example.com/utcp
+```
+
+アプリケーションのコードは、マニュアルの中身にかかわらず同じです。
+`Model`は、使うLLMのクライアントを表します。この例には`utcp-core`と`utcp-http`が必要です。
 
 ```java
 import io.nncdevel.utcp.Utcp;
@@ -71,26 +88,40 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
-public class Main {
-    public static void main(String[] args) {
-        Map<String, Object> config = Map.of(
-                "variables", Map.of("weather__api_API_KEY", "your-api-key"),
-                "manual_call_templates", List.of(Map.of(
-                        "name", "weather_api",
-                        "call_template_type", "http",
-                        "http_method", "GET",
-                        "url", "https://api.example.com/utcp")));
+public class Agent {
 
-        try (UtcpClient client = Utcp.createClient(Path.of("."), config)) {
-            for (Tool tool : client.searchTools("weather", 5)) {
-                System.out.println(tool.name() + ": " + tool.description());
+    /** A tool call that the model asks for. */
+    record ToolCall(String name, Map<String, Object> arguments) {
+    }
+
+    /** Your LLM client: sends the request with the tool definitions and returns the tool calls the model asks for. */
+    interface Model {
+        List<ToolCall> chat(String request, List<Map<String, Object>> toolDefinitions);
+    }
+
+    static void answer(Model model, String request) {
+        try (UtcpClient client = Utcp.createClient(Path.of("."), Path.of("utcp-config.yaml"))) {
+            // Offer the model the registered tools that match the request, as name, description, and JSON Schema.
+            List<Map<String, Object>> definitions = client.searchTools(request, 10).stream()
+                    .map(Agent::definition)
+                    .toList();
+            // Run each tool call by name. Nothing here depends on which APIs the manuals describe.
+            for (ToolCall call : model.chat(request, definitions)) {
+                Object result = client.callTool(call.name(), call.arguments());
+                System.out.println(call.name() + " -> " + result);
             }
-            Object result = client.callTool("weather_api.get_weather", Map.of("location", "London"));
-            System.out.println(result);
         }
+    }
+
+    private static Map<String, Object> definition(Tool tool) {
+        return Map.of("name", tool.name(), "description", tool.description(), "parameters", tool.inputs().toMap());
     }
 }
 ```
+
+実際のアプリケーションでは、ツールの結果をLLMに返し、LLMが答えを出すまで繰り返します。
+この繰り返しを手元のLLMで動かす完全な例が、[Ollamaのサンプル](utcp-examples/README.md#let-a-local-llm-call-the-tools)です。
+ほかのサンプルのように、LLMを使わずに`client.callTool(name, arguments)`を直接呼ぶこともできます。
 
 使うときに知っておくことは次のとおりです。
 
@@ -109,14 +140,36 @@ public class Main {
 
 | 目的 | コマンド |
 | --- | --- |
-| すべての検証（書式、静的解析（Error Prone、NullAway、SpotBugs、Checkstyle）、Javadoc、単体テストと結合テスト、アーキテクチャーテスト、カバレッジの基準） | `./mvnw verify` |
+| すべての検証（書式、静的解析（Error Prone、NullAway、SpotBugs、Checkstyle）、Javadoc、単体テストと結合テスト、アーキテクチャーテスト、カバレッジの基準） | `./mvnw clean verify` |
 | 書式を直す | `./mvnw spotless:apply` |
 | 綴りの検査 | `cspell --no-progress "**/*.{java,md,xml,yml,yaml,json,properties}" ".github/**/*.yml"` |
-| Markdownの検査 | `markdownlint-cli2 "docs/**/*.md" "**/README*.md" CLAUDE.md` |
-| SonarQubeの品質ゲート | `docker compose up -d`のあと`SONAR_TOKEN=<token> ./mvnw verify -Psonar` |
+| Markdownの検査 | `markdownlint-cli2 "**/*.md" "#**/target/**"` |
+| SonarQubeの品質ゲート | `docker compose up -d`のあと`SONAR_TOKEN=<token> ./mvnw clean verify -Psonar` |
 
 SonarQubeは`compose.yaml`から`127.0.0.1:9000`で起動し、解析の結果は手元のマシンだけに残ります。
 新しく起動したときは、SonarQubeの画面で解析用のトークンを作り、`SONAR_TOKEN`に渡してください。
+
+## 安全上の注意
+
+このライブラリーはUTCPの仕様に従います。
+次の懸念は、仕様が許していること、または定めていないことから生じます。
+自分で管理していない取得元のマニュアルを登録する前に確認してください。
+
+- **`auth_tools`はOpenAPIの文書に従う。**
+  仕様の定めどおり、OpenAPIの文書が認証を要するとした操作すべてに、`servers`の指す先を問わず適用する。
+  リモートから取得した文書が改変されると、最初の要求で認証情報が別のHTTPSのホストへ送られうる。
+  OpenAPIの文書は信頼できるオリジンからだけ登録するか、内容を確かめてから`file`プロトコルで登録する。
+- **`cli`のツールが起動したプロセスは、タイムアウトのあとも残りうる。**
+  タイムアウトでは、コマンドと、それまでに見つけた子孫のプロセスを止める。
+  2回の確認の間に起動されて親を失ったプロセスや、別のセッションに移ったプロセスは見つけられない。
+  Javaの`ProcessBuilder`では、コマンドを独立したプロセスグループで起動できないためである。
+- **`cli`のコマンドでは`declare -i`を検出できない。**
+  bashの算術の位置にあるプレースホルダーは拒否する。
+  ただし、`declare -i`で宣言した変数への代入も算術として評価され、コマンドの文字列からは見分けられない。
+  ツールの引数を整数の変数に代入しない。
+- **`SecureDirectoryStream`のない環境の`file`は、ルートの外を読みうる。**
+  Windowsなど、JDKがこのクラスを提供しない環境では、ルートの確認と読み込みが別の処理になる。
+  ルートの下のディレクトリーを差し替えられる別のプロセスがあると、ルートの外を読むことがある。
 
 ## 参照している資料
 

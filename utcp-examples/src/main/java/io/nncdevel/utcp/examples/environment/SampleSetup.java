@@ -1,4 +1,4 @@
-package io.nncdevel.utcp.examples.support;
+package io.nncdevel.utcp.examples.environment;
 
 import io.nncdevel.utcp.Utcp;
 import io.nncdevel.utcp.client.UtcpClient;

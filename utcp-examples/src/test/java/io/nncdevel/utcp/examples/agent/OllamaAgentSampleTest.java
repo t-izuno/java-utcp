@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.nncdevel.utcp.examples.agent.AgentResult.Outcome;
 import io.nncdevel.utcp.examples.agent.AgentResult.ToolCall;
-import io.nncdevel.utcp.examples.support.SampleFixture;
+import io.nncdevel.utcp.examples.environment.SampleFixture;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;

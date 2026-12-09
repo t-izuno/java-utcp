@@ -78,7 +78,8 @@ final class ManualDiscovery {
         }
     }
 
-    private RegisterManualResult fetch(CallTemplate template, RequestSpec spec, boolean openApi, @Nullable Auth authTools)
+    private RegisterManualResult fetch(CallTemplate template, RequestSpec spec, boolean openApi,
+            @Nullable Auth authTools)
             throws IOException, InterruptedException {
         HttpResponse<InputStream> response = sender.send(spec, Map.of(), TIMEOUT, CONTEXT);
         if (!HttpResponses.isSuccess(response.statusCode())) {

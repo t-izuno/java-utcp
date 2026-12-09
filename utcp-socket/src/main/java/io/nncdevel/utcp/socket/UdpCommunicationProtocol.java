@@ -7,6 +7,7 @@ import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
+import io.nncdevel.utcp.spi.ResponseCap;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.DatagramPacket;
@@ -38,10 +39,10 @@ public final class UdpCommunicationProtocol implements CommunicationProtocol {
     private static final int MAX_DATAGRAM_SIZE = 65_535;
 
     /**
-     * The largest response, all datagrams together, in bytes: 16 MiB, the limit of the other protocols. Without it,
+     * The largest response, all datagrams together, in bytes: the cap of the other protocols. Without it,
      * {@code number_of_response_datagrams} would let a server make the client buffer that many full datagrams.
      */
-    private static final int MAX_RESPONSE_SIZE = 16 * 1024 * 1024;
+    private static final int MAX_RESPONSE_SIZE = ResponseCap.MAX_BUFFERED_BYTES;
 
     private final SocketMessages messages;
 
@@ -72,8 +73,8 @@ public final class UdpCommunicationProtocol implements CommunicationProtocol {
         }
         try {
             byte[] response = exchange(template, SocketMessages.discoveryMessage());
-            return messages.manual(template, response, template.responseByteFormat(), template.host(),
-                    template.port());
+            return messages.manual(template, response, template.responseByteFormat(),
+                    SocketMessages.origin("udp", template.host(), template.port()));
         } catch (UtcpException | IOException e) {
             return RegisterManualResult.failure(template, List.of(String.valueOf(e.getMessage())));
         }

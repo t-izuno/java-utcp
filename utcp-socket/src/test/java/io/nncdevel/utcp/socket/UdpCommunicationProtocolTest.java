@@ -15,6 +15,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -212,6 +213,15 @@ class UdpCommunicationProtocolTest {
             assertThat(result.success()).as("errors: %s", result.errors()).isTrue();
             assertThat(registry.jsonCodec().parseJson(server.received().get(0))).isEqualTo(Map.of("type", "utcp"));
             assertThat(result.manual().tools().get(0).toolCallTemplate()).isEqualTo(manualTemplate);
+        }
+    }
+
+    @Test
+    void registerManual_recordsTheServerOriginAsTheDiscoveryUrl() throws IOException {
+        try (UdpServer server = new UdpServer(List.of("{\"tools\": []}"), false)) {
+            RegisterManualResult result = protocol.registerManual(caller, template(server.port(), Map.of()));
+
+            assertThat(result.discoveryUrl()).isEqualTo(URI.create("udp://127.0.0.1:" + server.port()));
         }
     }
 

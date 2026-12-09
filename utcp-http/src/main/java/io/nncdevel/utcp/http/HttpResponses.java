@@ -4,6 +4,7 @@ import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.security.TrustBoundary;
+import io.nncdevel.utcp.spi.ResponseCap;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,10 +33,10 @@ final class HttpResponses {
     static final int UNAUTHORIZED = 401;
 
     /**
-     * The largest response body, in bytes, and the largest SSE event or NDJSON line, in characters (16 MiB, as for the
-     * {@code file} protocol). A fixed limit keeps a hostile server from exhausting memory without adding a setting.
+     * The largest response body, in bytes, and the largest SSE event or NDJSON line, in characters (the cap shared by
+     * all protocols). A fixed limit keeps a hostile server from exhausting memory without adding a setting.
      */
-    static final int MAX_BODY_SIZE = 16 * 1024 * 1024;
+    static final int MAX_BODY_SIZE = ResponseCap.MAX_BUFFERED_BYTES;
 
     private static final String CONTENT_TYPE = "Content-Type";
 

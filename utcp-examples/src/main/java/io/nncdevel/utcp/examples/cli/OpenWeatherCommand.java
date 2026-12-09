@@ -1,9 +1,9 @@
 package io.nncdevel.utcp.examples.cli;
 
 import io.nncdevel.utcp.data.UtcpVersion;
+import io.nncdevel.utcp.examples.environment.SampleSetup;
 import io.nncdevel.utcp.examples.owm.OpenWeatherApiException;
 import io.nncdevel.utcp.examples.owm.OpenWeatherClient;
-import io.nncdevel.utcp.examples.support.SampleSetup;
 import io.nncdevel.utcp.exception.UtcpSecurityException;
 import io.nncdevel.utcp.json.JacksonJsonCodec;
 import java.io.FileDescriptor;
@@ -25,9 +25,7 @@ import java.util.Objects;
  * Usage: {@code OpenWeatherCommand <subcommand> <arguments...>}
  * <ul>
  * <li>{@code manual}: writes the UTCP manual that describes the subcommands below as {@code cli} tools.</li>
- * <li>{@code direct_geocoding 
- * 
-<q> <limit>}</li>
+ * <li><code>direct_geocoding &lt;q&gt; &lt;limit&gt;</code></li>
  * <li>{@code reverse_geocoding <lat> <lon> <limit>}</li>
  * <li>{@code current_weather <lat> <lon> <units>}</li>
  * <li>{@code forecast <lat> <lon> <units> <cnt>}</li>

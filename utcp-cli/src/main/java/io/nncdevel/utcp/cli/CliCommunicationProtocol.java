@@ -8,6 +8,7 @@ import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.exception.UtcpSerializerValidationException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
+import io.nncdevel.utcp.spi.ResponseCap;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,9 +47,6 @@ public final class CliCommunicationProtocol implements CommunicationProtocol {
     /** The default time limit of one run, used for manual discovery and tool calls alike. */
     public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
 
-    /** The default limit, in bytes, for each of standard output and standard error of one run. */
-    public static final int DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
-
     private static final int MAX_ERROR_DETAIL = 2000;
     private static final char NEXT_LINE = (char) 0x85;
     private static final char LINE_SEPARATOR = (char) 0x2028;
@@ -65,7 +63,7 @@ public final class CliCommunicationProtocol implements CommunicationProtocol {
      * @param registry converts manuals and supplies the JSON codec
      */
     public CliCommunicationProtocol(UtcpRegistry registry) {
-        this(registry, DEFAULT_TIMEOUT, DEFAULT_MAX_OUTPUT_BYTES);
+        this(registry, DEFAULT_TIMEOUT, ResponseCap.MAX_BUFFERED_BYTES);
     }
 
     /**

@@ -115,6 +115,38 @@ final class ScriptedOllamaServer implements AutoCloseable {
         return List.copyOf(requests);
     }
 
+    /**
+     * Returns the objects of a list field of a request, such as its {@code messages} or {@code tools}.
+     *
+     * @param request the index of the request
+     * @param field the name of the list field
+     * @return the objects, in order
+     */
+    List<Map<String, Object>> objects(int request, String field) {
+        List<?> list = (List<?>) requests.get(request).get(field);
+        return list.stream().map(ScriptedOllamaServer::object).toList();
+    }
+
+    /**
+     * Returns the last message of the last request, which answers the tool calls of the previous reply.
+     *
+     * @return the message
+     */
+    Map<String, Object> lastMessage() {
+        List<Map<String, Object>> messages = objects(requests.size() - 1, "messages");
+        return messages.get(messages.size() - 1);
+    }
+
+    /**
+     * Returns a JSON object value with string keys.
+     *
+     * @param value a map parsed from JSON
+     * @return the same content, typed
+     */
+    static Map<String, Object> object(Object value) {
+        return JSON.parseJsonObject(JSON.writeJson(value));
+    }
+
     @Override
     public void close() {
         server.stop(0);

@@ -1,6 +1,7 @@
 package io.nncdevel.utcp.websocket;
 
 import io.nncdevel.utcp.exception.UtcpException;
+import io.nncdevel.utcp.spi.ResponseCap;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.WebSocket;
@@ -36,7 +37,7 @@ final class WebSocketSession implements WebSocket.Listener, AutoCloseable {
     private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
 
     /** The longest message accepted: characters of a text message, bytes of a binary message. */
-    static final int MAX_MESSAGE_SIZE = 16 * 1024 * 1024;
+    static final int MAX_MESSAGE_SIZE = ResponseCap.MAX_BUFFERED_BYTES;
 
     /** The number of complete messages the queue holds at most before the reader takes one. */
     static final int QUEUED_MESSAGES = 1;

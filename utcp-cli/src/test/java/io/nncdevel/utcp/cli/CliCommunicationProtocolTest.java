@@ -10,6 +10,7 @@ import io.nncdevel.utcp.data.RegisterManualResult;
 import io.nncdevel.utcp.data.auth.Auth;
 import io.nncdevel.utcp.exception.UtcpException;
 import io.nncdevel.utcp.registry.UtcpRegistry;
+import io.nncdevel.utcp.spi.ResponseCap;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,7 +46,7 @@ class CliCommunicationProtocolTest {
     Path dir;
 
     private CliCommunicationProtocol protocol() {
-        return protocol(CliCommunicationProtocol.DEFAULT_TIMEOUT, CliCommunicationProtocol.DEFAULT_MAX_OUTPUT_BYTES);
+        return protocol(CliCommunicationProtocol.DEFAULT_TIMEOUT, ResponseCap.MAX_BUFFERED_BYTES);
     }
 
     private CliCommunicationProtocol protocol(Duration timeout, int maxOutputBytes) {
@@ -90,6 +91,34 @@ class CliCommunicationProtocolTest {
         } catch (TimeoutException e) {
             return false;
         }
+    }
+
+    /** The outcome of a call whose thread was interrupted while the command ran. */
+    private record InterruptedCall(@Nullable Throwable failure, boolean interruptKept) {
+    }
+
+    /**
+     * Runs a command with a 30 s timeout on its own thread, interrupts that thread once the command has written a
+     * process ID to the file, and returns what the call threw and whether the thread was still interrupted afterwards.
+     */
+    private InterruptedCall callInterruptedOnceThePidIsWritten(String command, Path pidFile) throws Exception {
+        Throwable[] failure = new Throwable[1];
+        boolean[] interruptKept = new boolean[1];
+        Thread caller = Thread.ofPlatform().start(() -> {
+            try {
+                callWithLimits(Duration.ofSeconds(30), 1024, command);
+            } catch (RuntimeException e) {
+                failure[0] = e;
+            }
+            interruptKept[0] = Thread.currentThread().isInterrupted();
+        });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while ((!Files.exists(pidFile) || Files.readString(pidFile).isBlank()) && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        caller.interrupt();
+        caller.join(TimeUnit.SECONDS.toMillis(10));
+        return new InterruptedCall(failure[0], interruptKept[0]);
     }
 
     // Manual discovery
@@ -405,6 +434,30 @@ class CliCommunicationProtocolTest {
                 .isInstanceOf(UtcpException.class)
                 .hasMessageContaining("timed out");
         assertThat(exitsSoon(pidIn(pidFile))).isTrue();
+    }
+
+    @Test
+    void outputFileThatCannotBeMeasuredFailsTheCallAndKillsTheShell() throws Exception {
+        Path pidFile = dir.resolve("pid");
+
+        // The command deletes the runner's output file, found through its internal variable, so the size check fails.
+        assertThatThrownBy(() -> callWithLimits(Duration.ofSeconds(30), 1024, "echo $$ > " + pidFile
+                + "; for v in ${!__UTCP_OUT_@}; do rm -- \"${!v}\"; done; sleep 30"))
+                .isInstanceOf(UtcpException.class)
+                .hasMessageStartingWith("Cannot read the size of ");
+        assertThat(exitsSoon(pidIn(pidFile))).isTrue();
+    }
+
+    @Test
+    void interruptedCallKillsTheShellBeforeThrowingAndKeepsTheInterrupt() throws Exception {
+        Path pidFile = dir.resolve("pid");
+
+        InterruptedCall call = callInterruptedOnceThePidIsWritten("echo $$ > " + pidFile + "; sleep 30", pidFile);
+
+        assertThat(call.failure()).isInstanceOf(UtcpException.class).hasMessage(
+                "Interrupted while waiting for the command");
+        assertThat(call.interruptKept()).isTrue();
+        assertThat(ProcessHandle.of(pidIn(pidFile)).map(ProcessHandle::isAlive)).isNotEqualTo(Optional.of(true));
     }
 
     @Test

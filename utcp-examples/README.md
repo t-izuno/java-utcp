@@ -123,7 +123,7 @@ Now: broken clouds, 9.2 C, humidity 81%
 The tests start a stub of the four OpenWeatherMap APIs on `127.0.0.1` and run every sample against it:
 
 ```bash
-./mvnw verify -pl utcp-examples -am
+./mvnw clean verify -pl utcp-examples -am
 ```
 
 ## Let a local LLM call the tools
@@ -173,6 +173,6 @@ The sample prints the tool calls and the answer:
 Model: qwen3:14b
 Question: Will it rain in London tomorrow?
 Tool call: openweather.direct_geocoding {q=London,GB, limit=1}
-Tool call: openweather.forecast {lat=51.5085, lon=-0.1257, units=metric}
+Tool call: openweather.forecast {cnt=8, lang=en, lat=51.5085, lon=-0.1257, units=metric}
 Answer: ...
 ```

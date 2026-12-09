@@ -62,8 +62,8 @@ import org.slf4j.LoggerFactory;
  * creating protocols that nothing would close.</li>
  * <li>For a manual whose {@linkplain RegisterManualResult#discoveryUrl() discovery URL} is not loopback, a tool call
  * whose call template names a loopback endpoint after variable substitution is refused with
- * {@link io.nncdevel.utcp.exception.UtcpSecurityException} before the protocol is asked: the registration check of
- * the protocol sees the variable references only. Endpoints that arguments complete are the protocol's to check.</li>
+ * {@link io.nncdevel.utcp.exception.UtcpSecurityException} before the protocol is asked: the registration check of the
+ * protocol sees the variable references only. Endpoints that arguments complete are the protocol's to check.</li>
  * <li>A {@link UtcpException} or {@link UncheckedIOException} thrown by a protocol while fetching a manual is logged
  * and reported as a failed result, as the protocol contract asks protocols to do themselves. Other runtime exceptions
  * are programming errors and propagate.</li>

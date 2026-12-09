@@ -56,8 +56,8 @@ public final class TcpCommunicationProtocol implements CommunicationProtocol {
         TcpCallTemplate template = requireTemplate(manualCallTemplate);
         try {
             byte[] response = exchange(template, SocketMessages.discoveryMessage());
-            return messages.manual(template, response, template.responseByteFormat(), template.host(),
-                    template.port());
+            return messages.manual(template, response, template.responseByteFormat(),
+                    SocketMessages.origin("tcp", template.host(), template.port()));
         } catch (UtcpException | IOException e) {
             return RegisterManualResult.failure(template, List.of(String.valueOf(e.getMessage())));
         }

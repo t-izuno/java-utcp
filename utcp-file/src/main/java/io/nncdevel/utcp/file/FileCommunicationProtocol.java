@@ -12,20 +12,26 @@ import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.openapi.OpenApiConverter;
 import io.nncdevel.utcp.registry.UtcpRegistry;
 import io.nncdevel.utcp.spi.CommunicationProtocol;
+import io.nncdevel.utcp.spi.ResponseCap;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -34,31 +40,33 @@ import java.util.function.Function;
  *
  * <p>
  * Files must lie inside {@link UtcpClient#rootDir()}: a relative path is resolved against it, symbolic links are
- * resolved first, and a file whose real path is outside the root is refused with a {@link UtcpSecurityException}. Files
- * are read as UTF-8 and may not exceed a size limit. A manual file must have the extension {@code .json} (read as JSON)
- * or {@code .yaml} / {@code .yml} (read as YAML). A document with the top-level field {@code openapi} or
- * {@code swagger} is converted with {@link OpenApiConverter}; any other document must be a UTCP manual. The protocol
- * keeps no state, so one instance is shared by every client.
+ * resolved first, and a file whose real path is outside the root is refused with a {@link UtcpSecurityException}. Where
+ * the platform provides a {@link SecureDirectoryStream}, the checked real path is then opened one directory at a time
+ * from an open handle of the root, refusing symbolic links, so a directory or link swapped in by another process after
+ * the check cannot lead the read outside the root; the read fails instead. Where the platform does not provide one (the
+ * JDK on Windows, for example), the file is opened by its real path without following a link in its last component, and
+ * a parent directory swapped between the check and the open is not detected. Files are read as UTF-8 and may not exceed
+ * a size limit. A manual file must have the extension {@code .json} (read as JSON) or {@code .yaml} / {@code .yml}
+ * (read as YAML). A document with the top-level field {@code openapi} or {@code swagger} is converted with
+ * {@link OpenApiConverter}; any other document must be a UTCP manual. The protocol keeps no state, so one instance is
+ * shared by every client.
  *
  * @since 0.1.0
  */
 public final class FileCommunicationProtocol implements CommunicationProtocol {
 
-    /** The default maximum size of a file, in bytes (16 MiB). */
-    public static final int DEFAULT_MAX_FILE_SIZE = 16 * 1024 * 1024;
-
     private final UtcpRegistry registry;
     private final int maxFileSize;
 
     /**
-     * Creates the protocol with the {@linkplain #DEFAULT_MAX_FILE_SIZE default size limit}.
+     * Creates the protocol with the default size limit, {@link ResponseCap#MAX_BUFFERED_BYTES}.
      *
      * @param registry the registry that converts manuals and generated call templates, and whose
      *     {@link UtcpRegistry#jsonCodec()} parses the files; must not be {@code null}
      * @throws NullPointerException if {@code registry} is {@code null}
      */
     public FileCommunicationProtocol(UtcpRegistry registry) {
-        this(registry, DEFAULT_MAX_FILE_SIZE);
+        this(registry, ResponseCap.MAX_BUFFERED_BYTES);
     }
 
     /**
@@ -126,8 +134,7 @@ public final class FileCommunicationProtocol implements CommunicationProtocol {
     @Override
     public Object callTool(UtcpClient caller, String toolName, Map<String, ?> toolArgs,
             CallTemplate toolCallTemplate) {
-        String filePath = fileTemplate(toolCallTemplate).filePath();
-        return readText(confinedRealPath(caller.rootDir(), filePath), filePath);
+        return readConfined(caller.rootDir(), fileTemplate(toolCallTemplate).filePath());
     }
 
     /**
@@ -149,9 +156,10 @@ public final class FileCommunicationProtocol implements CommunicationProtocol {
     }
 
     private UtcpManual toManual(Path rootDir, FileCallTemplate template) {
-        Path real = confinedRealPath(rootDir, template.filePath());
+        Path root = realPath(rootDir, "The root directory");
+        Path real = confinedRealPath(root, template.filePath());
         Function<String, Map<String, Object>> parser = manualParser(real);
-        Map<String, Object> document = parser.apply(readText(real, template.filePath()));
+        Map<String, Object> document = parser.apply(readConfined(root, real, template.filePath()));
         if (!OpenApiConverter.isOpenApiDocument(document)) {
             return registry.manualFromMap(document);
         }
@@ -181,11 +189,11 @@ public final class FileCommunicationProtocol implements CommunicationProtocol {
      * security guide ({@code docs/security.md}, "Text Protocol Security"): the path is made absolute, symbolic links
      * are resolved first, the real path must lie inside the root, and any resolution error refuses the file.
      *
-     * @throws UtcpSecurityException if the real path is outside the real path of the root directory
+     * @param root the real path of the root directory
+     * @throws UtcpSecurityException if the real path is outside the root directory
      * @throws UtcpException if the path is invalid, or the file does not exist or is not a regular file
      */
-    private static Path confinedRealPath(Path rootDir, String filePath) {
-        Path root = realPath(rootDir, "The root directory");
+    private static Path confinedRealPath(Path root, String filePath) {
         Path requested;
         try {
             requested = root.resolve(filePath);
@@ -214,20 +222,68 @@ public final class FileCommunicationProtocol implements CommunicationProtocol {
         }
     }
 
+    /** Checks a file path against the root directory and reads the file. */
+    private String readConfined(Path rootDir, String filePath) {
+        Path root = realPath(rootDir, "The root directory");
+        return readConfined(root, confinedRealPath(root, filePath), filePath);
+    }
+
     /**
-     * Reads a file as strict UTF-8, refusing it when it is larger than the size limit.
+     * Reads a checked file as strict UTF-8, refusing it when it is larger than the size limit.
      *
-     * @throws UtcpException if the file is too large, is not valid UTF-8, or cannot be read
+     * @param root the real path of the root directory
+     * @param real the real path of the file, inside the root
+     * @param filePath the path as configured, for messages
+     * @throws UtcpException if the file is too large, is not valid UTF-8, or cannot be read, including when a component
+     *     of its path was replaced by a symbolic link after the check
      */
-    private String readText(Path real, String filePath) {
+    private String readConfined(Path root, Path real, String filePath) {
         byte[] bytes;
-        // NOFOLLOW_LINKS refuses a link swapped in for the checked file after the check. Reading at most one byte past
-        // the limit bounds memory even when the file grows after its size could have been checked.
-        try (InputStream in = Files.newInputStream(real, LinkOption.NOFOLLOW_LINKS)) {
-            bytes = in.readNBytes(maxFileSize + 1);
+        try (DirectoryStream<Path> rootStream = Files.newDirectoryStream(root)) {
+            if (rootStream instanceof SecureDirectoryStream<Path> rootHandle) {
+                bytes = readBelow(rootHandle, root.relativize(real));
+            } else {
+                bytes = readLimited(Files.newInputStream(real, LinkOption.NOFOLLOW_LINKS));
+            }
         } catch (IOException e) {
             throw new UtcpException("The file '" + filePath + "' cannot be read: " + e.getMessage(), e);
         }
+        return decode(bytes, filePath);
+    }
+
+    /**
+     * Opens each component of a relative path from the open directory without following symbolic links, so that what is
+     * read is the checked file even when a directory on the path was swapped after the check.
+     */
+    private byte[] readBelow(SecureDirectoryStream<Path> directory, Path relative) throws IOException {
+        Path first = relative.getName(0);
+        if (relative.getNameCount() > 1) {
+            try (SecureDirectoryStream<Path> child = directory.newDirectoryStream(first, LinkOption.NOFOLLOW_LINKS)) {
+                return readBelow(child, relative.subpath(1, relative.getNameCount()));
+            }
+        }
+        // The regular-file check is not repeated relative to the handle: only a race can reach it, so no test could
+        // cover it, and what it guards against (a named pipe swapped in, which blocks the open) stays inside the root.
+        return readLimited(Channels.newInputStream(directory.newByteChannel(first, Set.of(StandardOpenOption.READ,
+                LinkOption.NOFOLLOW_LINKS))));
+    }
+
+    /**
+     * Reads at most one byte past the limit, which bounds memory even when the file grows after its size could have
+     * been checked.
+     */
+    private byte[] readLimited(InputStream stream) throws IOException {
+        try (InputStream in = stream) {
+            return in.readNBytes(maxFileSize + 1);
+        }
+    }
+
+    /**
+     * Decodes file content as strict UTF-8.
+     *
+     * @throws UtcpException if the content is larger than the limit or is not valid UTF-8
+     */
+    private String decode(byte[] bytes, String filePath) {
         if (bytes.length > maxFileSize) {
             throw new UtcpException("The file '" + filePath + "' is larger than " + maxFileSize + " bytes");
         }

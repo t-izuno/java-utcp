@@ -1,4 +1,4 @@
-package io.nncdevel.utcp.examples.support;
+package io.nncdevel.utcp.examples.environment;
 
 import java.io.File;
 import java.net.URI;

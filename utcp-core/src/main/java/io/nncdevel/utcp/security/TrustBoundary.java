@@ -212,8 +212,8 @@ public final class TrustBoundary {
      *
      * <p>
      * A template may contain placeholders such as {@code {port}} or {@code ${BASE_URL}}. A host that contains a
-     * placeholder is decided later and is not loopback here. A scheme-relative template ({@code //host/path}) is classified by its host;
-     * a relative template without an authority is not loopback.
+     * placeholder is decided later and is not loopback here. A scheme-relative template ({@code //host/path}) is
+     * classified by its host; a relative template without an authority is not loopback.
      *
      * @param template the URL template
      * @return {@code true} when the host part is literally a loopback address
@@ -248,8 +248,8 @@ public final class TrustBoundary {
      *
      * <p>
      * Pass every declared URL that the client will connect to: tool URLs, OpenAPI server URLs, and OAuth2 token URLs.
-     * Relative URLs must be resolved against the discovery URL first. Hosts left to a placeholder are accepted here.
-     * At call time, the client passes the endpoints of the tool call template again after variable substitution, and
+     * Relative URLs must be resolved against the discovery URL first. Hosts left to a placeholder are accepted here. At
+     * call time, the client passes the endpoints of the tool call template again after variable substitution, and
      * {@link #requireLoopbackDeclared} checks the URL that the arguments complete.
      *
      * @param discoveryUrl the final URL the manual or specification was fetched from

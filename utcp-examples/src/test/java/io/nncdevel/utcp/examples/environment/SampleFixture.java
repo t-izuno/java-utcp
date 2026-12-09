@@ -1,4 +1,4 @@
-package io.nncdevel.utcp.examples.support;
+package io.nncdevel.utcp.examples.environment;
 
 import io.nncdevel.utcp.examples.stub.OpenWeatherStubServer;
 import java.io.IOException;

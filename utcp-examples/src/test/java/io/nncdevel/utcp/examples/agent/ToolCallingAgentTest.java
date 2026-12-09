@@ -4,23 +4,25 @@ import static io.nncdevel.utcp.examples.agent.ScriptedOllamaServer.answer;
 import static io.nncdevel.utcp.examples.agent.ScriptedOllamaServer.toolCall;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.tuple;
 
 import io.nncdevel.utcp.Utcp;
 import io.nncdevel.utcp.client.UtcpClient;
+import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.data.UtcpClientConfig;
 import io.nncdevel.utcp.examples.agent.AgentResult.Outcome;
 import io.nncdevel.utcp.examples.agent.AgentResult.ToolCall;
+import io.nncdevel.utcp.examples.environment.SampleFixture;
 import io.nncdevel.utcp.examples.manual.FileManualSample;
-import io.nncdevel.utcp.examples.support.SampleFixture;
 import io.nncdevel.utcp.json.JacksonJsonCodec;
 import io.nncdevel.utcp.json.JsonCodec;
 import io.nncdevel.utcp.text.TextCallTemplate;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -53,19 +55,13 @@ class ToolCallingAgentTest {
         try (ScriptedOllamaServer server = ScriptedOllamaServer.replyingWith()) {
             ask(server, "Hello", ToolCallingAgent.ALL_TOOLS, 8);
 
-            List<?> tools = (List<?>) server.requests().get(0).get("tools");
-            assertThat(tools).hasSize(4);
-            assertThat(tools).extracting(tool -> ((Map<?, ?>) ((Map<?, ?>) tool).get("function")).get("name"))
-                    .containsExactlyInAnyOrder("openweather.direct_geocoding", "openweather.reverse_geocoding",
-                            "openweather.current_weather", "openweather.forecast");
-            Map<?, ?> forecast = tools.stream().map(tool -> (Map<?, ?>) tool)
-                    .filter(tool -> ((Map<?, ?>) tool.get("function")).get("name").equals("openweather.forecast"))
-                    .findFirst().orElseThrow();
-            assertThat(forecast.get("type")).isEqualTo("function");
-            Map<?, ?> function = (Map<?, ?>) forecast.get("function");
-            assertThat(function.get("description")).isEqualTo(client.searchTools("forecast", 1).get(0).description());
-            assertThat(function.get("parameters")).isEqualTo(client.searchTools("forecast", 1).get(0).inputs()
-                    .toMap());
+            assertThat(functionNames(server)).containsExactlyInAnyOrder("openweather.direct_geocoding",
+                    "openweather.reverse_geocoding", "openweather.current_weather", "openweather.forecast");
+            Tool forecast = client.searchTools("forecast", 1).get(0);
+            assertThat(server.objects(0, "tools")).contains(Map.of("type", "function", "function", Map.of(
+                    "name", "openweather.forecast",
+                    "description", forecast.description(),
+                    "parameters", forecast.inputs().toMap())));
         }
     }
 
@@ -74,10 +70,7 @@ class ToolCallingAgentTest {
         try (ScriptedOllamaServer server = ScriptedOllamaServer.replyingWith()) {
             ask(server, "forecast", 1, 8);
 
-            assertThat(server.requests().get(0).get("tools")).asInstanceOf(InstanceOfAssertFactories.LIST)
-                    .singleElement()
-                    .extracting(tool -> ((Map<?, ?>) ((Map<?, ?>) tool).get("function")).get("name"))
-                    .isEqualTo("openweather.forecast");
+            assertThat(functionNames(server)).containsExactly("openweather.forecast");
         }
     }
 
@@ -104,10 +97,10 @@ class ToolCallingAgentTest {
         try (ScriptedOllamaServer server = ScriptedOllamaServer.replyingWith()) {
             ask(server, "What is the weather in Tokyo?", ToolCallingAgent.ALL_TOOLS, 8);
 
-            assertThat(server.requests().get(0).get("messages")).asInstanceOf(InstanceOfAssertFactories.LIST)
-                    .extracting(message -> ((Map<?, ?>) message).get("role"), message -> ((Map<?, ?>) message).get(
-                            "content"))
-                    .last().isEqualTo(tuple("user", "What is the weather in Tokyo?"));
+            assertThat(server.objects(0, "messages")).extracting(message -> message.get("role"))
+                    .containsExactly("system", "user");
+            assertThat(server.objects(0, "messages").get(1)).containsEntry("content",
+                    "What is the weather in Tokyo?");
         }
     }
 
@@ -135,12 +128,28 @@ class ToolCallingAgentTest {
                 assertThat(request.path()).isEqualTo("/data/2.5/weather");
                 assertThat(request.parameter("units")).hasValue("metric");
             });
-            List<?> messages = (List<?>) server.requests().get(1).get("messages");
-            assertThat((Map<?, ?>) messages.get(2)).containsEntry("role", "assistant").containsKey("tool_calls");
-            assertThat((Map<?, ?>) messages.get(3)).containsEntry("role", "tool")
+            List<Map<String, Object>> messages = server.objects(1, "messages");
+            assertThat(messages.get(2)).containsEntry("role", "assistant").containsKey("tool_calls");
+            assertThat(messages.get(3)).containsEntry("role", "tool")
                     .containsEntry("tool_name", "openweather.current_weather")
                     .hasEntrySatisfying("content", content -> assertThat((String) content).contains("clear sky"));
         }
+    }
+
+    @Test
+    void askLogsTheToolNameAndArgumentNamesButNotArgumentValues() {
+        PrintStream originalErr = System.err;
+        ByteArrayOutputStream log = new ByteArrayOutputStream();
+        try (ScriptedOllamaServer server = ScriptedOllamaServer.replyingWith(toolCall("openweather.direct_geocoding",
+                "{\"q\":\"Tokyo,JP\",\"limit\":1}"))) {
+            System.setErr(new PrintStream(log, true, StandardCharsets.UTF_8));
+            ask(server, "Where is Tokyo?", ToolCallingAgent.ALL_TOOLS, 8);
+        } finally {
+            System.setErr(originalErr);
+        }
+        assertThat(log.toString(StandardCharsets.UTF_8))
+                .contains("Calling openweather.direct_geocoding with arguments [q, limit]")
+                .doesNotContain("Tokyo,JP");
     }
 
     @Test
@@ -173,7 +182,7 @@ class ToolCallingAgentTest {
             AgentResult result = ask(server, "Forecast?", ToolCallingAgent.ALL_TOOLS, 8);
 
             assertThat(result.toolCalls()).containsExactly(new ToolCall("openweather.forecast", Map.of(), false));
-            assertThat(lastToolMessage(server)).containsEntry("tool_name", "openweather.forecast")
+            assertThat(server.lastMessage()).containsEntry("tool_name", "openweather.forecast")
                     .containsEntry("content", "Error: the arguments of a tool call must be a JSON object");
             assertThat(fixture.stub().requests()).isEmpty();
         }
@@ -186,7 +195,7 @@ class ToolCallingAgentTest {
             AgentResult result = ask(server, "Forecast?", ToolCallingAgent.ALL_TOOLS, 8);
 
             assertThat(result.toolCalls()).containsExactly(new ToolCall("openweather.forecast", Map.of(), false));
-            assertThat(lastToolMessage(server)).containsEntry("content",
+            assertThat(server.lastMessage()).containsEntry("content",
                     "Error: the arguments of a tool call must be a JSON object");
         }
     }
@@ -199,7 +208,7 @@ class ToolCallingAgentTest {
 
             assertThat(result).isEqualTo(new AgentResult(Outcome.ANSWERED, ScriptedOllamaServer.FINAL_ANSWER, List
                     .of()));
-            assertThat(lastToolMessage(server)).isEqualTo(Map.of("role", "tool", "content",
+            assertThat(server.lastMessage()).isEqualTo(Map.of("role", "tool", "content",
                     "Error: malformed tool call; expected function.name and function.arguments"));
         }
     }
@@ -211,7 +220,7 @@ class ToolCallingAgentTest {
             AgentResult result = ask(server, "Weather?", ToolCallingAgent.ALL_TOOLS, 8);
 
             assertThat(result.toolCalls()).isEmpty();
-            assertThat(lastToolMessage(server)).containsEntry("content",
+            assertThat(server.lastMessage()).containsEntry("content",
                     "Error: malformed tool call; expected function.name and function.arguments");
         }
     }
@@ -224,7 +233,7 @@ class ToolCallingAgentTest {
 
             assertThat(result.toolCalls()).containsExactly(new ToolCall("current_weather", Map.of("lat", 35.69,
                     "lon", 139.69), false));
-            assertThat(lastToolMessage(server)).containsEntry("tool_name", "current_weather")
+            assertThat(server.lastMessage()).containsEntry("tool_name", "current_weather")
                     .hasEntrySatisfying("content", content -> assertThat((String) content).startsWith(
                             "Error: unknown tool 'current_weather'; the available tools are [openweather."));
             assertThat(fixture.stub().requests()).isEmpty();
@@ -239,7 +248,7 @@ class ToolCallingAgentTest {
 
             assertThat(result.toolCalls()).containsExactly(new ToolCall("openweather.current_weather", Map.of("lat",
                     135, "lon", 139.69), false));
-            assertThat(lastToolMessage(server)).hasEntrySatisfying("content", content -> assertThat((String) content)
+            assertThat(server.lastMessage()).hasEntrySatisfying("content", content -> assertThat((String) content)
                     .startsWith("Error: ").contains("400"));
         }
     }
@@ -273,10 +282,8 @@ class ToolCallingAgentTest {
         }
     }
 
-    /** Returns the last message of the last request, which follows the tool calls of the previous reply. */
-    private static Map<?, ?> lastToolMessage(ScriptedOllamaServer server) {
-        List<Map<String, Object>> requests = server.requests();
-        List<?> messages = (List<?>) requests.get(requests.size() - 1).get("messages");
-        return (Map<?, ?>) messages.get(messages.size() - 1);
+    private static List<Object> functionNames(ScriptedOllamaServer server) {
+        return server.objects(0, "tools").stream().map(tool -> ScriptedOllamaServer.object(tool.get("function"))
+                .get("name")).toList();
     }
 }

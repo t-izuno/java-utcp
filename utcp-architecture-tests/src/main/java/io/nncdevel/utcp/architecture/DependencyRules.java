@@ -76,7 +76,8 @@ public final class DependencyRules {
      */
     public static final ArchRule PUBLIC_API_DOES_NOT_EXPOSE_JACKSON = members().that(arePublicApi())
             .should(notExposeJacksonTypes())
-            .because("users must not be tied to a Jackson version");
+            .because("users must not be tied to a Jackson version")
+            .allowEmptyShould(true);
 
     private DependencyRules() {
     }

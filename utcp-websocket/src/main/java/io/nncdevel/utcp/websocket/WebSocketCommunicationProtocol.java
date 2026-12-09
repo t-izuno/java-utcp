@@ -187,7 +187,7 @@ public final class WebSocketCommunicationProtocol implements CommunicationProtoc
             UtcpManual manual = registry.manualFromMap(codec.parseJsonObject(text), template);
             TrustBoundary.requireNoLoopbackDeclarations(session.uri(), manual, registry, "manual '" + template.name()
                     + "'");
-            return RegisterManualResult.success(template, manual);
+            return RegisterManualResult.discovered(template, manual, session.uri());
         } catch (UtcpException | IOException e) {
             return RegisterManualResult.failure(template, List.of(describe(e)));
         } catch (InterruptedException e) {

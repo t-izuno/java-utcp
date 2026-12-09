@@ -1,4 +1,4 @@
-package io.nncdevel.utcp.examples.support;
+package io.nncdevel.utcp.examples.environment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
