@@ -26,9 +26,10 @@
       <groupId>org.jspecify</groupId>
       <artifactId>jspecify</artifactId>
     </dependency>
+    <!-- ArchitectureTest runs the shared architecture rules through UtcpArchitecture.check -->
     <dependency>
-      <groupId>org.assertj</groupId>
-      <artifactId>assertj-core</artifactId>
+      <groupId>io.nncdevel.utcp</groupId>
+      <artifactId>utcp-architecture-tests</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

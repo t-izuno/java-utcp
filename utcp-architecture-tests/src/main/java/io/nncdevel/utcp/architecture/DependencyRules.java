@@ -12,7 +12,6 @@ import com.tngtech.archunit.core.domain.JavaCodeUnit;
 import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaMember;
 import com.tngtech.archunit.core.domain.JavaModifier;
-import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
@@ -32,7 +31,6 @@ import java.util.Set;
 public final class DependencyRules {
 
     /** Keeps utcp-core free of protocol modules, so that protocols are added without changing the core. */
-    @ArchTest
     public static final ArchRule CORE_DOES_NOT_DEPEND_ON_PROTOCOL_MODULES = noClasses().that(areInCore())
             .should()
             .dependOnClassesThat(areInProtocolModule())
@@ -43,7 +41,6 @@ public final class DependencyRules {
      * Restricts protocol modules to the core packages meant for them; {@code impl} and the root package (the
      * {@code Utcp} entry point) stay replaceable.
      */
-    @ArchTest
     public static final ArchRule PROTOCOL_MODULES_USE_ONLY_CORE_PACKAGES_FOR_PROTOCOLS = noClasses()
             .that(areInProtocolModule())
             .should()
@@ -53,14 +50,12 @@ public final class DependencyRules {
             .allowEmptyShould(true);
 
     /** Keeps protocol modules independent of each other, except that any of them may use utcp-openapi. */
-    @ArchTest
     public static final ArchRule PROTOCOL_MODULES_DO_NOT_DEPEND_ON_EACH_OTHER = classes().that(areInProtocolModule())
             .should(notDependOnOtherProtocolModulesExceptOpenApi())
             .because("users pick only the protocols they need")
             .allowEmptyShould(true);
 
     /** Keeps the examples out of everything that is published. */
-    @ArchTest
     public static final ArchRule NOTHING_DEPENDS_ON_EXAMPLES = noClasses().that()
             .resideOutsideOfPackage(UtcpPackages.EXAMPLES + "..")
             .should()
@@ -70,7 +65,6 @@ public final class DependencyRules {
             .allowEmptyShould(true);
 
     /** Forbids dependency cycles between packages. */
-    @ArchTest
     public static final ArchRule NO_PACKAGE_CYCLES = slices().matching(UtcpPackages.ROOT + ".(**)")
             .should()
             .beFreeOfCycles()
@@ -80,7 +74,6 @@ public final class DependencyRules {
      * Keeps Jackson types out of the signatures of public members of public classes, except in {@code .internal}
      * packages.
      */
-    @ArchTest
     public static final ArchRule PUBLIC_API_DOES_NOT_EXPOSE_JACKSON = members().that(arePublicApi())
             .should(notExposeJacksonTypes())
             .because("users must not be tied to a Jackson version");

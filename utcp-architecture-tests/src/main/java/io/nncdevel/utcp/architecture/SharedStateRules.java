@@ -24,10 +24,12 @@ import java.util.function.BiPredicate;
  * decisions are separate rules: non-final fields, fields of a shared-state candidate type, and blank reasons.
  *
  * <p>
- * Target classes are those assignable to one of {@link #sharedTypeNames()} and those that hold a static field of their
- * own type (hand-written singletons). Fields declared by the class, static fields, and fields inherited from project
- * superclasses are inspected; compiler-generated fields and fields declared by JDK classes are not, because they cannot
- * carry the exception.
+ * Target classes are those assignable to one of {@link #sharedTypeNames()} and hand-written singletons: classes that
+ * hold a static field of their own type and do not declare {@code equals(Object)}. Value types (records, and classes
+ * with value equality such as a schema with a shared empty constant) also keep constant instances in static fields, but
+ * their equality marks them as values rather than services, so they are not targets. Fields declared by the class,
+ * static fields, and fields inherited from project superclasses are inspected; compiler-generated fields and fields
+ * declared by JDK classes are not, because they cannot carry the exception.
  *
  * @param exceptionAnnotationName the fully qualified name of the per-field exception annotation; it must declare a
  *     {@code String reason()} and may have class retention, because the rules read the class file
@@ -145,14 +147,15 @@ public record SharedStateRules(String exceptionAnnotationName, List<String> shar
 
     private DescribedPredicate<JavaClass> areSharedInstances() {
         return DescribedPredicate.describe("are shared instances (implementations of " + sharedTypeNames
-                + " or singletons holding a static field of their own type)",
+                + " or singletons holding a static field of their own type without value equality)",
                 c -> !c.isInterface() && (sharedTypeNames.stream().anyMatch(c::isAssignableTo) || isSingleton(c)));
     }
 
     private static boolean isSingleton(JavaClass javaClass) {
-        return javaClass.getFields()
+        boolean holdsOwnInstance = javaClass.getFields()
                 .stream()
                 .anyMatch(f -> f.getModifiers().contains(JavaModifier.STATIC) && f.getRawType().equals(javaClass));
+        return holdsOwnInstance && javaClass.tryGetMethod("equals", Object.class).isEmpty();
     }
 
     private ArchCondition<JavaClass> haveOnlyFieldsThat(String description, BiPredicate<JavaField, Boolean> allowed,

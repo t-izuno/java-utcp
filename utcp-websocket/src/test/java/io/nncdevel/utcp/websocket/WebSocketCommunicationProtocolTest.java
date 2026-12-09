@@ -1,0 +1,694 @@
+package io.nncdevel.utcp.websocket;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.sun.net.httpserver.HttpServer;
+import io.nncdevel.utcp.client.ToolStream;
+import io.nncdevel.utcp.client.UtcpClient;
+import io.nncdevel.utcp.data.CallTemplate;
+import io.nncdevel.utcp.data.RegisterManualResult;
+import io.nncdevel.utcp.data.UtcpManual;
+import io.nncdevel.utcp.data.auth.Auth;
+import io.nncdevel.utcp.exception.UtcpException;
+import io.nncdevel.utcp.exception.UtcpSecurityException;
+import io.nncdevel.utcp.registry.UtcpRegistry;
+import io.nncdevel.utcp.security.TrustBoundary;
+import io.nncdevel.utcp.websocket.TestWebSocketServer.Accept;
+import io.nncdevel.utcp.websocket.TestWebSocketServer.Connection;
+import io.nncdevel.utcp.websocket.TestWebSocketServer.Status;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+class WebSocketCommunicationProtocolTest {
+
+    private final UtcpRegistry registry = UtcpRegistry.fromServiceLoader(getClass().getClassLoader());
+
+    private final WebSocketCommunicationProtocol protocol = new WebSocketCommunicationProtocol(registry);
+
+    private final UtcpClient caller = new UnusedClient();
+
+    @AfterEach
+    void closeProtocol() {
+        protocol.close();
+    }
+
+    private WebSocketCallTemplate template(Map<String, ?> fields) {
+        Map<String, Object> map = new HashMap<>(fields);
+        map.put("call_template_type", "websocket");
+        map.putIfAbsent("name", "ws");
+        return (WebSocketCallTemplate) registry.callTemplateFromMap(map);
+    }
+
+    private static TestWebSocketServer echoServer() throws IOException {
+        return TestWebSocketServer.accepting(connection -> {
+            for (String text = connection.receiveText(); text != null; text = connection.receiveText()) {
+                connection.sendText(text);
+            }
+        });
+    }
+
+    private static TestWebSocketServer recordingServer(List<String> received, String reply) throws IOException {
+        return TestWebSocketServer.accepting(connection -> {
+            for (String text = connection.receiveText(); text != null; text = connection.receiveText()) {
+                received.add(text);
+                connection.sendText(reply);
+            }
+        });
+    }
+
+    // Manual discovery
+
+    @Test
+    void registerManual_sendsTheDiscoveryMessageAndFillsMissingToolCallTemplates() throws IOException {
+        List<String> received = new CopyOnWriteArrayList<>();
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            received.add(connection.receiveText());
+            connection.sendText(manualWithOtherTool("ws://127.0.0.1:1/other"));
+        })) {
+            WebSocketCallTemplate manualTemplate = template(Map.of("name", "weather", "url", server.url("/ws")));
+
+            RegisterManualResult result = protocol.registerManual(caller, manualTemplate);
+
+            assertThat(result.success()).as("errors: %s", result.errors()).isTrue();
+            assertThat(received).hasSize(1);
+            assertThat(registry.jsonCodec().parseJson(received.get(0))).isEqualTo(Map.of("type", "utcp"));
+            assertThat(result.manual().tools()).hasSize(2);
+            assertThat(result.manual().tools().get(0).toolCallTemplate()).isEqualTo(manualTemplate);
+            assertThat(((WebSocketCallTemplate) result.manual().tools().get(1).toolCallTemplate()).url())
+                    .isEqualTo("ws://127.0.0.1:1/other");
+        }
+    }
+
+    @Test
+    void registerManual_acceptsAManualSentAsABinaryMessage() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            connection.receiveText();
+            connection.sendBinary("{\"tools\": []}".getBytes(StandardCharsets.UTF_8));
+        })) {
+            RegisterManualResult result = protocol.registerManual(caller, template(Map.of("url", server.url("/"))));
+
+            assertThat(result.success()).as("errors: %s", result.errors()).isTrue();
+            assertThat(result.manual().tools()).isEmpty();
+        }
+    }
+
+    @Test
+    void registerManual_withNonJsonAnswer_fails() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            connection.receiveText();
+            connection.sendText("not json");
+        })) {
+            RegisterManualResult result = protocol.registerManual(caller, template(Map.of("url", server.url("/"))));
+
+            assertThat(result.success()).isFalse();
+            assertThat(result.errors()).isNotEmpty();
+        }
+    }
+
+    @Test
+    void registerManual_whenTheServerClosesWithoutAManual_fails() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(Connection::receiveText)) {
+            RegisterManualResult result = protocol.registerManual(caller, template(Map.of("url", server.url("/"))));
+
+            assertThat(result.success()).isFalse();
+            assertThat(result.errors().get(0)).contains("closed the connection without sending a manual");
+        }
+    }
+
+    @Test
+    void registerManual_whenTheHandshakeIsRejected_reportsTheStatus() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.start(handshake -> new Status(403, null))) {
+            RegisterManualResult result = protocol.registerManual(caller, template(Map.of("url", server.url("/"))));
+
+            assertThat(result.success()).isFalse();
+            assertThat(result.errors().get(0)).contains("status 403");
+        }
+    }
+
+    @Test
+    void registerManual_withPlainWsToARemoteHost_isRefusedBeforeConnecting() {
+        for (String url : List.of("ws://example.com/ws", "ws://localhost.evil.com/ws", "ws://127.0.0.1.evil.com/",
+                "https://example.com/ws", "ws://user@127.0.0.1/")) {
+            RegisterManualResult result = protocol.registerManual(caller, template(Map.of("url", url)));
+
+            assertThat(result.success()).as(url).isFalse();
+            assertThat(result.errors().get(0)).as(url).contains("not allowed");
+        }
+    }
+
+    @Test
+    void declaredUrls_ofARemoteManual_refuseLoopbackToolAndTokenUrls() {
+        UtcpManual manual = registry.manualFromMap(registry.jsonCodec().parseJsonObject("""
+                {"tools": [{"name": "t", "description": "", "tool_call_template": {"call_template_type": "websocket",
+                  "url": "wss://api.example.com/ws", "auth": {"auth_type": "oauth2", "client_id": "c",
+                  "client_secret": "s", "token_url": "http://127.0.0.1:9/token"}}}]}"""));
+        UtcpManual loopbackTool = registry.manualFromMap(registry.jsonCodec().parseJsonObject("""
+                {"tools": [{"name": "t", "description": "", "tool_call_template": {"call_template_type": "websocket",
+                  "url": "ws://[::1]:8080/ws"}}]}"""));
+        URI remote = URI.create("wss://manuals.example.com/ws");
+        List<String> urls = WebSocketCommunicationProtocol.declaredUrls(manual, registry);
+
+        assertThat(urls).containsExactly("wss://api.example.com/ws", "http://127.0.0.1:9/token");
+        assertThatThrownBy(() -> TrustBoundary.requireNoLoopbackDeclarations(remote, urls, "manual"))
+                .isInstanceOf(UtcpSecurityException.class);
+        assertThatThrownBy(() -> TrustBoundary.requireNoLoopbackDeclarations(remote,
+                WebSocketCommunicationProtocol.declaredUrls(loopbackTool, registry), "manual"))
+                .isInstanceOf(UtcpSecurityException.class);
+        TrustBoundary.requireNoLoopbackDeclarations(URI.create("ws://127.0.0.1:1/"), urls, "manual");
+    }
+
+    // Tool calls
+
+    @Test
+    void callTool_withoutTemplate_sendsTheArgumentsAsJsonAndReturnsTheRawText() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            Object result = protocol.callTool(caller, "ws.echo", Map.of("a", "x", "n", 1),
+                    template(Map.of("url", server.url("/"))));
+
+            assertThat(result).isInstanceOf(String.class);
+            assertThat(registry.jsonCodec().parseJson((String) result)).isEqualTo(Map.of("a", "x", "n", 1));
+        }
+    }
+
+    @Test
+    void callTool_withJsonFormat_parsesTheResponse() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            Object result = protocol.callTool(caller, "ws.echo", Map.of("a", List.of(1, 2)),
+                    template(Map.of("url", server.url("/"), "response_format", "json")));
+
+            assertThat(result).isEqualTo(Map.of("a", List.of(1, 2)));
+        }
+    }
+
+    @Test
+    void callTool_withJsonFormatAndInvalidJson_fails() throws IOException {
+        try (TestWebSocketServer server = recordingServer(new ArrayList<>(), "oops")) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "response_format", "json"));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("not valid JSON");
+        }
+    }
+
+    @Test
+    void callTool_withMessageTemplate_sendsTheSubstitutedMessage() throws IOException {
+        List<String> received = new CopyOnWriteArrayList<>();
+        try (TestWebSocketServer server = recordingServer(received, "ok")) {
+            Object result = protocol.callTool(caller, "ws.t", Map.of("device", "light_01", "value", 75),
+                    template(Map.of("url", server.url("/"), "message",
+                            "DEVICE:UTCP_ARG_device_UTCP_ARG VAL:UTCP_ARG_value_UTCP_ARG")));
+
+            assertThat(result).isEqualTo("ok");
+            assertThat(received).containsExactly("DEVICE:light_01 VAL:75");
+        }
+    }
+
+    @Test
+    void callTool_withHeaderFields_sendsThemInTheHandshakeOnly() throws IOException {
+        List<String> received = new CopyOnWriteArrayList<>();
+        try (TestWebSocketServer server = recordingServer(received, "ok")) {
+            protocol.callTool(caller, "ws.t", Map.of("X-Trace", "abc", "q", "x"), template(Map.of(
+                    "url", server.url("/"), "header_fields", List.of("X-Trace", "X-Absent"),
+                    "headers", Map.of("X-Static", "1"))));
+
+            assertThat(server.handshakes().get(0).header("X-Trace")).isEqualTo("abc");
+            assertThat(server.handshakes().get(0).header("X-Static")).isEqualTo("1");
+            assertThat(server.handshakes().get(0).header("X-Absent")).isNull();
+            assertThat(registry.jsonCodec().parseJson(received.get(0))).isEqualTo(Map.of("q", "x"));
+        }
+    }
+
+    @Test
+    void callTool_withSubprotocol_requestsIt() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/"), "protocol",
+                    "utcp-v1")));
+
+            assertThat(server.handshakes().get(0).header("Sec-WebSocket-Protocol")).isEqualTo("utcp-v1");
+        }
+    }
+
+    @Test
+    void callTool_withFragmentedResponse_returnsTheWholeMessage() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            connection.receiveText();
+            connection.sendFragmentedText("hel", "lo ", "world");
+        })) {
+            Object result = protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/"),
+                    "keep_alive", false)));
+
+            assertThat(result).isEqualTo("hello world");
+        }
+    }
+
+    @Test
+    void callTool_withBinaryResponse_convertsByResponseFormat() throws IOException {
+        byte[] json = "{\"v\": 1}".getBytes(StandardCharsets.UTF_8);
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            for (String text = connection.receiveText(); text != null; text = connection.receiveText()) {
+                connection.sendBinary(text.equals("bad") ? new byte[]{(byte) 0xC3, 0x28} : json);
+            }
+        })) {
+            assertThat(protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/"),
+                    "message", "x")))).isEqualTo(Base64.getEncoder().encodeToString(json));
+            assertThat(protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/"),
+                    "message", "x", "response_format", "raw")))).isEqualTo(Base64.getEncoder().encodeToString(json));
+            assertThat(protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/"),
+                    "message", "x", "response_format", "text")))).isEqualTo("{\"v\": 1}");
+            assertThat(protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/"),
+                    "message", "x", "response_format", "json")))).isEqualTo(Map.of("v", 1));
+            WebSocketCallTemplate invalidUtf8 = template(Map.of("url", server.url("/"), "message", "bad",
+                    "response_format", "text"));
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), invalidUtf8))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("UTF-8");
+        }
+    }
+
+    @Test
+    void callTool_withTextFormat_returnsTextUnchanged() throws IOException {
+        try (TestWebSocketServer server = recordingServer(new ArrayList<>(), "{\"not\": \"parsed\"}")) {
+            assertThat(protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/"),
+                    "response_format", "text")))).isEqualTo("{\"not\": \"parsed\"}");
+        }
+    }
+
+    @Test
+    void callTool_whenNoResponseArrives_timesOutAndDiscardsTheConnection() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            while (connection.receiveText() != null) {
+                // Never answers.
+            }
+        })) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "timeout", 1));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("within 1 s");
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class);
+            assertThat(server.handshakes()).hasSize(2);
+        }
+    }
+
+    @Test
+    void callTool_whenTheServerClosesBeforeResponding_fails() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(Connection::receiveText)) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "keep_alive", false));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("before responding");
+        }
+    }
+
+    @Test
+    void callTool_withKeepAlive_reusesOneConnection() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "message", "UTCP_ARG_v_UTCP_ARG"));
+
+            assertThat(protocol.callTool(caller, "ws.t", Map.of("v", "1"), template)).isEqualTo("1");
+            assertThat(protocol.callTool(caller, "ws.t", Map.of("v", "2"), template)).isEqualTo("2");
+            assertThat(server.handshakes()).hasSize(1);
+        }
+    }
+
+    @Test
+    void callTool_withoutKeepAlive_opensAConnectionPerCall() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "keep_alive", false));
+
+            protocol.callTool(caller, "ws.t", Map.of(), template);
+            protocol.callTool(caller, "ws.t", Map.of(), template);
+
+            assertThat(server.handshakes()).hasSize(2);
+        }
+    }
+
+    @Test
+    void callTool_afterTheServerClosedAKeptAliveConnection_reconnects() throws IOException, InterruptedException {
+        CountDownLatch firstClosed = new CountDownLatch(1);
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            String text = connection.receiveText();
+            connection.sendText("answer:" + text);
+            connection.close();
+            while (connection.receiveText() != null) {
+                // Waits for the client's answer to the close frame, sent after it saw the close.
+            }
+            firstClosed.countDown();
+        })) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "message", "m"));
+
+            assertThat(protocol.callTool(caller, "ws.t", Map.of(), template)).isEqualTo("answer:m");
+            assertThat(firstClosed.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(protocol.callTool(caller, "ws.t", Map.of(), template)).isEqualTo("answer:m");
+            assertThat(server.handshakes()).hasSize(2);
+        }
+    }
+
+    @Test
+    void close_closesKeptAliveConnectionsAndRefusesFurtherPooledCalls() throws IOException, InterruptedException {
+        CountDownLatch clientClosed = new CountDownLatch(1);
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            for (String text = connection.receiveText(); text != null; text = connection.receiveText()) {
+                connection.sendText(text);
+            }
+            clientClosed.countDown();
+        })) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "message", "m"));
+            protocol.callTool(caller, "ws.t", Map.of(), template);
+
+            protocol.close();
+
+            assertThat(clientClosed.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("closed");
+        }
+    }
+
+    @Test
+    void callTool_withWrongTemplateType_isRejected() {
+        CallTemplate other = new OtherTemplate();
+
+        assertThatThrownBy(() -> protocol.callTool(caller, "x.t", Map.of(), other))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> protocol.deregisterManual(caller, other))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void deregisterManual_keepsSharedConnectionsOpen() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"), "message", "m"));
+            protocol.callTool(caller, "ws.t", Map.of(), template);
+
+            protocol.deregisterManual(caller, template);
+
+            assertThat(protocol.callTool(caller, "ws.t", Map.of(), template)).isEqualTo("m");
+            assertThat(server.handshakes()).hasSize(1);
+        }
+    }
+
+    // Headers and authentication
+
+    @Test
+    void callTool_withLineBreakInAHeader_isRefusedBeforeConnecting() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"),
+                    "headers", Map.of("X-A", "v\r\nInjected: 1")));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpSecurityException.class);
+            assertThat(server.handshakes()).isEmpty();
+        }
+    }
+
+    @Test
+    void callTool_withAHeaderTheJdkManages_fails() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/"),
+                    "headers", Map.of("Sec-WebSocket-Key", "x")));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("Invalid WebSocket handshake");
+        }
+    }
+
+    @Test
+    void callTool_withApiKeyAuth_putsTheKeyInTheConfiguredLocation() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/h"), "auth",
+                    apiKey("header", "X-Key"))));
+            protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/q?x=1"), "auth",
+                    apiKey("query", "key"))));
+            protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/c"), "auth",
+                    apiKey("cookie", "session"), "headers", Map.of("Cookie", "a=b"))));
+
+            List<TestWebSocketServer.Handshake> handshakes = server.handshakes();
+            assertThat(handshakes.get(0).header("X-Key")).isEqualTo("hidden");
+            assertThat(handshakes.get(1).target()).isEqualTo("/q?x=1&key=hidden");
+            assertThat(handshakes.get(2).header("Cookie")).isEqualTo("a=b; session=hidden");
+        }
+    }
+
+    @Test
+    void callTool_withBasicAuth_sendsAnAuthorizationHeader() throws IOException {
+        try (TestWebSocketServer server = echoServer()) {
+            protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/"), "auth",
+                    Map.of("auth_type", "basic", "username", "user", "password", "pa:ss"))));
+
+            assertThat(server.handshakes().get(0).header("Authorization")).isEqualTo("Basic "
+                    + Base64.getEncoder().encodeToString("user:pa:ss".getBytes(StandardCharsets.UTF_8)));
+        }
+    }
+
+    @Test
+    void callTool_withOAuth2_sendsTheFetchedBearerToken() throws IOException {
+        HttpServer tokenServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        tokenServer.createContext("/token", exchange -> {
+            byte[] body = "{\"access_token\": \"tok-1\", \"expires_in\": 3600}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        tokenServer.start();
+        try (TestWebSocketServer server = echoServer()) {
+            protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/"), "auth",
+                    Map.of("auth_type", "oauth2", "client_id", "c", "client_secret", "s",
+                            "token_url", "http://127.0.0.1:" + tokenServer.getAddress().getPort() + "/token"))));
+
+            assertThat(server.handshakes().get(0).header("Authorization")).isEqualTo("Bearer tok-1");
+        } finally {
+            tokenServer.stop(0);
+        }
+    }
+
+    // Redirects of the opening handshake
+
+    @Test
+    void callTool_withSameOriginRedirect_keepsCredentials() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.start(handshake -> handshake.target().equals("/old")
+                ? new Status(302, "/new")
+                : new Accept(WebSocketCommunicationProtocolTest::echo))) {
+            Object result = protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", server.url("/old"),
+                    "message", "m", "auth", apiKey("header", "X-Key"))));
+
+            assertThat(result).isEqualTo("m");
+            assertThat(server.handshakes()).hasSize(2);
+            assertThat(server.handshakes().get(1).target()).isEqualTo("/new");
+            assertThat(server.handshakes().get(1).header("X-Key")).isEqualTo("hidden");
+        }
+    }
+
+    @Test
+    void callTool_withCrossOriginRedirect_dropsCredentialHeadersButKeepsSafeOnes() throws IOException {
+        try (TestWebSocketServer target = echoServer();
+                TestWebSocketServer origin = TestWebSocketServer.start(handshake -> new Status(307,
+                        "http://127.0.0.1:" + target.port() + "/moved"))) {
+            Object result = protocol.callTool(caller, "ws.t", Map.of("X-Trace", "t"), template(Map.of(
+                    "url", origin.url("/start"), "message", "m", "header_fields", List.of("X-Trace"),
+                    "auth", apiKey("header", "X-Key"),
+                    "headers", Map.of("Accept-Language", "ja", "X-Custom", "1", "Authorization", "Bearer x"))));
+
+            assertThat(result).isEqualTo("m");
+            TestWebSocketServer.Handshake moved = target.handshakes().get(0);
+            assertThat(moved.target()).isEqualTo("/moved");
+            assertThat(moved.header("Accept-Language")).isEqualTo("ja");
+            assertThat(moved.header("X-Key")).isNull();
+            assertThat(moved.header("X-Custom")).isNull();
+            assertThat(moved.header("X-Trace")).isNull();
+            assertThat(moved.header("Authorization")).isNull();
+        }
+    }
+
+    @Test
+    void callTool_withCrossOriginRedirect_dropsTheApiKeyQueryParameter() throws IOException {
+        try (TestWebSocketServer target = echoServer();
+                TestWebSocketServer origin = TestWebSocketServer.start(handshake -> new Status(301,
+                        "ws://127.0.0.1:" + target.port() + "/moved?key=hidden&keep=1"))) {
+            protocol.callTool(caller, "ws.t", Map.of(), template(Map.of("url", origin.url("/start"), "message", "m",
+                    "auth", apiKey("query", "key"))));
+
+            assertThat(origin.handshakes().get(0).target()).isEqualTo("/start?key=hidden");
+            assertThat(target.handshakes().get(0).target()).isEqualTo("/moved?keep=1");
+        }
+    }
+
+    @Test
+    void callTool_withRedirectToADisallowedUrl_isRefused() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.start(handshake -> new Status(302,
+                "ws://example.com/ws"))) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/")));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpSecurityException.class).hasMessageContaining("not allowed");
+            assertThat(server.handshakes()).hasSize(1);
+        }
+    }
+
+    @Test
+    void callTool_withEndlessRedirects_stopsAtTheLimit() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.start(handshake -> new Status(302, "/again"))) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/")));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpSecurityException.class).hasMessageContaining("Too many redirects");
+            assertThat(server.handshakes()).hasSize(WebSocketConnector.MAX_REDIRECTS + 1);
+        }
+    }
+
+    @Test
+    void callTool_withRedirectStatusButNoLocation_reportsTheStatus() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.start(handshake -> new Status(302, null))) {
+            WebSocketCallTemplate template = template(Map.of("url", server.url("/")));
+
+            assertThatThrownBy(() -> protocol.callTool(caller, "ws.t", Map.of(), template))
+                    .isInstanceOf(UtcpException.class).hasMessageContaining("status 302");
+        }
+    }
+
+    @Test
+    void redirectTarget_fromARemoteOriginIntoLoopback_isRefused() {
+        URI remote = URI.create("wss://api.example.com/ws");
+
+        assertThatThrownBy(() -> WebSocketConnector.redirectTarget(remote, "ws://127.0.0.1:8080/admin", "test"))
+                .isInstanceOf(UtcpSecurityException.class).hasMessageContaining("never followed into loopback");
+        assertThatThrownBy(() -> WebSocketConnector.redirectTarget(remote, "https://[::1]/", "test"))
+                .isInstanceOf(UtcpSecurityException.class);
+        assertThatThrownBy(() -> WebSocketConnector.redirectTarget(remote, "ht tp://bad", "test"))
+                .isInstanceOf(UtcpSecurityException.class).hasMessageContaining("Invalid redirect location");
+        assertThat(WebSocketConnector.redirectTarget(remote, "https://other.example.com/x", "test"))
+                .isEqualTo(URI.create("wss://other.example.com/x"));
+        assertThat(WebSocketConnector.redirectTarget(remote, "/relative", "test"))
+                .isEqualTo(URI.create("wss://api.example.com/relative"));
+    }
+
+    @Test
+    void connector_withAClientThatFollowsRedirects_isRejected() {
+        try (HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build()) {
+            assertThatThrownBy(() -> new WebSocketConnector(client)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    // Streaming
+
+    @Test
+    void callToolStreaming_yieldsEveryMessageUntilTheServerCloses() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            connection.receiveText();
+            connection.sendText("{\"n\": 1}");
+            connection.sendText("{\"n\": 2}");
+            connection.sendBinary("{\"n\": 3}".getBytes(StandardCharsets.UTF_8));
+        })) {
+            List<@Nullable Object> values = new ArrayList<>();
+            try (ToolStream stream = protocol.callToolStreaming(caller, "ws.t", Map.of(), template(Map.of(
+                    "url", server.url("/"), "response_format", "json")))) {
+                stream.forEachRemaining(values::add);
+            }
+
+            assertThat(values).containsExactly(Map.of("n", 1), Map.of("n", 2), Map.of("n", 3));
+        }
+    }
+
+    @Test
+    void callToolStreaming_closedEarly_closesTheConnection() throws IOException, InterruptedException {
+        CountDownLatch clientClosed = new CountDownLatch(1);
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            connection.receiveText();
+            connection.sendText("first");
+            connection.sendText("second");
+            if (connection.receiveText() == null) {
+                clientClosed.countDown();
+            }
+        })) {
+            ToolStream stream = protocol.callToolStreaming(caller, "ws.t", Map.of(), template(Map.of(
+                    "url", server.url("/"))));
+            assertThat(stream.next()).isEqualTo("first");
+
+            stream.close();
+
+            assertThat(clientClosed.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(stream.hasNext()).isFalse();
+        }
+    }
+
+    @Test
+    void callToolStreaming_whenNoMessageArrives_timesOut() throws IOException {
+        try (TestWebSocketServer server = TestWebSocketServer.accepting(connection -> {
+            while (connection.receiveText() != null) {
+                // Never answers.
+            }
+        })) {
+            try (ToolStream stream = protocol.callToolStreaming(caller, "ws.t", Map.of(), template(Map.of(
+                    "url", server.url("/"), "timeout", 1)))) {
+                assertThatThrownBy(stream::hasNext).isInstanceOf(UtcpException.class);
+                assertThat(stream.hasNext()).isFalse();
+            }
+        }
+    }
+
+    @Test
+    void callToolStreaming_withDisallowedUrl_isRefused() {
+        WebSocketCallTemplate template = template(Map.of("url", "ws://example.com/"));
+
+        assertThatThrownBy(() -> protocol.callToolStreaming(caller, "ws.t", Map.of(), template))
+                .isInstanceOf(UtcpSecurityException.class);
+    }
+
+    private static String manualWithOtherTool(String otherUrl) {
+        return """
+                {"utcp_version": "1.1.0", "manual_version": "1.0.0", "tools": [
+                  {"name": "echo", "description": "Echoes", "inputs": {"type": "object"}},
+                  {"name": "other", "description": "Other", "tool_call_template":
+                    {"call_template_type": "websocket", "name": "other", "url": "%s", "response_format": "json"}}
+                ]}""".formatted(otherUrl);
+    }
+
+    private static void echo(Connection connection) throws IOException {
+        for (String text = connection.receiveText(); text != null; text = connection.receiveText()) {
+            connection.sendText(text);
+        }
+    }
+
+    private static Map<String, Object> apiKey(String location, String name) {
+        return Map.of("auth_type", "api_key", "api_key", "hidden", "var_name", name, "location", location);
+    }
+
+    /** A call template of another protocol. */
+    private record OtherTemplate() implements CallTemplate {
+
+        @Override
+        public String name() {
+            return "other";
+        }
+
+        @Override
+        public String callTemplateType() {
+            return "other";
+        }
+
+        @Override
+        public @Nullable Auth auth() {
+            return null;
+        }
+
+        @Override
+        public @Nullable List<String> allowedCommunicationProtocols() {
+            return null;
+        }
+    }
+}

@@ -1,11 +1,13 @@
 package io.nncdevel.utcp.impl;
 
+import io.nncdevel.utcp.annotation.SharedMutableState;
 import io.nncdevel.utcp.client.UtcpClient;
 import io.nncdevel.utcp.data.CallTemplate;
 import io.nncdevel.utcp.data.Tool;
 import io.nncdevel.utcp.registry.MapReader;
 import io.nncdevel.utcp.spi.ToolPostProcessor;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,13 +37,18 @@ public final class FilterDictPostProcessor implements ToolPostProcessor {
     /** The value of {@code tool_post_processor_type}. */
     public static final String TYPE = "filter_dict";
 
+    @SharedMutableState(reason = "Configuration only: an immutable copy (Set.copyOf) made in the constructor, so "
+            + "concurrent calls read it safely; it holds no per-call or per-user data.")
     private final Set<String> excludeKeys;
+    @SharedMutableState(reason = "Configuration only: an immutable copy (Set.copyOf) made in the constructor, so "
+            + "concurrent calls read it safely; it holds no per-call or per-user data.")
     private final Set<String> onlyIncludeKeys;
     private final ToolSelector selector;
 
-    private FilterDictPostProcessor(Set<String> excludeKeys, Set<String> onlyIncludeKeys, ToolSelector selector) {
-        this.excludeKeys = excludeKeys;
-        this.onlyIncludeKeys = onlyIncludeKeys;
+    private FilterDictPostProcessor(Collection<String> excludeKeys, Collection<String> onlyIncludeKeys,
+            ToolSelector selector) {
+        this.excludeKeys = Set.copyOf(excludeKeys);
+        this.onlyIncludeKeys = Set.copyOf(onlyIncludeKeys);
         this.selector = selector;
     }
 
@@ -52,8 +59,8 @@ public final class FilterDictPostProcessor implements ToolPostProcessor {
      * @return the processor
      */
     static FilterDictPostProcessor create(MapReader config) {
-        return new FilterDictPostProcessor(Set.copyOf(config.stringList("exclude_keys")), Set.copyOf(config
-                .stringList("only_include_keys")), ToolSelector.from(config));
+        return new FilterDictPostProcessor(config.stringList("exclude_keys"), config.stringList("only_include_keys"),
+                ToolSelector.from(config));
     }
 
     @Override

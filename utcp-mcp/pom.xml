@@ -18,17 +18,33 @@
       <groupId>io.nncdevel.utcp</groupId>
       <artifactId>utcp-core</artifactId>
     </dependency>
+    <!-- mcp-core and the Jackson 3 binding are declared instead of the 'mcp' aggregator: the protocol creates its own
+         JacksonMcpJsonMapper rather than relying on the SDK's static default, and dependency:analyze needs to see
+         the artifacts whose classes are referenced -->
     <dependency>
       <groupId>io.modelcontextprotocol.sdk</groupId>
-      <artifactId>mcp</artifactId>
+      <artifactId>mcp-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.modelcontextprotocol.sdk</groupId>
+      <artifactId>mcp-json-jackson3</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>tools.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
     </dependency>
     <dependency>
       <groupId>org.jspecify</groupId>
       <artifactId>jspecify</artifactId>
     </dependency>
+    <!-- ArchitectureTest runs the shared architecture rules through UtcpArchitecture.check -->
     <dependency>
-      <groupId>org.assertj</groupId>
-      <artifactId>assertj-core</artifactId>
+      <groupId>io.nncdevel.utcp</groupId>
+      <artifactId>utcp-architecture-tests</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

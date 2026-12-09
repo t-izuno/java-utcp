@@ -45,7 +45,9 @@ import org.slf4j.LoggerFactory;
  * {@code _}, so that a name is always a valid variable namespace. The same rule applies to the names passed to
  * {@link #deregisterManual(String)}.</li>
  * <li>Variables in a manual call template are substituted before the protocol fetches the manual; variables in a tool
- * call template are substituted on every call, so stored tools keep their references.</li>
+ * call template are substituted on every call, so stored tools keep their references. Fields that the call template
+ * type declares literal ({@link io.nncdevel.utcp.registry.Serializer#literalFieldPaths()}) are neither substituted nor
+ * reported as required variables.</li>
  * <li>Tool names are prefixed with {@code manual.} unless the protocol already returned them prefixed.</li>
  * <li>A tool may use only the protocols in its manual's {@code allowed_communication_protocols}; when that list is
  * {@code null} or empty, only the manual's own protocol. Other tools are dropped with a warning at registration and
@@ -68,6 +70,8 @@ public final class UtcpClientImpl implements UtcpClient {
     private final VariableSubstitutor substitutor;
     private final ConcurrentToolRepository repository;
     private final ToolSearchStrategy searchStrategy;
+    @SharedMutableState(reason = "Created once in the constructor as an immutable list (List.copyOf) of stateless "
+            + "processors, so concurrent calls read it safely; it holds no per-call or per-user data.")
     private final List<ToolPostProcessor> postProcessors;
     @SharedMutableState(reason = "Protocols created from factories for this client only; a concurrent map because tool calls"
             + " on several threads may create them, and close() releases them.")
@@ -84,7 +88,10 @@ public final class UtcpClientImpl implements UtcpClient {
         this.substitutor = substitutor;
         this.repository = registry.createToolRepository(config.toolRepository());
         this.searchStrategy = registry.createToolSearchStrategy(config.toolSearchStrategy());
-        this.postProcessors = config.postProcessing().stream().map(registry::createToolPostProcessor).toList();
+        this.postProcessors = List.copyOf(config.postProcessing()
+                .stream()
+                .map(registry::createToolPostProcessor)
+                .toList());
     }
 
     /**
@@ -361,7 +368,7 @@ public final class UtcpClientImpl implements UtcpClient {
         String manualName = normalizeManualName(manualCallTemplate.name());
         Map<String, Object> map = new LinkedHashMap<>(registry.callTemplateToMap(manualCallTemplate));
         map.put("name", manualName);
-        List<String> manualVariables = substitutor.findRequiredVariables(map, manualName);
+        List<String> manualVariables = requiredVariables(map, manualName);
         if (!manualVariables.isEmpty()) {
             return manualVariables;
         }
@@ -375,8 +382,8 @@ public final class UtcpClientImpl implements UtcpClient {
             Set<String> variables = new LinkedHashSet<>();
             for (Tool tool : result.manual().tools()) {
                 if (isAllowed(template, tool.toolCallTemplate().callTemplateType())) {
-                    variables.addAll(substitutor.findRequiredVariables(registry.callTemplateToMap(tool
-                            .toolCallTemplate()), manualName));
+                    variables.addAll(requiredVariables(registry.callTemplateToMap(tool.toolCallTemplate()),
+                            manualName));
                 }
             }
             return List.copyOf(variables);
@@ -388,8 +395,7 @@ public final class UtcpClientImpl implements UtcpClient {
     @Override
     public List<String> getRequiredVariablesForRegisteredTool(String toolName) {
         Tool tool = registeredTool(toolName);
-        return substitutor.findRequiredVariables(registry.callTemplateToMap(tool.toolCallTemplate()), manualNameOf(
-                toolName));
+        return requiredVariables(registry.callTemplateToMap(tool.toolCallTemplate()), manualNameOf(toolName));
     }
 
     /**
@@ -418,14 +424,27 @@ public final class UtcpClientImpl implements UtcpClient {
                 + "' is not registered"));
     }
 
+    /** Substitutes variables in a call template, leaving the literal fields its type declares untouched. */
     private CallTemplate substituteCallTemplate(Map<String, Object> map, String manualName) {
-        Object substituted = substitutor.substitute(map, config, manualName);
+        List<String> literalPaths = literalFieldPaths(map);
+        Object substituted = substitutor.substitute(LiteralFields.remove(map, literalPaths), config, manualName);
         if (!(substituted instanceof Map<?, ?> substitutedMap)) {
             throw new IllegalStateException("The variable substitutor returned " + substituted + " for a map");
         }
         Map<String, Object> copy = new LinkedHashMap<>();
         substitutedMap.forEach((k, v) -> copy.put(String.valueOf(k), v));
-        return registry.callTemplateFromMap(copy);
+        return registry.callTemplateFromMap(LiteralFields.restore(copy, map, literalPaths));
+    }
+
+    /** Lists the variables of a call template, without the literal fields its type declares. */
+    private List<String> requiredVariables(Map<String, Object> map, String manualName) {
+        return substitutor.findRequiredVariables(LiteralFields.remove(map, literalFieldPaths(map)), manualName);
+    }
+
+    private List<String> literalFieldPaths(Map<String, Object> callTemplateMap) {
+        return callTemplateMap.get("call_template_type") instanceof String type
+                ? registry.callTemplateLiteralFieldPaths(type)
+                : List.of();
     }
 
     private CommunicationProtocol protocol(String type) {

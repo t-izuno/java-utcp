@@ -61,31 +61,31 @@ related:
 | TASK-021 | ✅ | UtcpClient の生成処理（並行登録、失敗時の巻き戻し、close）を実装する | TASK-020 |
 | TASK-022 | ✅ | utcp-openapi に $ref 解決と入出力スキーマ抽出を実装する | TASK-013 |
 | TASK-023 | ✅ | OpenAPI の認証スキームとサーバー変数を UTCP の形式へ変換する | TASK-022 |
-| TASK-024 | 🚧 | content の JSON・YAML・OpenAPI を読む text プロトコルを実装する | TASK-021,TASK-023 |
-| TASK-025 | 🚧 | ルートディレクトリー基準でマニュアルを読む file プロトコルを実装する | TASK-021,TASK-023 |
+| TASK-024 | ✅ | content の JSON・YAML・OpenAPI を読む text プロトコルを実装する | TASK-021,TASK-023 |
+| TASK-025 | ✅ | ルートディレクトリー基準でマニュアルを読む file プロトコルを実装する | TASK-021,TASK-023 |
 | TASK-026 | ✅ | HTTP 系共通の URL 検証とリダイレクト時の再検証・認証情報除去を実装する | TASK-012 |
 | TASK-027 | ✅ | OAuth2 トークン取得と認証情報の組ごとのキャッシュを実装する | TASK-026 |
-| TASK-028 | 🚧 | http プロトコルのマニュアル取得（UTCP・OpenAPI）を実装する | TASK-021,TASK-023,TASK-027 |
-| TASK-029 | ⏳ | http プロトコルのツール呼び出しと引数の振り分けを実装する | TASK-028 |
-| TASK-030 | ⏳ | sse プロトコルの登録とイベント受信のストリーミングを実装する | TASK-029 |
-| TASK-031 | ⏳ | streamable_http プロトコルの登録とチャンク受信を実装する | TASK-029 |
-| TASK-032 | 🚧 | cli プロトコルのコマンド実行、環境変数の継承制御、マニュアル取得を実装する | TASK-021 |
-| TASK-033 | ⏳ | cli の引数を環境変数経由で渡す bash・PowerShell 向け置換を実装する | TASK-032 |
-| TASK-034 | 🚧 | mcp プロトコルの stdio・HTTP 接続とセッション管理を実装する | TASK-021,TASK-026 |
-| TASK-035 | ⏳ | mcp のツール・リソース登録と呼び出し結果の変換を実装する | TASK-034 |
-| TASK-036 | ⏳ | mcp のマニュアル単位 OAuth2（ベアラー付与、トークン検証）を実装する | TASK-035 |
-| TASK-037 | 🚧 | websocket の URL 検証、接続、リダイレクト時の認証情報除去を実装する | TASK-021,TASK-026,TASK-027 |
-| TASK-038 | ⏳ | websocket のメッセージテンプレート送信と応答形式の変換を実装する | TASK-037 |
+| TASK-028 | ✅ | http プロトコルのマニュアル取得（UTCP・OpenAPI）を実装する | TASK-021,TASK-023,TASK-027 |
+| TASK-029 | ✅ | http プロトコルのツール呼び出しと引数の振り分けを実装する | TASK-028 |
+| TASK-030 | ✅ | sse プロトコルの登録とイベント受信のストリーミングを実装する | TASK-029 |
+| TASK-031 | ✅ | streamable_http プロトコルの登録とチャンク受信を実装する | TASK-029 |
+| TASK-032 | ✅ | cli プロトコルのコマンド実行、環境変数の継承制御、マニュアル取得を実装する | TASK-021 |
+| TASK-033 | ✅ | cli の引数を環境変数経由で渡す bash・PowerShell 向け置換を実装する | TASK-032 |
+| TASK-034 | ✅ | mcp プロトコルの stdio・HTTP 接続とセッション管理を実装する | TASK-021,TASK-026 |
+| TASK-035 | ✅ | mcp のツール・リソース登録と呼び出し結果の変換を実装する | TASK-034 |
+| TASK-036 | ✅ | mcp のマニュアル単位 OAuth2（ベアラー付与、トークン検証）を実装する | TASK-035 |
+| TASK-037 | ✅ | websocket の URL 検証、接続、リダイレクト時の認証情報除去を実装する | TASK-021,TASK-026,TASK-027 |
+| TASK-038 | ✅ | websocket のメッセージテンプレート送信と応答形式の変換を実装する | TASK-037 |
 | TASK-039 | 🚧 | 4種のフレーミング方式に対応した tcp プロトコルを実装する | TASK-021 |
 | TASK-040 | 🚧 | 複数データグラムの応答を受け取る udp プロトコルを実装する | TASK-021 |
 | TASK-041 | ⏳ | プロトコルのモジュール間の依存規則と公開 API の規則を ArchUnit に追加する | TASK-024,TASK-025,TASK-031,TASK-033,TASK-036,TASK-038,TASK-039,TASK-040 |
-| TASK-042 | ⏳ | JSON 例の相互運用テストと、Python SDK の出力と比べる照合テストを作成する | TASK-024,TASK-025,TASK-029 |
+| TASK-042 | 🚧 | JSON 例の相互運用テストと、Python SDK の出力と比べる照合テストを作成する | TASK-024,TASK-025,TASK-029 |
 | TASK-043 | ⏳ | ローカル HTTP サーバーで登録から呼び出しまでを通す結合テストを作成する | TASK-030,TASK-031 |
 | TASK-044 | ✅ | OpenWeatherMap の4つの API を模したテスト用スタブサーバーを作成する | TASK-013 |
-| TASK-045 | ⏳ | OpenWeatherMap の UTCP マニュアルと、file・text で読み込んで天気を取るサンプルを作成する | TASK-024,TASK-025,TASK-029,TASK-044 |
-| TASK-046 | ⏳ | OpenWeatherMap の OpenAPI 定義と、変換して天気を取るサンプルを作成する | TASK-023,TASK-025,TASK-029,TASK-044 |
-| TASK-047 | ⏳ | OpenWeatherMap を呼ぶコマンドと、cli プロトコルで呼び出すサンプルを作成する | TASK-033,TASK-044 |
-| TASK-048 | ⏳ | OpenWeatherMap を呼ぶ stdio の MCP サーバーと、mcp プロトコルのサンプルを作成する | TASK-036,TASK-044 |
+| TASK-045 | 🚧 | OpenWeatherMap の UTCP マニュアルと、file・text で読み込んで天気を取るサンプルを作成する | TASK-024,TASK-025,TASK-029,TASK-044 |
+| TASK-046 | 🚧 | OpenWeatherMap の OpenAPI 定義と、変換して天気を取るサンプルを作成する | TASK-023,TASK-025,TASK-029,TASK-044 |
+| TASK-047 | 🚧 | OpenWeatherMap を呼ぶコマンドと、cli プロトコルで呼び出すサンプルを作成する | TASK-033,TASK-044 |
+| TASK-048 | 🚧 | OpenWeatherMap を呼ぶ stdio の MCP サーバーと、mcp プロトコルのサンプルを作成する | TASK-036,TASK-044 |
 | TASK-049 | ⏳ | utcp-examples の README に無料 API キーの取得方法とサンプルの実行方法を書く | TASK-045,TASK-046,TASK-047,TASK-048 |
 | TASK-050 | ⏳ | ルートの README に導入方法、モジュール一覧、検証方法、サンプルへの案内を書く | TASK-049 |
 
@@ -155,7 +155,7 @@ related:
 
 ### TASK-029
 
-- 補足: パス引数、`header_fields`、`body_field`、残りの引数（GET はクエリー、それ以外は本文）の振り分けと、ヘッダー値の改行検査を含む
+- 補足: パス引数、`header_fields`、`body_field`、残りの引数（メソッドにかかわらずクエリー。本文は `body_field` だけ。仕様の `http.md` の Parameter Handling に従う）の振り分けと、ヘッダー値の改行検査を含む
 
 ### TASK-033
 

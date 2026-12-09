@@ -7,4 +7,17 @@
   <Match>
     <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
   </Match>
+  <!-- The cli protocol exists to run commands: ProcessBuilder gets an argument list of a fixed shell and a script
+       that never contains tool arguments (they travel in environment variables); working_dir comes from the call
+       template, not from tool arguments. -->
+  <Match>
+    <Class name="io.nncdevel.utcp.cli.ProcessRunner"/>
+    <Bug pattern="COMMAND_INJECTION,PATH_TRAVERSAL_IN"/>
+  </Match>
+  <!-- The tcp protocol is raw TCP by definition: its call template has no TLS option, so the socket cannot be
+       encrypted by this library. -->
+  <Match>
+    <Class name="io.nncdevel.utcp.socket.TcpCommunicationProtocol"/>
+    <Bug pattern="UNENCRYPTED_SOCKET"/>
+  </Match>
 </FindBugsFilter>

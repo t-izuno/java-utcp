@@ -4,7 +4,10 @@ import io.nncdevel.utcp.exception.UtcpSecurityException;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.OptionalLong;
 
 /**
@@ -293,6 +296,52 @@ public final class TrustBoundary {
         if (isLoopback(resolved) && !isLoopbackUrlTemplate(template)) {
             throw new UtcpSecurityException("URL for " + context + " resolves to loopback, but the template "
                     + redactTemplate(template) + " does not name a loopback host literally");
+        }
+    }
+
+    /**
+     * Returns the endpoints a call template declares, for {@link #requireNoLoopbackDeclarations}.
+     *
+     * <p>
+     * The rule covers every URL a remotely discovered manual makes the client connect to, whatever the call template
+     * type, so the extraction works on the JSON object form of the template rather than on one Java type:
+     *
+     * <ul>
+     * <li>the string value of every key named {@code url} or ending in {@code _url}, at any depth, which covers tool
+     * URLs, OAuth2 {@code auth.token_url}, WebSocket URLs, and the server entries of MCP;
+     * <li>for the {@code tcp} and {@code udp} types, the {@code host} as {@code tcp://host:port} or
+     * {@code udp://host:port} (an IPv6 literal is bracketed; the port is left out when absent).
+     * </ul>
+     *
+     * @param callTemplateMap the call template as a JSON object, such as the result of
+     *     {@code UtcpRegistry#callTemplateToMap}
+     * @return the URLs and URL templates, in document order
+     */
+    public static List<String> declaredEndpoints(Map<String, ?> callTemplateMap) {
+        List<String> endpoints = new ArrayList<>();
+        collectUrls(callTemplateMap, endpoints);
+        Object type = callTemplateMap.get("call_template_type");
+        if (("tcp".equals(type) || "udp".equals(type)) && callTemplateMap.get("host") instanceof String host) {
+            String hostPart = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+            Object port = callTemplateMap.get("port");
+            endpoints.add(type + "://" + hostPart + (port instanceof Number || port instanceof String ? ":" + port
+                    : ""));
+        }
+        return endpoints;
+    }
+
+    private static void collectUrls(@org.jspecify.annotations.Nullable Object value, List<String> endpoints) {
+        if (value instanceof Map<?, ?> map) {
+            map.forEach((key, child) -> {
+                String name = String.valueOf(key);
+                if (child instanceof String text && (name.equals("url") || name.endsWith("_url"))) {
+                    endpoints.add(text);
+                } else {
+                    collectUrls(child, endpoints);
+                }
+            });
+        } else if (value instanceof List<?> list) {
+            list.forEach(element -> collectUrls(element, endpoints));
         }
     }
 

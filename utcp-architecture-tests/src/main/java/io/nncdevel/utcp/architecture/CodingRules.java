@@ -9,7 +9,6 @@ import com.tngtech.archunit.core.domain.JavaConstructor;
 import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
-import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
@@ -26,25 +25,37 @@ public final class CodingRules {
      * Forbids {@code System.out} and {@code System.err} outside utcp-examples; library output goes through the logger,
      * while the examples are console programs.
      */
-    @ArchTest
     public static final ArchRule NO_STANDARD_STREAMS = noClasses().that()
             .resideOutsideOfPackage(UtcpPackages.EXAMPLES + "..")
             .should(GeneralCodingRules.ACCESS_STANDARD_STREAMS)
             .because("library output stays structured and leveled through the logger")
             .allowEmptyShould(true);
 
-    /** Forbids {@code java.util.logging}, so that logging has one backend and one configuration. */
-    @ArchTest
-    public static final ArchRule NO_JAVA_UTIL_LOGGING = GeneralCodingRules.NO_CLASSES_SHOULD_USE_JAVA_UTIL_LOGGING;
+    /**
+     * Forbids {@code java.util.logging}, so that logging has one backend and one configuration.
+     *
+     * <p>
+     * ArchUnit's {@code GeneralCodingRules.NO_CLASSES_SHOULD_USE_JAVA_UTIL_LOGGING} reports only field writes to
+     * {@code java.util.logging} classes, so a call such as {@code Logger.getLogger(...).info(...)} passes it; this rule
+     * rejects any dependency instead.
+     */
+    public static final ArchRule NO_JAVA_UTIL_LOGGING = noClasses().should()
+            .dependOnClassesThat()
+            .resideInAPackage("java.util.logging..")
+            .because("logging has one backend (SLF4J) and one configuration");
 
-    /** Forbids Joda-Time, so that the code keeps one date-time model ({@code java.time}). */
-    @ArchTest
-    public static final ArchRule NO_JODA_TIME = GeneralCodingRules.NO_CLASSES_SHOULD_USE_JODATIME;
+    /**
+     * Forbids Joda-Time, so that the code keeps one date-time model ({@code java.time}). Like
+     * {@link #NO_JAVA_UTIL_LOGGING}, it rejects any dependency rather than only field writes.
+     */
+    public static final ArchRule NO_JODA_TIME = noClasses().should()
+            .dependOnClassesThat()
+            .resideInAPackage("org.joda.time..")
+            .because("java.time is the one date-time model");
 
     /**
      * Requires logger fields to be {@code private static final}: one logger per class, neither exposed nor reassigned.
      */
-    @ArchTest
     public static final ArchRule LOGGERS_ARE_PRIVATE_STATIC_FINAL = fields().that()
             .haveRawType("org.slf4j.Logger")
             .or()
@@ -61,7 +72,6 @@ public final class CodingRules {
             .allowEmptyShould(true);
 
     /** Requires a {@code *Helper} to sit in the same package as the class it helps (its name without the suffix). */
-    @ArchTest
     public static final ArchRule HELPERS_HAVE_A_CORRESPONDING_CLASS = classes().that()
             .haveSimpleNameEndingWith("Helper")
             .should(haveACorrespondingClassInTheSamePackage())
@@ -69,7 +79,6 @@ public final class CodingRules {
             .allowEmptyShould(true);
 
     /** Requires a {@code *Utils} class to be final. */
-    @ArchTest
     public static final ArchRule UTILS_ARE_FINAL = classes().that()
             .haveSimpleNameEndingWith("Utils")
             .should()
@@ -78,7 +87,6 @@ public final class CodingRules {
             .allowEmptyShould(true);
 
     /** Requires every method that a {@code *Utils} class declares to be static. */
-    @ArchTest
     public static final ArchRule UTILS_HAVE_ONLY_STATIC_METHODS = classes().that()
             .haveSimpleNameEndingWith("Utils")
             .should(declareOnlyStaticMethods())
@@ -86,7 +94,6 @@ public final class CodingRules {
             .allowEmptyShould(true);
 
     /** Forbids instance fields and mutable static state in {@code *Utils} classes; immutable constants are allowed. */
-    @ArchTest
     public static final ArchRule UTILS_HAVE_NO_STATE = classes().that()
             .haveSimpleNameEndingWith("Utils")
             .should(holdNoState())
@@ -97,7 +104,6 @@ public final class CodingRules {
      * Requires {@code *Utils} classes to declare only private constructors; an implicit default constructor is not
      * private and is caught as well.
      */
-    @ArchTest
     public static final ArchRule UTILS_HAVE_ONLY_PRIVATE_CONSTRUCTORS = classes().that()
             .haveSimpleNameEndingWith("Utils")
             .should(haveOnlyPrivateConstructors())

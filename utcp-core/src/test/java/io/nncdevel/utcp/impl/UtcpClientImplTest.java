@@ -506,7 +506,8 @@ class UtcpClientImplTest {
         @Test
         void closeAsksEveryProtocolAndReportsAllFailures() {
             UtcpRegistry failing = TestCallTemplate.registry("x", "y", "z");
-            List<FakeProtocol> created = new ArrayList<>();
+            // The factories run on the concurrent registration threads
+            List<FakeProtocol> created = Collections.synchronizedList(new ArrayList<>());
             IllegalStateException xFailure = new IllegalStateException("x");
             IllegalStateException zFailure = new IllegalStateException("z");
             failing.registerCommunicationProtocolFactory("x", () -> add(created, new FakeProtocol().manual("x")
@@ -523,7 +524,7 @@ class UtcpClientImplTest {
                     "2 of 3 communication protocols failed to close").satisfies(
                             e -> assertThat(e.getSuppressed())
                                     .containsExactlyInAnyOrder(xFailure, zFailure));
-            assertThat(created).allSatisfy(p -> assertThat(p.closeCount).hasValue(1));
+            assertThat(created).hasSize(3).allSatisfy(p -> assertThat(p.closeCount).hasValue(1));
         }
     }
 

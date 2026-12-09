@@ -1,5 +1,6 @@
 package io.nncdevel.utcp.registry;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -27,4 +28,21 @@ public interface Serializer<T> {
      * @return the JSON object
      */
     Map<String, Object> toMap(T value, UtcpRegistry registry);
+
+    /**
+     * Returns the fields of the JSON object whose values the client takes literally: it neither substitutes variable
+     * references in them nor reports them as required variables. A type declares a field here when its value is meant
+     * for another interpreter that gives {@code $} its own meaning, such as the shell commands of the {@code cli}
+     * protocol, where substituting values would also open an injection path.
+     *
+     * <p>
+     * A path names a field by its keys separated by {@code .}; {@code []} after a key selects every element of the
+     * array under that key. For example, {@code commands[].command} selects the {@code command} field of every element
+     * of {@code commands}. Paths that do not match the object are ignored. Only call template serializers are asked.
+     *
+     * @return the paths; empty by default
+     */
+    default List<String> literalFieldPaths() {
+        return List.of();
+    }
 }

@@ -332,6 +332,18 @@ public final class UtcpRegistry {
     }
 
     /**
+     * Returns the fields of a call template type whose values are not subject to variable substitution, as declared by
+     * {@link Serializer#literalFieldPaths()}.
+     *
+     * @param callTemplateType the value of {@code call_template_type}
+     * @return the paths, or an empty list when the type is not registered or declares none
+     */
+    public List<String> callTemplateLiteralFieldPaths(String callTemplateType) {
+        TypedSerializer<? extends CallTemplate> serializer = callTemplates.get(callTemplateType);
+        return serializer == null ? List.of() : List.copyOf(serializer.serializer().literalFieldPaths());
+    }
+
+    /**
      * Creates a tool repository from its configuration.
      *
      * @param config the JSON object with {@code tool_repository_type}

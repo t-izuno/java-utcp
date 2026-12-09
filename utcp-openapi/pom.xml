@@ -22,21 +22,12 @@
       <groupId>org.jspecify</groupId>
       <artifactId>jspecify</artifactId>
     </dependency>
-    <dependency>
-      <groupId>org.assertj</groupId>
-      <artifactId>assertj-core</artifactId>
-      <scope>test</scope>
-    </dependency>
     <!-- The tests use the JUnit API and parameterized tests directly; declare them instead of relying on the
          junit-jupiter aggregator inherited from the parent -->
+    <!-- ArchitectureTest runs the shared architecture rules through UtcpArchitecture.check -->
     <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter-api</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter-params</artifactId>
+      <groupId>io.nncdevel.utcp</groupId>
+      <artifactId>utcp-architecture-tests</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

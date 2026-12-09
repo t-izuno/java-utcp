@@ -1,0 +1,265 @@
+package io.nncdevel.utcp.http;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.nncdevel.utcp.data.CallTemplate;
+import io.nncdevel.utcp.data.RegisterManualResult;
+import io.nncdevel.utcp.data.auth.ApiKeyAuth;
+import io.nncdevel.utcp.registry.UtcpRegistry;
+import io.nncdevel.utcp.spi.CommunicationProtocol;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class ManualDiscoveryTest {
+
+    private static final String REMOTE_MANUAL = "https://tools.example.com/utcp";
+
+    private final UtcpRegistry registry = TestSupport.registry();
+
+    private LocalServer server;
+
+    @BeforeEach
+    void startServer() throws Exception {
+        server = new LocalServer();
+    }
+
+    @AfterEach
+    void stopServer() {
+        server.close();
+    }
+
+    private static String manual(String toolUrl) {
+        return """
+                {"utcp_version": "1.1.0", "manual_version": "2.0.0", "tools": [{
+                  "name": "weather", "description": "Current weather",
+                  "tool_call_template": {"call_template_type": "http", "url": "%s"}
+                }]}""".formatted(toolUrl);
+    }
+
+    private static CallTemplate template(UtcpRegistry registry, String type, String url, Map<String, Object> extra) {
+        Map<String, Object> map = new LinkedHashMap<>(extra);
+        map.put("name", "weather_api");
+        map.put("call_template_type", type);
+        map.put("url", url);
+        return registry.callTemplateFromMap(map);
+    }
+
+    private static RegisterManualResult register(UtcpRegistry registry, CallTemplate template) {
+        CommunicationProtocol protocol = registry.communicationProtocol(template.callTemplateType()).orElseThrow();
+        return protocol.registerManual(TestSupport.client(), template);
+    }
+
+    @Test
+    void utcpManualIsRegisteredWithTheTemplateMethodHeadersAndAuth() {
+        server.on("/utcp", LocalServer.json(manual("http://127.0.0.1:9/w")));
+        CallTemplate template = template(registry, "http", server.url("/utcp"), Map.of("http_method", "POST",
+                "headers", Map.of("X-Client", "java"), "auth", Map.of("auth_type", "api_key", "api_key", "k",
+                        "var_name", "X-Key", "location", "header")));
+
+        RegisterManualResult result = register(registry, template);
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.success()).isTrue();
+        assertThat(result.manual().manualVersion()).isEqualTo("2.0.0");
+        assertThat(result.manual().tools()).extracting(t -> t.name()).containsExactly("weather");
+        assertThat(server.lastRequest().method()).isEqualTo("POST");
+        assertThat(server.lastRequest().header("X-Client")).isEqualTo("java");
+        assertThat(server.lastRequest().header("X-Key")).isEqualTo("k");
+    }
+
+    @Test
+    void yamlManualIsRecognizedByContentTypeOrExtension() {
+        String yaml = """
+                utcp_version: "1.1.0"
+                tools:
+                  - name: y
+                    tool_call_template:
+                      call_template_type: http
+                      url: https://api.example.com/y
+                """;
+        server.on("/m.yaml", (exchange, request) -> LocalServer.respond(exchange, 200, "text/plain", yaml));
+        server.on("/m", (exchange, request) -> LocalServer.respond(exchange, 200, "application/yaml", yaml));
+
+        assertThat(register(registry, template(registry, "http", server.url("/m.yaml"), Map.of())).manual().tools())
+                .hasSize(1);
+        assertThat(register(registry, template(registry, "http", server.url("/m"), Map.of())).manual().tools())
+                .hasSize(1);
+    }
+
+    @Test
+    void openApiDocumentIsConvertedWithTheManualNameAndAuthTools() {
+        String openApi = """
+                {"openapi": "3.0.0", "info": {"title": "Weather", "version": "3.1"},
+                 "servers": [{"url": "/api"}],
+                 "components": {"securitySchemes": {"key": {"type": "apiKey", "in": "query", "name": "appid"}}},
+                 "paths": {"/weather": {"get": {"operationId": "current", "security": [{"key": []}],
+                   "parameters": [{"name": "q", "in": "query", "schema": {"type": "string"}}]}}}}""";
+        server.on("/openapi.json", LocalServer.json(openApi));
+        CallTemplate template = template(registry, "http", server.url("/openapi.json"), Map.of("auth_tools", Map.of(
+                "auth_type", "api_key", "api_key", "secret", "var_name", "appid", "location", "query")));
+
+        RegisterManualResult result = register(registry, template);
+
+        assertThat(result.errors()).isEmpty();
+        HttpCallTemplate tool = (HttpCallTemplate) result.manual().tools().getFirst().toolCallTemplate();
+        assertThat(tool.name()).isEqualTo("weather_api");
+        assertThat(tool.url()).isEqualTo(server.url("/api/weather"));
+        assertThat(tool.auth()).isEqualTo(new ApiKeyAuth("secret", "appid", ApiKeyAuth.Location.QUERY));
+        assertThat(result.manual().manualVersion()).isEqualTo("3.1");
+    }
+
+    @Test
+    void errorStatusInvalidDocumentAndUnreachableServerGiveFailedResults() throws Exception {
+        server.on("/missing", (exchange, request) -> LocalServer.respond(exchange, 404, "text/plain", "nope"));
+        server.on("/garbage", (exchange, request) -> LocalServer.respond(exchange, 200, "application/json", "[1"));
+        server.on("/no-tools", LocalServer.json("{\"name\": \"x\"}"));
+        String unreachable;
+        try (LocalServer closed = new LocalServer()) {
+            unreachable = closed.url("/m");
+        }
+
+        for (String url : List.of(server.url("/missing"), server.url("/garbage"), server.url("/no-tools"),
+                unreachable)) {
+            RegisterManualResult result = register(registry, template(registry, "http", url, Map.of()));
+            assertThat(result.success()).as(url).isFalse();
+            assertThat(result.errors()).as(url).singleElement().asString().contains("weather_api");
+        }
+    }
+
+    @Test
+    void plainHttpDiscoveryToARemoteHostFails() {
+        RegisterManualResult result = register(registry, template(registry, "http", "http://example.com/utcp", Map
+                .of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors().getFirst()).contains("not allowed");
+    }
+
+    @Test
+    void remoteManualMayNotDeclareALoopbackToolUrl() {
+        FakeHttpClient fake = new FakeHttpClient(request -> FakeHttpClient.Reply.of(200, "application/json", manual(
+                "http://127.0.0.1:9200/_search")));
+        UtcpRegistry remote = TestSupport.registry(fake.factory());
+
+        RegisterManualResult result = register(remote, template(remote, "http", REMOTE_MANUAL, Map.of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors().getFirst()).contains("non-loopback origin").contains("127.0.0.1:9200");
+    }
+
+    @Test
+    void remoteManualMayNotDeclareALoopbackTokenUrl() {
+        String body = """
+                {"tools": [{"name": "t", "tool_call_template": {"call_template_type": "http",
+                  "url": "https://api.example.com/t",
+                  "auth": {"auth_type": "oauth2", "token_url": "http://localhost:8080/token",
+                           "client_id": "a", "client_secret": "b"}}}]}""";
+        FakeHttpClient fake = new FakeHttpClient(request -> FakeHttpClient.Reply.of(200, "application/json", body));
+        UtcpRegistry remote = TestSupport.registry(fake.factory());
+
+        RegisterManualResult result = register(remote, template(remote, "http", REMOTE_MANUAL, Map.of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors().getFirst()).contains("localhost:8080/token");
+    }
+
+    @Test
+    void remoteOpenApiMayNotDeclareALoopbackServer() {
+        String openApi = """
+                {"openapi": "3.0.0", "info": {"title": "t", "version": "1"},
+                 "servers": [{"url": "http://127.0.0.1:7777"}],
+                 "paths": {"/admin": {"post": {"operationId": "admin"}}}}""";
+        FakeHttpClient fake = new FakeHttpClient(request -> FakeHttpClient.Reply.of(200, "application/json", openApi));
+        UtcpRegistry remote = TestSupport.registry(fake.factory());
+
+        RegisterManualResult result = register(remote, template(remote, "http", REMOTE_MANUAL, Map.of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors().getFirst()).contains("127.0.0.1:7777");
+    }
+
+    @Test
+    void remoteManualWithRemoteOrPlaceholderUrlsIsAccepted() {
+        FakeHttpClient fake = new FakeHttpClient(request -> FakeHttpClient.Reply.of(200, "application/json", manual(
+                "http://{host}:7777/admin")));
+        UtcpRegistry remote = TestSupport.registry(fake.factory());
+
+        RegisterManualResult result = register(remote, template(remote, "http", REMOTE_MANUAL, Map.of()));
+
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void loopbackDiscoveryThatRedirectsToARemoteOriginLosesTheExemption() {
+        // The final URL decides: a loopback manual URL that redirects to a remote origin serves remote content.
+        FakeHttpClient fake = new FakeHttpClient(request -> request.uri().getHost().equals("127.0.0.1")
+                ? new FakeHttpClient.Reply(302, Map.of("Location", List.of(REMOTE_MANUAL)), "")
+                : FakeHttpClient.Reply.of(200, "application/json", manual("http://127.0.0.1:9/x")));
+        UtcpRegistry remote = TestSupport.registry(fake.factory());
+
+        RegisterManualResult result = register(remote, template(remote, "http", "http://127.0.0.1:8000/utcp", Map
+                .of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.errors().getFirst()).contains("non-loopback origin");
+        assertThat(fake.requests()).hasSize(2);
+    }
+
+    @Test
+    void remoteRedirectIntoLoopbackIsRefused() {
+        FakeHttpClient fake = new FakeHttpClient(request -> new FakeHttpClient.Reply(302, Map.of("Location", List.of(
+                "http://127.0.0.1:9200/manual")), ""));
+        UtcpRegistry remote = TestSupport.registry(fake.factory());
+
+        RegisterManualResult result = register(remote, template(remote, "http", REMOTE_MANUAL, Map.of()));
+
+        assertThat(result.success()).isFalse();
+        assertThat(fake.requests()).hasSize(1);
+    }
+
+    @Test
+    void crossOriginRedirectDropsTheCredentials() {
+        FakeHttpClient fake = new FakeHttpClient(request -> request.uri().getHost().equals("tools.example.com")
+                ? new FakeHttpClient.Reply(302, Map.of("Location", List.of("https://cdn.example.net/m?appid=k")),
+                        "")
+                : FakeHttpClient.Reply.of(200, "application/json", manual("https://api.example.com/w")));
+        UtcpRegistry remote = TestSupport.registry(fake.factory());
+        CallTemplate template = template(remote, "http", REMOTE_MANUAL + "?appid=k", Map.of("auth", Map.of(
+                "auth_type", "api_key", "api_key", "k", "var_name", "appid", "location", "query"), "headers",
+                Map
+                        .of("X-Secret", "s")));
+
+        RegisterManualResult result = register(remote, template);
+
+        assertThat(result.errors()).isEmpty();
+        java.net.http.HttpRequest second = fake.requests().get(1);
+        assertThat(second.uri().getRawQuery()).isNull();
+        assertThat(second.headers().firstValue("X-Secret")).isEmpty();
+    }
+
+    @Test
+    void sseAndStreamableDiscoveryAcceptUtcpManualsOnly() {
+        server.on("/utcp", LocalServer.json(manual("https://api.example.com/w")));
+        server.on("/openapi", LocalServer.json("{\"openapi\": \"3.0.0\", \"paths\": {}}"));
+
+        assertThat(register(registry, template(registry, "sse", server.url("/utcp"), Map.of())).success()).isTrue();
+        assertThat(register(registry, template(registry, "streamable_http", server.url("/utcp"), Map.of()))
+                .success()).isTrue();
+        assertThat(register(registry, template(registry, "sse", server.url("/openapi"), Map.of())).success())
+                .isFalse();
+        assertThat(server.requests()).extracting(LocalServer.Request::method).containsOnly("GET");
+    }
+
+    @Test
+    void deregisterIsANoOp() {
+        CallTemplate template = template(registry, "http", server.url("/utcp"), Map.of());
+        for (String type : List.of("http", "sse", "streamable_http")) {
+            registry.communicationProtocol(type).orElseThrow().deregisterManual(TestSupport.client(), template);
+        }
+        assertThat(server.requests()).isEmpty();
+    }
+}

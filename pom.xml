@@ -34,6 +34,7 @@
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     <!-- Versions shared by several artifactIds -->
     <slf4j.version>2.0.20</slf4j.version>
+    <!-- Used by utcp-architecture-tests, which manages the ArchUnit dependency itself -->
     <archunit.version>1.5.1</archunit.version>
     <surefire.version>3.6.1</surefire.version>
     <!-- Coverage thresholds (see docs/design.md) -->
@@ -94,26 +95,13 @@
         <groupId>org.assertj</groupId>
         <artifactId>assertj-core</artifactId>
         <version>3.27.7</version>
-      </dependency>
-      <dependency>
-        <groupId>com.tngtech.archunit</groupId>
-        <artifactId>archunit</artifactId>
-        <version>${archunit.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.tngtech.archunit</groupId>
-        <artifactId>archunit-junit5-api</artifactId>
-        <version>${archunit.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.tngtech.archunit</groupId>
-        <artifactId>archunit-junit5-engine</artifactId>
-        <version>${archunit.version}</version>
+        <scope>test</scope>
       </dependency>
       <dependency>
         <groupId>io.nncdevel.utcp</groupId>
         <artifactId>utcp-architecture-tests</artifactId>
         <version>${project.version}</version>
+        <scope>test</scope>
       </dependency>
       <dependency>
         <groupId>io.nncdevel.utcp</groupId>
@@ -167,12 +155,23 @@
       </dependency>
     </dependencies>
   </dependencyManagement>
-  <!-- Only the test framework that every module uses. Functional and module-specific libraries are declared in the
-       modules that use them. -->
+  <!-- Only the test libraries that every module uses (test scope). Functional and module-specific libraries are
+       declared in the modules that use them. The JUnit artifacts are declared one by one instead of the
+       junit-jupiter aggregator, so that dependency:analyze sees the API that tests reference as declared. -->
   <dependencies>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter</artifactId>
+      <artifactId>junit-jupiter-api</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter-params</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter-engine</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
@@ -180,7 +179,13 @@
       <artifactId>junit-platform-launcher</artifactId>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
+
   <build>
     <!-- Plugin versions and the shared verification harness configuration. Each module activates the plugins it
          uses in its own build/plugins. -->
@@ -235,12 +240,10 @@
               </goals>
               <configuration>
                 <failOnWarning>true</failOnWarning>
-                <ignoredUnusedDeclaredDependencies>
-                  <!-- Needed at test runtime by Surefire and Failsafe; no class references it directly -->
-                  <ignoredUnusedDeclaredDependency>org.junit.platform:junit-platform-launcher</ignoredUnusedDeclaredDependency>
-                  <!-- Aggregator that brings in the JUnit Jupiter API, params, and engine; tests reference those, not the aggregator -->
-                  <ignoredUnusedDeclaredDependency>org.junit.jupiter:junit-jupiter</ignoredUnusedDeclaredDependency>
-                </ignoredUnusedDeclaredDependencies>
+                <!-- Unused test and runtime dependencies are not reported: the shared test libraries above are inherited
+                     by every module, and the JUnit engine and launcher are used only by Surefire and Failsafe.
+                     Used-but-undeclared dependencies are still reported for every scope. -->
+                <ignoreNonCompile>true</ignoreNonCompile>
               </configuration>
             </execution>
           </executions>
@@ -374,6 +377,19 @@
                 <goal>check</goal>
               </goals>
             </execution>
+            <execution>
+              <id>checkstyle-check-tests</id>
+              <phase>verify</phase>
+              <goals>
+                <goal>check</goal>
+              </goals>
+              <configuration>
+                <configLocation>${maven.multiModuleProjectDirectory}/config/checkstyle-test.xml</configLocation>
+                <includeTestSourceDirectory>true</includeTestSourceDirectory>
+                <outputFile>${project.build.directory}/checkstyle-test-result.xml</outputFile>
+                <cacheFile>${project.build.directory}/checkstyle-test-cachefile</cacheFile>
+              </configuration>
+            </execution>
           </executions>
         </plugin>
         <!-- Javadoc generation with doclint: broken references, HTML errors, and missing tags fail the build -->
@@ -402,6 +418,7 @@
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
+          <version>${surefire.version}</version>
           <configuration>
             <argLine>@{argLine} -XX:+EnableDynamicAgentLoading</argLine>
           </configuration>
@@ -409,6 +426,7 @@
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-failsafe-plugin</artifactId>
+          <version>${surefire.version}</version>
           <configuration>
             <argLine>@{argLine} -XX:+EnableDynamicAgentLoading</argLine>
           </configuration>

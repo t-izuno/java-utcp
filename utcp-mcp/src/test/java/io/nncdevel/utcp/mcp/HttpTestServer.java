@@ -1,0 +1,154 @@
+package io.nncdevel.utcp.mcp;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import io.nncdevel.utcp.json.JacksonJsonCodec;
+import io.nncdevel.utcp.json.JsonCodec;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * A minimal MCP server over the streamable HTTP transport (JSON responses only) and an OAuth2 token endpoint, on the
+ * loopback interface.
+ *
+ * <p>
+ * Paths: {@code /mcp} serves MCP with one tool, {@code whoami}, which returns the request's {@code Authorization}
+ * header; {@code /redirect} answers 302 to {@code /target}, which records hits; {@code /token} issues {@code token-1},
+ * {@code token-2}, ...; {@code /token-redirect} answers 302 to {@code /token}; {@code /token-bad} issues a token with a
+ * space in it.
+ */
+final class HttpTestServer implements AutoCloseable {
+
+    private static final int OK = 200;
+
+    private static final int ACCEPTED = 202;
+
+    private static final int FOUND = 302;
+
+    private static final int METHOD_NOT_ALLOWED = 405;
+
+    private final JsonCodec codec = JacksonJsonCodec.create();
+
+    private final HttpServer server;
+
+    private final AtomicInteger tokensIssued = new AtomicInteger();
+
+    private final AtomicInteger targetHits = new AtomicInteger();
+
+    private final List<String> authorizations = new CopyOnWriteArrayList<>();
+
+    /**
+     * Starts the server on an ephemeral loopback port.
+     *
+     * @throws IOException if the server cannot be started
+     */
+    HttpTestServer() throws IOException {
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/mcp", this::mcp);
+        server.createContext("/redirect", exchange -> redirect(exchange, "/target"));
+        server.createContext("/target", exchange -> {
+            targetHits.incrementAndGet();
+            respond(exchange, OK, "{}");
+        });
+        server.createContext("/token", exchange -> respond(exchange, OK, "{\"access_token\": \"token-"
+                + tokensIssued.incrementAndGet() + "\", \"expires_in\": 3600}"));
+        server.createContext("/token-redirect", exchange -> redirect(exchange, "/token"));
+        server.createContext("/token-bad", exchange -> respond(exchange, OK, "{\"access_token\": \"bad token\"}"));
+        server.start();
+    }
+
+    /**
+     * Returns the URL of a path.
+     *
+     * @param path the path, starting with {@code /}
+     * @return the URL on 127.0.0.1
+     */
+    String url(String path) {
+        return "http://127.0.0.1:" + server.getAddress().getPort() + path;
+    }
+
+    /** Returns the number of tokens issued. */
+    int tokensIssued() {
+        return tokensIssued.get();
+    }
+
+    /** Returns the number of requests that reached {@code /target}. */
+    int targetHits() {
+        return targetHits.get();
+    }
+
+    /** Returns the {@code Authorization} headers of the MCP requests received, {@code none} when absent. */
+    List<String> authorizations() {
+        return List.copyOf(authorizations);
+    }
+
+    @Override
+    public void close() {
+        server.stop(0);
+    }
+
+    private void mcp(HttpExchange exchange) throws IOException {
+        String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+        authorizations.add(authorization == null ? "none" : authorization);
+        switch (exchange.getRequestMethod()) {
+            case "POST" -> post(exchange, authorization);
+            case "DELETE" -> respond(exchange, OK, "");
+            default -> respond(exchange, METHOD_NOT_ALLOWED, "");
+        }
+    }
+
+    private void post(HttpExchange exchange, String authorization) throws IOException {
+        Map<String, Object> message;
+        try (InputStream body = exchange.getRequestBody()) {
+            message = codec.parseJsonObject(new String(body.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        Object id = message.get("id");
+        if (id == null) {
+            respond(exchange, ACCEPTED, "");
+            return;
+        }
+        Object result = switch (String.valueOf(message.get("method"))) {
+            case "initialize" -> {
+                Map<?, ?> params = (Map<?, ?>) message.get("params");
+                exchange.getResponseHeaders().add("Mcp-Session-Id", "session-1");
+                yield Map.of("protocolVersion", params.get("protocolVersion"), "capabilities", Map.of("tools", Map
+                        .of()), "serverInfo", Map.of("name", "http-test-server", "version", "1.0.0"));
+            }
+            case "tools/list" -> Map.of("tools", List.of(Map.of("name", "whoami", "description",
+                    "Returns the Authorization header", "inputSchema", Map.of("type", "object"))));
+            case "tools/call" -> Map.of("content", List.of(Map.of("type", "text", "text", authorization == null
+                    ? "none"
+                    : authorization)));
+            default -> null;
+        };
+        Map<String, Object> response = result == null
+                ? Map.of("jsonrpc", "2.0", "id", id, "error", Map.of("code", -32601, "message", "Method not found"))
+                : Map.of("jsonrpc", "2.0", "id", id, "result", result);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        respond(exchange, OK, codec.writeJson(response));
+    }
+
+    private static void redirect(HttpExchange exchange, String path) throws IOException {
+        exchange.getResponseHeaders().add("Location", path);
+        respond(exchange, FOUND, "");
+    }
+
+    private static void respond(HttpExchange exchange, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        if (exchange.getResponseHeaders().getFirst("Content-Type") == null && !body.isEmpty()) {
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+        }
+        exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+        if (bytes.length > 0) {
+            exchange.getResponseBody().write(bytes);
+        }
+        exchange.close();
+    }
+}

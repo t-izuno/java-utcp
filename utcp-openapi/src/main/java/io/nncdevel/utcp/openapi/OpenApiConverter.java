@@ -43,8 +43,8 @@ import org.jspecify.annotations.Nullable;
  * <li>Outputs: the JSON schema of the lowest explicit 2xx response, else of the {@code 2XX} range; empty when there is
  * none or it has no JSON content.</li>
  * <li>URL: the base URL from {@code servers} (3.x, with variables set to their defaults) or {@code host},
- * {@code basePath} and {@code schemes} (2.0), followed by the path template, whose {@code {name}} placeholders the HTTP
- * protocol fills from the arguments.</li>
+ * {@code basePath} and {@code schemes} (2.0), or the {@linkplain Builder#baseUrl(String) base URL override} when set,
+ * followed by the path template, whose {@code {name}} placeholders the HTTP protocol fills from the arguments.</li>
  * <li>Authentication: {@code apiKey} becomes {@code api_key}; HTTP basic becomes {@code basic}; HTTP bearer becomes
  * {@code api_key} in the {@code Authorization} header with the value {@code Bearer ${API_KEY}}; OAuth2 client
  * credentials becomes {@code oauth2}. Credentials are variable references ({@code ${API_KEY}}, {@code ${USERNAME}},
@@ -67,6 +67,7 @@ public final class OpenApiConverter {
     private final Map<String, ?> document;
     private final UtcpRegistry registry;
     private final @Nullable URI specUrl;
+    private final @Nullable String baseUrl;
     private final @Nullable String callTemplateName;
     private final @Nullable Auth authTools;
 
@@ -74,6 +75,7 @@ public final class OpenApiConverter {
         this.document = builder.document;
         this.registry = builder.registry;
         this.specUrl = builder.specUrl;
+        this.baseUrl = builder.baseUrl;
         this.callTemplateName = builder.callTemplateName;
         this.authTools = builder.authTools;
     }
@@ -124,7 +126,7 @@ public final class OpenApiConverter {
         Conversion conversion = new Conversion(swagger2, serverUrls,
                 new SecuritySchemeConverter(schemes, NodeUtils.list(document.get("security")), authTools),
                 swagger2 ? NodeUtils.strings(document.get("consumes")) : List.of(),
-                swagger2 ? serverUrls.swagger2(document) : "", templateName());
+                swagger2 && baseUrl == null ? serverUrls.swagger2(document) : "", templateName());
 
         List<Tool> tools = new ArrayList<>();
         for (Map.Entry<?, ?> pathEntry : NodeUtils.object(document.get("paths")).entrySet()) {
@@ -152,14 +154,21 @@ public final class OpenApiConverter {
     }
 
     private Tool toTool(Conversion conversion, String path, Map<?, ?> pathItem, String method, Map<?, ?> operation) {
-        String baseUrl = conversion.swagger2()
-                ? conversion.swagger2BaseUrl()
-                : conversion.serverUrls().openApi3(NodeUtils.list(operation.get(SERVERS)), NodeUtils.list(pathItem
-                        .get(SERVERS)), NodeUtils.list(document.get(SERVERS)));
+        // The document's base URL is not computed at all when overridden, so an unusable server URL that the override
+        // replaces does not fail the conversion.
+        String operationBaseUrl;
+        if (baseUrl != null) {
+            operationBaseUrl = baseUrl;
+        } else if (conversion.swagger2()) {
+            operationBaseUrl = conversion.swagger2BaseUrl();
+        } else {
+            operationBaseUrl = conversion.serverUrls().openApi3(NodeUtils.list(operation.get(SERVERS)), NodeUtils
+                    .list(pathItem.get(SERVERS)), NodeUtils.list(document.get(SERVERS)));
+        }
         RequestConverter.ArgumentMapping mapping = RequestConverter.convert(pathItem, operation, conversion
                 .defaultConsumes());
-        Map<String, Object> callTemplate = callTemplate(conversion.templateName(), method, baseUrl + path, mapping,
-                conversion.security().authFor(operation, baseUrl));
+        Map<String, Object> callTemplate = callTemplate(conversion.templateName(), method, operationBaseUrl + path,
+                mapping, conversion.security().authFor(operation, operationBaseUrl));
         return new Tool(toolName(operation, method, path), description(operation), JsonSchema.of(mapping.inputs()),
                 outputs(operation), NodeUtils.strings(operation.get("tags")), null, registry.callTemplateFromMap(
                         callTemplate));
@@ -254,6 +263,7 @@ public final class OpenApiConverter {
         private final Map<String, ?> document;
         private final UtcpRegistry registry;
         private @Nullable URI specUrl;
+        private @Nullable String baseUrl;
         private @Nullable String callTemplateName;
         private @Nullable Auth authTools;
 
@@ -280,6 +290,35 @@ public final class OpenApiConverter {
                 throw new IllegalArgumentException("The specification URL must be absolute: " + url);
             }
             this.specUrl = uri;
+            return this;
+        }
+
+        /**
+         * Sets the base URL of every operation, in place of the base URL the document declares. The API reference of
+         * the specification defines it as an override for all endpoints: it replaces the {@code servers} of OpenAPI 3.x
+         * at every level, absolute server URLs included, and the {@code host}, {@code basePath} and {@code schemes} of
+         * OpenAPI 2.0. The operation's path template is appended to it, and relative OAuth2 token URLs are resolved
+         * against it. Trailing slashes are removed.
+         *
+         * @param url the absolute URL, such as {@code https://api.example.com/v1}, or {@code null} to use the
+         *     document's base URLs
+         * @return this builder
+         * @throws IllegalArgumentException if {@code url} is not a valid absolute URI
+         */
+        public Builder baseUrl(@Nullable String url) {
+            if (url == null) {
+                this.baseUrl = null;
+                return this;
+            }
+            URI uri = URI.create(url);
+            if (!uri.isAbsolute() || uri.isOpaque()) {
+                throw new IllegalArgumentException("The base URL must be absolute: " + url);
+            }
+            int end = url.length();
+            while (end > 0 && url.charAt(end - 1) == '/') {
+                end--;
+            }
+            this.baseUrl = url.substring(0, end);
             return this;
         }
 

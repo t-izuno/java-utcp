@@ -54,7 +54,7 @@ Python SDK（python-utcp）は、この設計と実装が仕様どおりに動�
 | `utcp-websocket` | `websocket` プロトコル |
 | `utcp-socket` | `tcp`、`udp` プロトコル |
 | `utcp-examples` | OpenWeatherMap を呼び出す利用側のサンプル実装と、テスト用のスタブサーバー |
-| `utcp-architecture-tests` | 全モジュールを対象にしたアーキテクチャテスト（「検証ハーネス」を参照） |
+| `utcp-architecture-tests` | 各モジュールのアーキテクチャテストが読み込む ArchUnit の規則（「検証ハーネス」を参照） |
 
 OpenAPI 変換は HTTP、text、file の3つが使うため、独立したモジュールにする。
 こうすると、text と file を使うだけの利用者が HTTP クライアントを依存に抱えずに済む。
@@ -146,6 +146,7 @@ HTTP を使うプロトコル（http、sse、streamable_http、HTTP 経由の mc
 すべてのパッケージに `package-info.java` を置き、パッケージの役割を Javadoc に書き、JSpecify の `@NullMarked` を付ける。
 null を許す箇所は `@Nullable` で明示する。NullAway の対象パッケージ指定と同じ意味を、コードを読む人と他の解析ツールにも伝えるためである。
 Checkstyle の `JavadocPackage` で、`package-info.java` がないパッケージを検出する。
+`@SuppressWarnings` は本体とテストのどちらでも使わない。警告は原因を直して消す。Checkstyle の `SuppressWarnings` で検出する（テストには `config/checkstyle-test.xml` を当てる）。
 
 OpenAPI の変換では、次のように決めた。
 
@@ -153,6 +154,35 @@ OpenAPI の変換では、次のように決めた。
 - 認証の変数名は種類ごとに固定する（`${API_KEY}`、`${USERNAME}` と `${PASSWORD}`、`${CLIENT_ID}` と `${CLIENT_SECRET}`）。同じ種類のスキームが複数あるときだけ、スキーム名を後ろに付ける。ツールごとに別の変数を求めないためである。
 - OAuth2 は client credentials フローだけを変換し、scope は操作の `security` が求めるものだけを付ける。ほかのフローは利用者の操作が必要なため、認証なしとして扱う。
 - 変換は文書の中身だけを見る。ループバック以外から取得した文書がループバックの URL を宣言していないかの検査は、取得したオリジンを知っている http プロトコルのマニュアル取得（TASK-028）が、変換後のツールの URL と `token_url` に対して行う。
+
+http 系のプロトコルは、次のように決めた（仕様の `docs/protocols/http.md` と API リファレンスに従う）。
+
+- 引数は、パス、`body_field`、`header_fields` の順に振り分け、残りはメソッドにかかわらずクエリーに入れる。
+- `body_field` の既定値は null とする。既定値を `body` にすると、OpenAPI から変換した `body` という名前のクエリーパラメーターが本文として送られてしまうためである。
+- マニュアル取得で OpenAPI を自動で変換するのは http だけとする。sse と streamable_http は UTCP マニュアルだけを受け付ける。最上位に `openapi` か `swagger` があれば OpenAPI として扱い、それ以外は `tools` を持つ UTCP マニュアルとして検証する。関係のない JSON が、ツール0件のマニュアルとして黙って登録されることを防ぐためである。
+- ループバックの宣言の検査は、リダイレクト後の最終 URL を基準に、ツールのコールテンプレートの `url` と `*_url` のすべてに対して行う。
+- 401 を受けたら OAuth2 のトークンを捨てる。自動の再試行はしない。
+- sse は、最初の接続に失敗したら例外にする。再接続は `Last-Event-ID` を付けて最大5回行い、本文のある呼び出しは再送しない。
+
+mcp、websocket、tcp、udp のプロトコルは、次のように決めた。
+
+- mcp の HTTP 接続は、SDK の `HttpClientStreamableHttpTransport` に `HttpClientFactory` の組み立て器を渡して作る。リダイレクトはたどらずに失敗にする。SDK は常に設定したエンドポイントへ送るため、機能は失われない。
+- mcp の stdio の子プロセスには、親の環境変数をすべては渡さない。HOME、LOGNAME、PATH、SHELL、TERM、USER と、設定した `env` だけを渡す。
+- mcp のセッションは「マニュアル名とサーバー名」ごとに1つ持ち、設定か認証情報が変わったら作り直す。ツール呼び出しは、サーバー側で実行済みの恐れがあるため再送しない。
+- websocket は、JDK の `WebSocket` が自動でたどるリダイレクトを止め（`Redirect.NEVER`）、3xx の `Location` を1段ずつ検証してたどる。別オリジンへは認証情報を送らない。
+- websocket の `keep_alive` は、同じハンドシェイクの内容ごとに接続を共有し、同じ接続の呼び出しは1つずつ順に通す。WebSocket のメッセージには要求の ID がなく、応答を取り違えないためである。
+- websocket と tcp・udp の生のバイト列の応答は、Base64 の文字列で返す。不正な文字コードのバイトや、JSON を指定したのに JSON でない応答は例外にする。
+- tcp は、`max_response_size` を固定長以外のすべての区切り方に適用し、途中で切れた応答は一部だけを返さず例外にする。udp は、指定した数のデータグラムが時間内にそろわなければ例外にする。
+- tcp と udp のテンプレートの項目名は、仕様の API リファレンスに定義がないため、相互運用のために Python SDK の JSON の項目名に合わせる。tcp と udp の接続先には、仕様に定めがないため、URL のような制限をかけない。
+
+text と file のプロトコルは、次のように決めた（仕様の `docs/security.md` の「Text Protocol Security」に従う）。
+
+- file は、相対パスをルートディレクトリー基準で解決し、`toRealPath()` で `..` とシンボリックリンクを解決した実体がルートの実体の中にあるときだけ読む。外なら `UtcpSecurityException` で拒否する。絶対パスもルートの中なら認める。通常のファイル以外は拒否する。確認してから読むまでの間にディレクトリーを差し替えられる競合は防げない。
+- 読むファイルの大きさの上限は既定で 16 MiB とし、コンストラクターで変えられる。文字コードは UTF-8 として厳格に読み、不正なバイト列はエラーにする。
+- マニュアルのファイルは、拡張子 `.json` を JSON、`.yaml` と `.yml` を YAML として読み、ほかの拡張子は失敗の結果にする。ツール呼び出しで返すファイルは拡張子を問わない。
+- text の `content` は、JSON として読めなければ YAML として読む。OpenAPI かどうかは、最上位に `openapi` か `swagger` があるかで判定する。
+- text と file のコールテンプレートは `auth` を持たない。値があれば検証エラーにし、`auth_tools` を使うよう案内する。
+- `base_url` を指定すると、OpenAPI から変換したすべてのエンドポイントのベース URL を置き換える。file は `file:` の URL を変換の基準 URL として渡さない。相対のサーバー URL が呼べない `file:` の URL になるためである。
 データモデルに Jackson の注釈を付けずに済み、検証エラーの位置（`manual_call_templates[0].auth.api_key` など）を利用者に示せる。
 ツールリポジトリー、検索戦略、後処理の設定は、プラグインが型を増やすため、`UtcpClientConfig` には JSON オブジェクトのまま持ち、クライアントの生成時に登録簿の `ComponentFactory` で実体を作る。
 
@@ -227,6 +257,7 @@ public interface CommunicationProtocol extends AutoCloseable {
 途中で読むのをやめた場合も、`close()` で接続を解放できる。
 
 ツールの引数と戻り値は `Map`、`List`、`String`、`Number`、`Boolean`、`null` の組み合わせで表す。
+ただし、streamable_http がバイナリの応答を返すときは、チャンクやその連結を `byte[]` で返す。JSON の値に直せないデータを文字列に変えて壊さないためである。
 公開 API に Jackson の `JsonNode` を出すと、利用者が Jackson の版に縛られるためである。
 
 ### クライアントの処理
@@ -259,6 +290,9 @@ public interface CommunicationProtocol extends AutoCloseable {
 
 どこにもなければ `UtcpVariableNotFoundException` を投げる。
 設定の `variables` やローダーから得た値は、そのまま使い、値の中の `$` を再び置換しない。パスワードなどに `$` が含まれても失敗しないようにするためである。
+コールテンプレートの型は、変数を置換しないフィールドをシリアライザー（`Serializer#literalFieldPaths()`）で宣言できる。宣言したフィールドは、置換からも必要な変数の列挙からも外す。
+cli は `commands[].command` を宣言する。コマンドには仕様の `$CMD_N_OUTPUT` やシェルの変数が入り、変数の値をスクリプトに埋め込むことはインジェクションの経路になるためである。設定値や秘密情報は `env_vars` で渡し、こちらは置換する。
+`VariableSubstitutor` に除外の引数を足す案は既存の実装を壊すため、`CallTemplate` に宣言させる案は JSON の形を知っているのがシリアライザーであるため、採らなかった。
 
 マニュアルの登録は次のように扱う。
 
@@ -366,16 +400,46 @@ PMD は Error Prone、SpotBugs、Checkstyle と検出範囲が重なるため使
 
 ### アーキテクチャテストの規則
 
-アーキテクチャテストは専用のモジュール `utcp-architecture-tests` に置き、全モジュールのクラスを対象に検査する。
+規則は `utcp-architecture-tests` の main（パッケージ `io.nncdevel.utcp.architecture`）にまとめ、各モジュールが自分のテストから読み込んで実行する。
+各モジュールはルートパッケージの直下に JUnit の通常のテスト `ArchitectureTest` を置き、`UtcpArchitecture.check("<ルートパッケージ>")` を呼ぶ。
+`check` は、そのモジュールの本番のクラスだけを読み込んで全規則を検査し、違反を規則ごとにまとめて1つの `AssertionError` で報告する。
+読み込むクラスが1つもないときも失敗させ、ルートパッケージの書き誤りで検査が空になるのを防ぐ。
+ArchUnit を宣言するのは `utcp-architecture-tests` だけとし、ほかのモジュールは `utcp-architecture-tests` を test スコープで宣言するだけで、ArchUnit の型を使わない。
+1つのモジュールに全モジュールを解析させる構成は、そのモジュールが全モジュールに依存するうえ、規則の違反がどのモジュールのビルドで出るかが変更したモジュールと一致しないため採らない。
+
+モジュールをまたぐ規則は、依存する側のクラスを持つモジュールで検査する形に書く。
+各モジュールは自分のクラスしか見ないため、対象が特定の種類のモジュールにしかない規則（プロトコルのモジュールの規則など）は、対象が空でも失敗させない。
+対象が空でも失敗させない設定は規則ごとに付け、`archunit.properties` で全体を緩めることはしない。
+規則の名前の変更などで検査対象が黙って空になるのを防ぐためである。
+
+`utcp-core` のルートパッケージ `io.nncdevel.utcp` は規則のパッケージを含むため、`check` は `DoNotIncludeArchitectureRules` で規則のクラスを取り込まない。
+`utcp-core` のテストが `utcp-architecture-tests` に依存するため、`utcp-architecture-tests` から `utcp-core` に依存するとモジュールが循環する。
+そのため、規則は `SharedMutableState` やプロトコルのインターフェイスなどのコアの型を完全修飾名の文字列で指定し、`utcp-architecture-tests` はほかのモジュールに依存しない。
+規則が違反を検出することは、`utcp-architecture-tests` のテストで検査用のクラスを使って確かめる。
 
 | 規則 | 理由 |
 | --- | --- |
 | `utcp-core` はプロトコルのモジュールに依存しない | コアを変えずにプロトコルを足せる構成を保つ |
-| プロトコルのモジュールは `utcp-core` の `spi`、`data`、`exception`、`registry`、`client`、`json` だけを使い、`impl` とルートの `Utcp` に依存しない | 実装の差し替えを妨げない |
+| プロトコルのモジュールは `utcp-core` の `spi`、`data`、`exception`、`registry`、`client`、`json`、`security`、`annotation` だけを使い、`impl` とルートパッケージ（`Utcp`）に依存しない | 実装の差し替えを妨げない |
 | プロトコルのモジュールどうしは依存しない（`utcp-openapi` への依存を除く） | 利用者が必要なプロトコルだけを選べるようにする |
-| 公開 API のシグネチャーに Jackson の型（`tools.jackson`）を出さない | 利用者を Jackson の版に縛らない |
+| 公開 API のシグネチャーに Jackson の型（`tools.jackson`、`com.fasterxml.jackson`）を出さない（`.internal` パッケージを除く） | 利用者を Jackson の版に縛らない |
 | パッケージ間に循環依存を作らない | 変更の影響範囲を追えるようにする |
 | `utcp-examples` にはどのモジュールも依存しない | サンプルを公開物に混ぜない |
+| 共有インスタンスの `final` でないフィールドと、コレクション・配列・`ThreadLocal`・atomic・ロック・キャッシュの型のフィールドには、`@SharedMutableState` を付ける。`reason` は空白だけにしない | 呼び出しやクライアントをまたいで状態が残ったり混ざったりするのを防ぐ。共有する状態は理由と安全の仕組みを書いたものだけを認める |
+| `utcp-examples` 以外は `System.out` と `System.err` を使わない | ライブラリーの出力はロガーを通す。サンプルはコンソールのプログラムのため除く |
+| `java.util.logging` と Joda-Time に依存しない | ログの仕組みと日時の型をそれぞれ1つにする |
+| ロガーのフィールドは `private static final` にする | ロガーはクラスごとに1つで、公開も再代入もしない |
+| `*Helper` は、名前から `Helper` を除いたクラスと同じパッケージに置く | ヘルパーは1つのクラスに仕え、その隣に置く |
+| `*Utils` は `final` にし、`static` メソッドだけを持ち、インスタンスのフィールドと変更できる `static` の状態を持たず、コンストラクターをすべて `private` にする | 状態を持たない関数の集まりに保つ |
+
+共有インスタンスは、次の型の実装と、自分の型の `static` フィールドを持ち値の等価性（`equals`）を定義しないクラス（手書きのシングルトン）とする。
+
+- 登録簿とそれが保持する部品（`UtcpRegistry`、`UtcpPlugin`、`Serializer`、`ComponentFactory`、`JsonCodec`、`HttpClientFactory`）。登録簿から作るすべてのクライアントが共有する
+- `CommunicationProtocol`、`ConcurrentToolRepository`、`ToolSearchStrategy`、`ToolPostProcessor`、`VariableSubstitutor`。クライアントの並行する呼び出しが共有する。クライアントごとに作るプロトコル（MCP、WebSocket）も含む
+- `UtcpClient` の実装。クライアント自身も並行する呼び出しが共有する
+
+値の等価性を定義するクラス（`record` や `JsonSchema` など）は、空の値などの定数を `static` フィールドに持っても値として扱い、対象にしない。
+DI のフレームワークを使わないため、フィールド注入を禁じる規則は採らない。
 
 ### 実行方法
 

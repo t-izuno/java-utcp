@@ -8,12 +8,14 @@
 -->
 <module name="Checker">
   <property name="severity" value="warning"/>
-  <module name="SuppressWarningsFilter"/>
   <!-- Every package has a package-info.java with Javadoc -->
   <module name="JavadocPackage"/>
 
   <module name="TreeWalker">
-    <module name="SuppressWarningsHolder"/>
+    <!-- @SuppressWarnings is forbidden: fix the cause of the warning instead -->
+    <module name="SuppressWarnings">
+      <property name="format" value="^.*$"/>
+    </module>
     <module name="PackageName">
       <property name="format" value="^io\.nncdevel\.utcp(\.[a-z][a-z0-9]*)*$"/>
     </module>
