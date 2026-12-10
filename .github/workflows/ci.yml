@@ -1,9 +1,14 @@
 name: CI
 
+# The build reads no Markdown, so a change to Markdown files only does not run this workflow.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
 
 permissions:
   contents: read
