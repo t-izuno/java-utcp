@@ -1,5 +1,7 @@
 # java-utcp
 
+[![CI](https://github.com/t-izuno/java-utcp/actions/workflows/ci.yml/badge.svg)](https://github.com/t-izuno/java-utcp/actions/workflows/ci.yml)
+
 [English](README.md)
 
 [Universal Tool Calling Protocol（UTCP）](https://github.com/universal-tool-calling-protocol/utcp-specification)のバージョン1.1をJava 21で実装したライブラリーです。
@@ -55,8 +57,7 @@ MavenはMaven Wrapper（`./mvnw`）が自動で取得します。
 | `utcp-mcp` | `mcp`プロトコル |
 | `utcp-websocket` | `websocket`プロトコル |
 | `utcp-socket` | `tcp`と`udp`の各プロトコル |
-| `utcp-examples` | OpenWeatherMapのAPIを呼ぶサンプルと、そのテストで使うスタブのサーバー（公開しない） |
-| `utcp-architecture-tests` | 各モジュールのアーキテクチャーテストが共通で使うArchUnitの規則（公開しない） |
+| `utcp-examples` | OpenWeatherMapのAPIを呼ぶサンプル（公開しない） |
 
 ## 使い方
 
@@ -136,19 +137,6 @@ public class Agent {
 そのまま動かせるプログラムは、[サンプル](utcp-examples/README.md)（英語）を見てください。
 無料のOpenWeatherMapのAPIを、UTCPのマニュアル、OpenAPIの変換、`cli`プロトコル、`mcp`プロトコルの4通りで呼び出します。
 
-## 検証
-
-| 目的 | コマンド |
-| --- | --- |
-| すべての検証（書式、静的解析（Error Prone、NullAway、SpotBugs、Checkstyle）、Javadoc、単体テストと結合テスト、アーキテクチャーテスト、カバレッジの基準） | `./mvnw clean verify` |
-| 書式を直す | `./mvnw spotless:apply` |
-| 綴りの検査 | `cspell --no-progress "**/*.{java,md,xml,yml,yaml,json,properties}" ".github/**/*.yml"` |
-| Markdownの検査 | `markdownlint-cli2 "**/*.md" "#**/target/**"` |
-| SonarQubeの品質ゲート | `docker compose up -d`のあと`SONAR_TOKEN=<token> ./mvnw clean verify -Psonar` |
-
-SonarQubeは`compose.yaml`から`127.0.0.1:9000`で起動し、解析の結果は手元のマシンだけに残ります。
-新しく起動したときは、SonarQubeの画面で解析用のトークンを作り、`SONAR_TOKEN`に渡してください。
-
 ## 安全上の注意
 
 このライブラリーはUTCPの仕様に従います。
@@ -177,7 +165,6 @@ SonarQubeは`compose.yaml`から`127.0.0.1:9000`で起動し、解析の結果�
 | 資料 | 版 | 使い方 |
 | --- | --- | --- |
 | [UTCP の仕様](https://github.com/universal-tool-calling-protocol/utcp-specification)（`docs/`の仕様文書と`docs/api/`のAPIリファレンス） | 文書の版1.1、コミット[`4a9ed93`](https://github.com/universal-tool-calling-protocol/utcp-specification/tree/4a9ed936a863a1f5d13ad8ef1b2b8a9783d459d6)（2026-09-16） | 実装の根拠。プロトコル、振る舞い、データの項目、既定値、安全対策の規則を決める |
-| Python SDKの[python-utcp](https://github.com/universal-tool-calling-protocol/python-utcp)（MPL-2.0） | コミット[`bb8e2f6`](https://github.com/universal-tool-calling-protocol/python-utcp/tree/bb8e2f6f6f78f4f773ff383a4e065523b0b1297a)（2026-10-25）、`utcp` 1.2.0 | 検証の材料に限って使う。JSONの相互運用のテストと振る舞いの照合に使い、コードは複製も翻訳もしない |
 
 ## ライセンス
 

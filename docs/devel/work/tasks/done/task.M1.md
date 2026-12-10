@@ -2,6 +2,9 @@
 title: java-utcp の実装
 priority: high
 created: 2026-12-09
+started: 2026-12-09
+completed: 2026-12-09
+result: completed
 owner: t-izuno
 related:
   - docs/design.md
@@ -20,7 +23,7 @@ related:
 - 🧪 から ✅ への更新はユーザーのレビュー承認をもって行う
 - DependsOn のタスクがすべて ✅ でないタスクには着手しない
 - TASK-008 の完了後は、すべてのタスクで `./mvnw verify` を通すことを完了条件に含める
-- `docs/design.md` と `docs/task.md` 以外の文書（README、CLAUDE.md、Javadoc、コード内のコメント）は英語で書く
+- `docs/design.md` とタスク一覧以外の文書（README、CLAUDE.md、Javadoc、コード内のコメント）は英語で書く
 - テストは仕様をもとに独自に書く。Python SDK のコードやテストは翻訳せず、テスト観点の照合と振る舞いの比較に使う
 - 対応する Python SDK のテストがあるタスクは、その観点を Java のテストが網羅していることの確認を完了条件に含める
 

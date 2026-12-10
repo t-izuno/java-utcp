@@ -5,13 +5,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Where to look
 
 - `docs/design.md`: the design, authoritative for decisions and their reasons. If the code disagrees with it, report the divergence instead of silently aligning one to the other.
-- `docs/task.md`: the plan and its workflow rules (status updates, dependencies). Read both before starting a task.
-- `README.md`: what the library is and how it is used; `utcp-examples/README.md`: the samples.
+- `docs/devel/work/tasks/task.md`: the current plan and its workflow rules (status updates, dependencies); it exists only while a milestone is in progress. Read both before starting a task. Completed plans are in `docs/devel/work/tasks/done/task.<milestone>.md`.
+- `README.md`: what the library is and how it is used; `utcp-examples/README.md`: the samples; `CONTRIBUTING.md`: building and verifying for developers.
 - `config/`, `cspell.json`, and `utcp-architecture-tests`: the rules the build enforces (Checkstyle, PMD, SpotBugs exclusions, spelling, ArchUnit).
 
 ## Language of documents
 
-`docs/design.md`, `docs/task.md`, and `README.ja.md` (the translation of `README.md`; update both together) are Japanese. Everything else is English.
+`docs/design.md`, the task files under `docs/devel/work/tasks/`, and `README.ja.md` (the translation of `README.md`; update both together) are Japanese. Everything else is English.
 
 ## Commands
 

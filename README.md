@@ -1,5 +1,7 @@
 # java-utcp
 
+[![CI](https://github.com/t-izuno/java-utcp/actions/workflows/ci.yml/badge.svg)](https://github.com/t-izuno/java-utcp/actions/workflows/ci.yml)
+
 [日本語](README.ja.md)
 
 A Java 21 implementation of the [Universal Tool Calling Protocol (UTCP)](https://github.com/universal-tool-calling-protocol/utcp-specification), version 1.1.
@@ -51,8 +53,7 @@ Protocol modules register themselves through `ServiceLoader`, so having one on t
 | `utcp-mcp` | The `mcp` protocol |
 | `utcp-websocket` | The `websocket` protocol |
 | `utcp-socket` | The `tcp` and `udp` protocols |
-| `utcp-examples` | Samples that call the OpenWeatherMap API, and a stub server for their tests (not published) |
-| `utcp-architecture-tests` | ArchUnit rules shared by the architecture tests of every module (not published) |
+| `utcp-examples` | Samples that call the OpenWeatherMap API (not published) |
 
 ## Usage
 
@@ -129,19 +130,6 @@ Points to know:
 
 For complete, runnable programs, see the [samples](utcp-examples/README.md), which call the free OpenWeatherMap APIs through UTCP manuals, OpenAPI conversion, the `cli` protocol, and the `mcp` protocol.
 
-## Verify
-
-| Purpose | Command |
-| --- | --- |
-| Full verification: formatting, static analysis (Error Prone, NullAway, SpotBugs, Checkstyle), Javadoc, unit and integration tests, architecture tests, and coverage thresholds | `./mvnw clean verify` |
-| Fix formatting | `./mvnw spotless:apply` |
-| Spell check | `cspell --no-progress "**/*.{java,md,xml,yml,yaml,json,properties}" ".github/**/*.yml"` |
-| Markdown lint | `markdownlint-cli2 "**/*.md" "#**/target/**"` |
-| SonarQube quality gate | `docker compose up -d`, then `SONAR_TOKEN=<token> ./mvnw clean verify -Psonar` |
-
-SonarQube runs locally from `compose.yaml` on `127.0.0.1:9000`, and the analysis results stay on your machine.
-On a fresh instance, create an analysis token in the SonarQube UI and pass it as `SONAR_TOKEN`.
-
 ## Security considerations
 
 The library follows the UTCP specification. The following concerns come from what the specification allows or leaves open; check them before you register manuals from sources you do not control.
@@ -156,7 +144,6 @@ The library follows the UTCP specification. The following concerns come from wha
 | Source | Version | How this library uses it |
 | --- | --- | --- |
 | [UTCP specification](https://github.com/universal-tool-calling-protocol/utcp-specification) (the documents under `docs/` and the API reference under `docs/api/`) | Document version 1.1, commit [`4a9ed93`](https://github.com/universal-tool-calling-protocol/utcp-specification/tree/4a9ed936a863a1f5d13ad8ef1b2b8a9783d459d6) (2026-09-16) | The basis of the implementation: protocols, behavior, data fields, defaults, and the security rules |
-| [python-utcp](https://github.com/universal-tool-calling-protocol/python-utcp), the Python SDK (MPL-2.0) | Commit [`bb8e2f6`](https://github.com/universal-tool-calling-protocol/python-utcp/tree/bb8e2f6f6f78f4f773ff383a4e065523b0b1297a) (2026-10-25), `utcp` 1.2.0 | Verification material only: JSON interoperability tests and behavior comparisons. No code is copied or translated from it |
 
 ## License
 
