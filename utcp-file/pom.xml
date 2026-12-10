@@ -14,11 +14,12 @@
   <name>utcp-file</name>
 
   <properties>
-    <!-- Coverage minimums: the values measured when they were set, rounded down -->
-    <coverage.unit.line.minimum>0.9902</coverage.unit.line.minimum>
-    <coverage.unit.branch.minimum>0.9687</coverage.unit.branch.minimum>
-    <coverage.integration.line.minimum>0.8252</coverage.integration.line.minimum>
-    <coverage.integration.branch.minimum>0.7187</coverage.integration.branch.minimum>
+    <!-- Coverage minimums: the values measured when they were set, rounded down. They are the values on macOS with
+         JDK 21, which has no SecureDirectoryStream and reads files the other way; Linux and JDK 25 cover more -->
+    <coverage.unit.line.minimum>0.9417</coverage.unit.line.minimum>
+    <coverage.unit.branch.minimum>0.9062</coverage.unit.branch.minimum>
+    <coverage.integration.line.minimum>0.7766</coverage.integration.line.minimum>
+    <coverage.integration.branch.minimum>0.6562</coverage.integration.branch.minimum>
   </properties>
 
   <dependencies>

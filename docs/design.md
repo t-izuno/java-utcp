@@ -198,7 +198,7 @@ cli のプロトコルは、次のように決めた。
 
 text と file のプロトコルは、次のように決めた（仕様の `docs/security.md` の「Text Protocol Security」に従う）。
 
-- file は、相対パスをルートディレクトリー基準で解決し、`toRealPath()` で `..` とシンボリックリンクを解決した実体がルートの実体の中にあるときだけ読む。外なら `UtcpSecurityException` で拒否する。絶対パスもルートの中なら認める。通常のファイル以外は拒否する。読むときは、ルートの `SecureDirectoryStream` から1階層ずつシンボリックリンクをたどらずに開き、確認してから読むまでの間にディレクトリーを差し替えられても外を読まないようにする。`SecureDirectoryStream` を提供しない環境（Windows の JDK など）では従来の方法で読み、競合が残ることを README に書く。
+- file は、相対パスをルートディレクトリー基準で解決し、`toRealPath()` で `..` とシンボリックリンクを解決した実体がルートの実体の中にあるときだけ読む。外なら `UtcpSecurityException` で拒否する。絶対パスもルートの中なら認める。通常のファイル以外は拒否する。読むときは、ルートの `SecureDirectoryStream` から1階層ずつシンボリックリンクをたどらずに開き、確認してから読むまでの間にディレクトリーを差し替えられても外を読まないようにする。`SecureDirectoryStream` を提供しない環境（Windows の JDK、macOS の JDK 21 など。macOS の JDK 25 は提供する）では従来の方法で読み、競合が残ることを README に書く。
 - 読むファイルの大きさの上限は既定で 16 MiB とし、コンストラクターで変えられる。文字コードは UTF-8 として厳格に読み、不正なバイト列はエラーにする。
 - マニュアルのファイルは、拡張子 `.json` を JSON、`.yaml` と `.yml` を YAML として読み、ほかの拡張子は失敗の結果にする。ツール呼び出しで返すファイルは拡張子を問わない。
 - text の `content` は、JSON として読めなければ YAML として読む。OpenAPI かどうかは、最上位に `openapi` か `swagger` があるかで判定する。
@@ -436,7 +436,7 @@ OpenWeatherMap にこれらの方式の API がないためである。
 静的解析は道具ごとに役割を分けた。
 Error Prone はコンパイル中に誤りを止め、SpotBugs はコンパイル後のバイトコードを見て、Error Prone が扱わない不具合と安全上の問題を見つける。
 PMD は Error Prone、SpotBugs、Checkstyle と検出範囲が重なるため、Checkstyle で書けないネストの規則（`CollapsibleIfStatements`、`CognitiveComplexity`）だけに使う。
-網羅率の下限は、測った時点の値を 0.01% 単位で切り捨てた値にし、下がることを防ぐ。テストを足して網羅率が上がったら、下限も上げる。下限は各モジュールの `pom.xml` に置く。結合テストを持たないモジュール（utcp-core、utcp-openapi、utcp-architecture-tests）は、単体テストの下限だけを検査する。SonarQube には単体テストと結合テストの両方の報告を渡す。
+網羅率の下限は、測った時点の値を 0.01% 単位で切り捨てた値にし、下がることを防ぐ。JDK 21 と 25、Linux と macOS とで値が違うときは、低いほうを使う。どの環境でも同じ下限でビルドが通るようにするためである。テストを足して網羅率が上がったら、下限も上げる。下限は各モジュールの `pom.xml` に置く。結合テストを持たないモジュール（utcp-core、utcp-openapi、utcp-architecture-tests）は、単体テストの下限だけを検査する。SonarQube には単体テストと結合テストの両方の報告を渡す。
 
 ### アーキテクチャテストの規則
 

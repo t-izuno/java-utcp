@@ -14,10 +14,11 @@
   <name>utcp-mcp</name>
 
   <properties>
-    <!-- Coverage minimums: the values measured when they were set, rounded down -->
+    <!-- Coverage minimums: the values measured when they were set, rounded down; the lower of JDK 21 and 25, which
+         compile one line differently -->
     <coverage.unit.line.minimum>0.9956</coverage.unit.line.minimum>
     <coverage.unit.branch.minimum>1.0000</coverage.unit.branch.minimum>
-    <coverage.integration.line.minimum>0.8120</coverage.integration.line.minimum>
+    <coverage.integration.line.minimum>0.8116</coverage.integration.line.minimum>
     <coverage.integration.branch.minimum>0.6645</coverage.integration.branch.minimum>
   </properties>
 
